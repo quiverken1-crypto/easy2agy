@@ -542,6 +542,101 @@ pub fn launch_cli_browser_login(agy_exe: &Path, proxy_port: u16) -> Result<()> {
     Ok(())
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct AgyCliQueryResult {
+    pub answer: String,
+    pub quota_limited: bool,
+    pub auth_required: bool,
+}
+
+/// Run a headless prompt directly against the local official `agy` CLI (`agy -p ... --output-format text`)
+/// inside the family workspace with local Easy2AGY control bridge context.
+pub async fn query_internal_agy(
+    agy_exe: &Path,
+    workspace_dir: &Path,
+    proxy_port: Option<u16>,
+    bridge_port: u16,
+    bridge_token: &str,
+    user_text: &str,
+) -> Result<AgyCliQueryResult> {
+    let prompt = format!(
+        "你是 Easy2AGY 家庭助手内置的 Antigravity 随身助手，请用简洁通俗的简体中文回答或协助完成以下需求。\
+        如需操控 Easy2AGY 前端，可调用本地控制桥 http://127.0.0.1:{} (Header X-Easy2AGY-Token: {})。\
+        \n\n用户需求：{}",
+        bridge_port, bridge_token, user_text
+    );
+
+    let mut cmd = tokio::process::Command::new(agy_exe);
+    cmd.args(["-p", &prompt, "--output-format", "text"])
+        .current_dir(workspace_dir)
+        .env("EASY2AGY_BRIDGE_URL", format!("http://127.0.0.1:{}", bridge_port))
+        .env("EASY2AGY_BRIDGE_TOKEN", bridge_token)
+        .env("NO_PROXY", "localhost,127.0.0.1,::1")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+
+    if let Some(p) = proxy_port {
+        let proxy_url = format!("http://127.0.0.1:{}", p);
+        cmd.env("HTTP_PROXY", &proxy_url)
+            .env("HTTPS_PROXY", &proxy_url)
+            .env("ALL_PROXY", &proxy_url)
+            .env("http_proxy", &proxy_url)
+            .env("https_proxy", &proxy_url);
+    }
+
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+
+    let output = tokio::time::timeout(Duration::from_secs(75), cmd.output())
+        .await
+        .map_err(|_| anyhow!("内部 Antigravity 响应超时（超过 75 秒），建议打开桌面端继续处理"))?
+        .context("无法调用内部 agy 组件")?;
+
+    let stdout = strip_ansi(&String::from_utf8_lossy(&output.stdout)).trim().to_string();
+    let stderr = strip_ansi(&String::from_utf8_lossy(&output.stderr)).trim().to_string();
+    let combined_low = format!("{}\n{}", stdout, stderr).to_ascii_lowercase();
+
+    let quota_limited = combined_low.contains("quota")
+        || combined_low.contains("resource_exhausted")
+        || combined_low.contains("rate_limit")
+        || combined_low.contains("usage limit");
+    let auth_required = !output.status.success()
+        && (combined_low.contains("not signed in")
+            || combined_low.contains("unauthenticated")
+            || combined_low.contains("please login")
+            || combined_low.contains("agy login")
+            || combined_low.contains("authenticate"));
+
+    if auth_required {
+        return Ok(AgyCliQueryResult {
+            answer: "内部 AGY 组件尚未完成账号授权，请点击下方「授权连接内部 AGY」用浏览器登录一次即可。".into(),
+            quota_limited: false,
+            auth_required: true,
+        });
+    }
+
+    if quota_limited && stdout.is_empty() {
+        return Ok(AgyCliQueryResult {
+            answer: "Antigravity 当前周期额度已达上限，请稍后再试；若需临时查资料，可明确说「帮我问问 Gemini」。".into(),
+            quota_limited: true,
+            auth_required: false,
+        });
+    }
+
+    if !stdout.is_empty() {
+        Ok(AgyCliQueryResult {
+            answer: stdout,
+            quota_limited,
+            auth_required: false,
+        })
+    } else if !stderr.is_empty() {
+        bail!("内部 AGY 返回提示：{}", stderr.lines().take(3).collect::<Vec<_>>().join(" "))
+    } else {
+        bail!("内部 AGY 未返回内容（退出码 {:?}）", output.status.code())
+    }
+}
+
 fn compute_sha512_hex(path: &Path) -> Result<String> {
     let mut file = std::fs::File::open(path)?;
     let mut hasher = Sha512::new();

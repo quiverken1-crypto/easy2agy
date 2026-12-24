@@ -242,6 +242,35 @@ impl SubscriptionUserInfo {
     }
 }
 
+/// Persistent web account space (each slot owns an isolated persistent WebView2 profile
+/// shared seamlessly across Gemini, all NotebookLM windows, Translate, and YouTube).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AccountProfile {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+pub fn default_account_profiles() -> Vec<AccountProfile> {
+    vec![
+        AccountProfile {
+            id: "family".to_string(),
+            label: "家人常用号".to_string(),
+            note: Some("日常默认账号 · 全部窗体共用登录".to_string()),
+        },
+        AccountProfile {
+            id: "shared".to_string(),
+            label: "共享主力号".to_string(),
+            note: Some("需要取用对方资料或高阶额度时一键切换".to_string()),
+        },
+    ]
+}
+
+fn default_active_account_id() -> String {
+    "family".to_string()
+}
+
 /// Persistent local state stored in `<install_dir>/data/state.json`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LocalState {
@@ -278,6 +307,12 @@ pub struct LocalState {
     pub floating_helper_enabled: bool,
     #[serde(default)]
     pub dismissed_update_tag: Option<String>,
+    #[serde(default = "default_account_profiles")]
+    pub accounts: Vec<AccountProfile>,
+    #[serde(default = "default_active_account_id")]
+    pub active_account_id: String,
+    #[serde(default = "default_true")]
+    pub auto_check_update_on_start: bool,
 }
 
 fn default_true() -> bool {
@@ -307,6 +342,28 @@ impl LocalState {
             auto_start_on_login: false,
             floating_helper_enabled: true,
             dismissed_update_tag: None,
+            accounts: default_account_profiles(),
+            active_account_id: default_active_account_id(),
+            auto_check_update_on_start: true,
+        }
+    }
+
+    pub fn active_account(&self) -> AccountProfile {
+        if let Some(found) = self.accounts.iter().find(|a| a.id == self.active_account_id) {
+            return found.clone();
+        }
+        self.accounts
+            .first()
+            .cloned()
+            .unwrap_or_else(|| default_account_profiles().remove(0))
+    }
+
+    pub fn ensure_accounts_valid(&mut self) {
+        if self.accounts.is_empty() {
+            self.accounts = default_account_profiles();
+        }
+        if !self.accounts.iter().any(|a| a.id == self.active_account_id) {
+            self.active_account_id = self.accounts[0].id.clone();
         }
     }
 

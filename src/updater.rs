@@ -185,7 +185,7 @@ fn select_matching_asset(assets: &[GhAsset]) -> (Option<&GhAsset>, Option<&GhAss
 }
 
 /// Query GitHub Releases for the configured `owner/repo`.
-/// Includes prereleases when current binary is a beta/prerelease so beta testers receive beta updates smoothly.
+/// Tries through local proxy first (if running), automatically falling back to direct network so startup checks are fast & resilient.
 pub async fn check_github_release(
     repo_raw: &str,
     proxy_port: Option<u16>,
@@ -193,30 +193,56 @@ pub async fn check_github_release(
     let repo = normalize_github_repo(repo_raw)
         .ok_or_else(|| anyhow!("GitHub 仓库格式不正确，应为 用户名/仓库名（例如 quiverken1-crypto/easy2agy）"))?;
 
-    let mut builder = reqwest::Client::builder()
-        .user_agent(format!("Easy2AGY/{}", APP_VERSION))
-        .timeout(Duration::from_secs(18));
-    if let Some(p) = proxy_port {
-        builder = builder.proxy(reqwest::Proxy::all(format!("http://127.0.0.1:{}", p))?);
-    }
-    let client = builder.build()?;
-
     let api_url = format!("https://api.github.com/repos/{}/releases?per_page=8", repo);
-    let resp = client
-        .get(&api_url)
-        .header("Accept", "application/vnd.github+json")
-        .send()
-        .await
-        .context("连接 GitHub Releases API 失败")?;
-
-    if resp.status().as_u16() == 404 {
-        bail!("未找到 GitHub 仓库「{}」或该仓库尚未发布 Release", repo);
+    let mut attempts: Vec<Option<u16>> = Vec::new();
+    if let Some(p) = proxy_port {
+        attempts.push(Some(p));
     }
-    let releases: Vec<GhRelease> = resp
-        .error_for_status()?
-        .json()
-        .await
-        .context("解析 GitHub Release 列表失败")?;
+    attempts.push(None);
+
+    let mut releases_opt: Option<Vec<GhRelease>> = None;
+    let mut last_err = anyhow!("连接 GitHub Releases API 失败");
+
+    for p_opt in attempts {
+        let mut builder = reqwest::Client::builder()
+            .user_agent(format!("Easy2AGY/{}", APP_VERSION))
+            .timeout(Duration::from_secs(12));
+        if let Some(p) = p_opt {
+            if let Ok(pr) = reqwest::Proxy::all(format!("http://127.0.0.1:{}", p)) {
+                builder = builder.proxy(pr);
+            }
+        } else {
+            builder = builder.no_proxy();
+        }
+        let Ok(client) = builder.build() else { continue; };
+        match client
+            .get(&api_url)
+            .header("Accept", "application/vnd.github+json")
+            .send()
+            .await
+        {
+            Ok(resp) if resp.status().as_u16() == 404 => {
+                bail!("未找到 GitHub 仓库「{}」或该仓库尚未发布 Release", repo);
+            }
+            Ok(resp) if resp.status().is_success() => {
+                match resp.json::<Vec<GhRelease>>().await {
+                    Ok(list) => {
+                        releases_opt = Some(list);
+                        break;
+                    }
+                    Err(e) => last_err = anyhow!("解析 GitHub Release 列表失败: {}", e),
+                }
+            }
+            Ok(resp) => {
+                last_err = anyhow!("GitHub API 返回状态 {}", resp.status());
+            }
+            Err(e) => {
+                last_err = anyhow!("连接 GitHub 失败: {}", e);
+            }
+        }
+    }
+
+    let releases = releases_opt.ok_or(last_err)?;
 
     let allow_prerelease = APP_VERSION.contains('-');
     let picked = releases

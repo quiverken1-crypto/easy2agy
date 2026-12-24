@@ -14,11 +14,11 @@ use easy2agy::antigravity::{
     AntigravityReleaseInfo,
 };
 use easy2agy::auth::{
-    check_auth_status, ensure_agy_cli, find_agy_cli, launch_cli_browser_login, AuthStatusInfo,
-    RemoteAuthManager, RemoteLoginState,
+    check_auth_status, ensure_agy_cli, find_agy_cli, launch_cli_browser_login, query_internal_agy,
+    AuthStatusInfo, RemoteAuthManager, RemoteLoginState,
 };
 use easy2agy::config::{
-    normalize_github_repo, redact_url, InstallPointer, LocalState, PresetConfig,
+    normalize_github_repo, redact_url, AccountProfile, InstallPointer, LocalState, PresetConfig,
     RemoteConfigUpdate, RoutingMode,
 };
 use easy2agy::diagnostics::{quick_probe_google, run_full_diagnostics, DiagnosticReport};
@@ -67,7 +67,9 @@ struct ManagedNativeWin {
     webview: WebView,
     window: Window,
     id: String,
-    kind: String, // "gemini" | "notebooklm" | "translate"
+    kind: String, // "gemini" | "notebooklm" | "translate" | "account_login"
+    account_id: String,
+    account_label: String,
     title: String,
     files: Vec<String>,
     always_on_top: bool,
@@ -79,6 +81,8 @@ struct ManagedNativeWin {
 struct ManagedWindowInfo {
     id: String,
     kind: String,
+    account_id: String,
+    account_label: String,
     title: String,
     visible: bool,
     always_on_top: bool,
@@ -96,12 +100,23 @@ enum AppEvent {
         create_task: bool,
         toggle: bool,
         always_on_top: Option<bool>,
+        account_id: Option<String>,
+        account_label: Option<String>,
     },
     SpawnNotebook {
         title: Option<String>,
         files: Vec<String>,
+        account_id: Option<String>,
+        account_label: Option<String>,
     },
-    OpenTranslate,
+    OpenTranslate {
+        account_id: String,
+        account_label: String,
+    },
+    OpenAccountLogin {
+        account_id: String,
+        account_label: String,
+    },
     WindowAction {
         id: String,
         action: String, // "focus" | "close" | "pin" | "toggle"
@@ -160,6 +175,7 @@ impl DailyController {
         let (preset, _, _) = bundle::load_preset(&current_exe, Some(&install_dir));
         let mut local_state = LocalState::load(&install_dir)
             .unwrap_or_else(|| LocalState::new_installed(install_dir.clone(), &preset));
+        local_state.ensure_accounts_valid();
         local_state.auto_start_on_login = is_login_autostart_enabled();
 
         recover_stale_proxy_if_needed(&install_dir.join("data").join("proxy_backup.json"));
@@ -224,6 +240,15 @@ impl DailyController {
     }
 
     async fn boot_services(&self) {
+        // 1. Trigger a fast background GitHub update check right at startup (direct or via proxy once ready)
+        let upd_ctrl = self.clone();
+        tokio::spawn(async move {
+            let auto_check = upd_ctrl.local_state.read().await.auto_check_update_on_start;
+            if auto_check {
+                let _ = upd_ctrl.check_app_update_now().await;
+            }
+        });
+
         let _ = self.apply_remote_config_if_configured(None).await;
         let preset = self.preset.read().await.clone();
         let state = self.local_state.read().await.clone();
@@ -262,8 +287,14 @@ impl DailyController {
             *self.latest_agy.write().await = Some(rel);
         }
 
-        // Quietly check GitHub Releases if repo is configured
-        let _ = self.check_app_update_now().await;
+        // Re-check GitHub Releases through the now-active proxy if the initial check hadn't succeeded yet
+        let need_recheck = {
+            let u = self.app_update.read().await;
+            u.last_checked.is_none() || u.last_error.is_some()
+        };
+        if need_recheck && self.local_state.read().await.auto_check_update_on_start {
+            let _ = self.check_app_update_now().await;
+        }
     }
 
     async fn check_app_update_now(&self) -> Result<AppUpdateInfo> {
@@ -435,6 +466,8 @@ impl DailyController {
         list.push(ManagedWindowInfo {
             id: "agy-desktop".into(),
             kind: "antigravity".into(),
+            account_id: "desktop".into(),
+            account_label: "桌面客户端".into(),
             title: "Antigravity".into(),
             visible: procs.antigravity_running,
             always_on_top: false,
@@ -482,6 +515,9 @@ impl DailyController {
             auto_route_mode: state.auto_route_mode,
             auto_start_on_login: is_login_autostart_enabled(),
             floating_helper_enabled: state.floating_helper_enabled,
+            auto_check_update_on_start: state.auto_check_update_on_start,
+            accounts: state.accounts.clone(),
+            active_account_id: state.active_account_id.clone(),
             sub_userinfo_summary: state.sub_userinfo.as_ref().map(|i| i.summary_cn()),
             sub_used_gb: state
                 .sub_userinfo
@@ -566,6 +602,9 @@ struct DailyStatus {
     auto_route_mode: bool,
     auto_start_on_login: bool,
     floating_helper_enabled: bool,
+    auto_check_update_on_start: bool,
+    accounts: Vec<AccountProfile>,
+    active_account_id: String,
     sub_userinfo_summary: Option<String>,
     sub_used_gb: Option<f64>,
     sub_total_gb: Option<f64>,
@@ -680,6 +719,14 @@ async fn handle_switch_fast(
     }
 }
 
+async fn handle_progress(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+) -> Result<Json<ApiResp<ProgressState>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    Ok(ok_json(c.progress.read().await.clone(), None))
+}
+
 async fn handle_test_all_nodes(
     State(c): State<Arc<DailyController>>,
     headers: HeaderMap,
@@ -688,7 +735,12 @@ async fn handle_test_all_nodes(
     if let Err(e) = c.ensure_proxy_running().await {
         return Ok(err_json(e.to_string()));
     }
-    let res = c.mihomo.lock().await.test_all_nodes_latency().await;
+    let res = c
+        .mihomo
+        .lock()
+        .await
+        .test_all_nodes_latency_with_progress(c.progress.clone())
+        .await;
     match res {
         Ok(st) => {
             let alive = st.nodes.iter().filter(|n| n.delay_ms.is_some()).count();
@@ -698,7 +750,10 @@ async fn handle_test_all_nodes(
                 Some(format!("测速完成：{} / {} 个节点可用", alive, st.nodes.len())),
             ))
         }
-        Err(e) => Ok(err_json(e.to_string())),
+        Err(e) => {
+            easy2agy::mihomo::set_progress(&c.progress, false, "", "", 0).await;
+            Ok(err_json(e.to_string()))
+        }
     }
 }
 
@@ -1129,6 +1184,156 @@ async fn handle_remote_cancel(
     Ok(ok_json(c.remote_auth.get_state().await, None))
 }
 
+// ==================== MULTI-ACCOUNT PROFILES (SHARED PERSISTENT LOGIN) ====================
+
+#[derive(Deserialize)]
+struct AccountSelectReq {
+    id: String,
+}
+
+async fn handle_account_select(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+    Json(req): Json<AccountSelectReq>,
+) -> Result<Json<ApiResp<DailyStatus>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    let label = {
+        let mut st = c.local_state.write().await;
+        st.ensure_accounts_valid();
+        let Some(acc) = st.accounts.iter().find(|a| a.id == req.id).cloned() else {
+            return Ok(err_json("未找到该账号空间"));
+        };
+        st.active_account_id = acc.id.clone();
+        let _ = st.save();
+        acc.label
+    };
+    c.logger.ok(
+        "ACCOUNT",
+        format!("已切换当前账号空间 -> 「{}」（Gemini / NotebookLM / 翻译自动共用此持续登录态）", label),
+    );
+    Ok(ok_json(
+        c.snapshot().await,
+        Some(format!("已切至「{}」· 该账号所有窗体共享一次登录", label)),
+    ))
+}
+
+#[derive(Deserialize)]
+struct AccountSaveReq {
+    id: Option<String>,
+    label: String,
+    note: Option<String>,
+}
+
+async fn handle_account_save(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+    Json(req): Json<AccountSaveReq>,
+) -> Result<Json<ApiResp<DailyStatus>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    let label = req.label.trim().to_string();
+    if label.is_empty() {
+        return Ok(err_json("账号名称不能为空"));
+    }
+    let note = req.note.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let saved_id = {
+        let mut st = c.local_state.write().await;
+        st.ensure_accounts_valid();
+        if let Some(id) = req.id.filter(|s| !s.trim().is_empty()) {
+            if let Some(existing) = st.accounts.iter_mut().find(|a| a.id == id) {
+                existing.label = label.clone();
+                existing.note = note;
+            } else {
+                st.accounts.push(AccountProfile {
+                    id: id.clone(),
+                    label: label.clone(),
+                    note,
+                });
+            }
+            id
+        } else {
+            let new_id = format!("acct_{}", rand::random::<u32>() % 100000);
+            st.accounts.push(AccountProfile {
+                id: new_id.clone(),
+                label: label.clone(),
+                note,
+            });
+            st.active_account_id = new_id.clone();
+            new_id
+        }
+    };
+    {
+        let st = c.local_state.read().await;
+        let _ = st.save();
+    }
+    c.logger.ok("ACCOUNT", format!("已保存账号空间：{} ({})", label, saved_id));
+    Ok(ok_json(c.snapshot().await, Some(format!("账号空间「{}」已保存", label))))
+}
+
+#[derive(Deserialize)]
+struct AccountLoginReq {
+    id: Option<String>,
+}
+
+async fn handle_account_open_login(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+    body: Option<Json<AccountLoginReq>>,
+) -> Result<Json<ApiResp<bool>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    let _ = c.ensure_proxy_running().await;
+    let target_id = body.and_then(|b| b.0.id);
+    let acc = {
+        let st = c.local_state.read().await;
+        if let Some(id) = target_id {
+            st.accounts
+                .iter()
+                .find(|a| a.id == id)
+                .cloned()
+                .unwrap_or_else(|| st.active_account())
+        } else {
+            st.active_account()
+        }
+    };
+    c.logger.info(
+        "ACCOUNT",
+        format!("打开「{}」共享 Google 持续登录页（登录一次后 Gemini 与全部 NotebookLM 自动免登）", acc.label),
+    );
+    c.emit(AppEvent::OpenAccountLogin {
+        account_id: acc.id,
+        account_label: acc.label.clone(),
+    });
+    Ok(ok_json(
+        true,
+        Some(format!("已打开「{}」登录窗口，登录一次后所有窗体通用", acc.label)),
+    ))
+}
+
+async fn handle_agy_cli_prepare(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+) -> Result<Json<ApiResp<DailyStatus>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    let port = match c.ensure_proxy_running().await {
+        Ok(p) => p,
+        Err(e) => return Ok(err_json(e.to_string())),
+    };
+    let agy_exe = match ensure_agy_cli(&c.install_dir, port, c.progress.clone()).await {
+        Ok(p) => p,
+        Err(e) => return Ok(err_json(e.to_string())),
+    };
+    let auth = check_auth_status(&c.install_dir);
+    if !auth.signed_in {
+        let _ = launch_cli_browser_login(&agy_exe, port);
+        c.logger.ok("AGY", "已准备内部 agy 引擎并拉起官方浏览器授权");
+        return Ok(ok_json(
+            c.snapshot().await,
+            Some("内部 AGY 引擎已就绪，请在弹出的浏览器中完成一次授权登录！".into()),
+        ));
+    }
+    c.logger.ok("AGY", "内部 agy 引擎已就绪并完成授权");
+    Ok(ok_json(c.snapshot().await, Some("内部 AGY 随身引擎已连接就绪！".into())))
+}
+
 // ==================== MULTI-WINDOW & AGY LOCAL CONTROL BRIDGE ====================
 
 #[derive(Deserialize, Default)]
@@ -1139,6 +1344,7 @@ struct GeminiOpenReq {
     #[serde(default)]
     toggle: bool,
     always_on_top: Option<bool>,
+    account_id: Option<String>,
 }
 
 async fn handle_agent_gemini_open(
@@ -1149,11 +1355,20 @@ async fn handle_agent_gemini_open(
     check_auth(&headers, &c.token)?;
     let _ = c.ensure_proxy_running().await;
     let req = body.map(|b| b.0).unwrap_or_default();
+    let acc = {
+        let st = c.local_state.read().await;
+        if let Some(ref id) = req.account_id {
+            st.accounts.iter().find(|a| a.id == *id).cloned().unwrap_or_else(|| st.active_account())
+        } else {
+            st.active_account()
+        }
+    };
     let mode_tag = if req.create_task { "task" } else { "chat" };
     c.logger.agy(
         "BRIDGE",
         format!(
-            "展开 Gemini 外展侧窗 (mode={}, prompt={})",
+            "展开 Gemini 外展侧窗 (账号={}, mode={}, prompt={})",
+            acc.label,
             mode_tag,
             req.prompt.as_deref().unwrap_or("(无)")
         ),
@@ -1163,6 +1378,8 @@ async fn handle_agent_gemini_open(
         create_task: req.create_task,
         toggle: req.toggle,
         always_on_top: req.always_on_top,
+        account_id: Some(acc.id),
+        account_label: Some(acc.label),
     });
     Ok(ok_json(true, Some("Gemini 外展侧窗已响应".into())))
 }
@@ -1174,6 +1391,7 @@ struct NotebookOpenReq {
     files: Vec<String>,
     #[serde(default)]
     pick_files: bool,
+    account_id: Option<String>,
 }
 
 async fn handle_agent_notebooklm_open(
@@ -1184,6 +1402,14 @@ async fn handle_agent_notebooklm_open(
     check_auth(&headers, &c.token)?;
     let _ = c.ensure_proxy_running().await;
     let req = body.map(|b| b.0).unwrap_or_default();
+    let acc = {
+        let st = c.local_state.read().await;
+        if let Some(ref id) = req.account_id {
+            st.accounts.iter().find(|a| a.id == *id).cloned().unwrap_or_else(|| st.active_account())
+        } else {
+            st.active_account()
+        }
+    };
 
     let mut file_paths: Vec<PathBuf> = req.files.iter().map(PathBuf::from).collect();
     if req.pick_files && file_paths.is_empty() {
@@ -1207,7 +1433,8 @@ async fn handle_agent_notebooklm_open(
     c.logger.agy(
         "BRIDGE",
         format!(
-            "单开独立 NotebookLM 窗体 (标题={}, 文件数={})",
+            "单开独立 NotebookLM 窗体 (账号={}, 标题={}, 文件数={})",
+            acc.label,
             req.title.as_deref().unwrap_or("默认"),
             staged_names.len()
         ),
@@ -1215,6 +1442,8 @@ async fn handle_agent_notebooklm_open(
     c.emit(AppEvent::SpawnNotebook {
         title: req.title.clone(),
         files: staged_names.clone(),
+        account_id: Some(acc.id),
+        account_label: Some(acc.label),
     });
 
     Ok(ok_json(
@@ -1373,6 +1602,10 @@ struct AssistReq {
 struct AssistRes {
     reply: String,
     trace: String,
+    #[serde(default)]
+    need_agy_setup: bool,
+    #[serde(default)]
+    open_agy_desktop: bool,
 }
 
 async fn handle_agent_assist(
@@ -1388,7 +1621,7 @@ async fn handle_agent_assist(
     let low = raw.to_ascii_lowercase();
     c.logger.agy("BRIDGE", format!("随身助手收到指令：「{}」", raw));
 
-    // 1. UI Font Size / Theme / View navigation
+    // 1. UI Font Size / Theme / View navigation (Instant local execution)
     if raw.contains("大字") || raw.contains("字小") || raw.contains("字太小") || raw.contains("放大") {
         c.emit(AppEvent::UiControl {
             navigate: None,
@@ -1400,7 +1633,9 @@ async fn handle_agent_assist(
         return Ok(ok_json(
             AssistRes {
                 reply: "已为您切换到「关怀大字」模式，界面字体已放大。".into(),
-                trace: "POST /api/agent/ui/control { scale:\"large\" }".into(),
+                trace: "AGY -> ui/control { scale:\"large\" }".into(),
+                need_agy_setup: false,
+                open_agy_desktop: false,
             },
             None,
         ));
@@ -1416,7 +1651,9 @@ async fn handle_agent_assist(
         return Ok(ok_json(
             AssistRes {
                 reply: "已为您切换为浅色主题。".into(),
-                trace: "POST /api/agent/ui/control { theme:\"light\" }".into(),
+                trace: "AGY -> ui/control { theme:\"light\" }".into(),
+                need_agy_setup: false,
+                open_agy_desktop: false,
             },
             None,
         ));
@@ -1432,7 +1669,9 @@ async fn handle_agent_assist(
         return Ok(ok_json(
             AssistRes {
                 reply: "已为您切换为 Antigravity 深色主题。".into(),
-                trace: "POST /api/agent/ui/control { theme:\"dark\" }".into(),
+                trace: "AGY -> ui/control { theme:\"dark\" }".into(),
+                need_agy_setup: false,
+                open_agy_desktop: false,
             },
             None,
         ));
@@ -1448,13 +1687,42 @@ async fn handle_agent_assist(
         return Ok(ok_json(
             AssistRes {
                 reply: "已带您切到「监视窗」，所有已打开的窗口都在小方块里一目了然。".into(),
-                trace: "POST /api/agent/ui/control { navigate:\"monitor\" }".into(),
+                trace: "AGY -> ui/control { navigate:\"monitor\" }".into(),
+                need_agy_setup: false,
+                open_agy_desktop: false,
             },
             None,
         ));
     }
 
-    // 2. Proxy Heal / Switch Fast Node
+    // 2. Account Switching
+    if raw.contains("切换账号") || raw.contains("换号") || raw.contains("换个号") || raw.contains("共享号") || raw.contains("主力号") {
+        let switched = {
+            let mut st = c.local_state.write().await;
+            st.ensure_accounts_valid();
+            let cur_idx = st.accounts.iter().position(|a| a.id == st.active_account_id).unwrap_or(0);
+            let next_idx = if raw.contains("共享") || raw.contains("主力") {
+                st.accounts.iter().position(|a| a.id == "shared").unwrap_or((cur_idx + 1) % st.accounts.len())
+            } else {
+                (cur_idx + 1) % st.accounts.len()
+            };
+            st.active_account_id = st.accounts[next_idx].id.clone();
+            let _ = st.save();
+            st.accounts[next_idx].label.clone()
+        };
+        c.logger.ok("ACCOUNT", format!("随身助手已切换账号空间 -> {}", switched));
+        return Ok(ok_json(
+            AssistRes {
+                reply: format!("已为您切换到「{}」，接下来打开的 Gemini / NotebookLM / 翻译都将自动共用此账号的持续登录。", switched),
+                trace: format!("AGY -> accounts/select {{ label:\"{}\" }}", switched),
+                need_agy_setup: false,
+                open_agy_desktop: false,
+            },
+            None,
+        ));
+    }
+
+    // 3. Proxy Heal / Switch Fast Node
     if raw.contains("换线") || raw.contains("网慢") || raw.contains("连不上") || raw.contains("卡顿") || raw.contains("修复网络") {
         let _ = c.ensure_proxy_running().await;
         match c.mihomo.lock().await.switch_to_next_fast_node().await {
@@ -1463,7 +1731,9 @@ async fn handle_agent_assist(
                 return Ok(ok_json(
                     AssistRes {
                         reply: format!("已为您自动切换到更快的合规线路：{}（{} ms）。", node, ms),
-                        trace: "POST /api/agent/proxy/heal -> ok".into(),
+                        trace: "AGY -> proxy/heal -> ok".into(),
+                        need_agy_setup: false,
+                        open_agy_desktop: false,
                     },
                     None,
                 ));
@@ -1472,7 +1742,9 @@ async fn handle_agent_assist(
                 return Ok(ok_json(
                     AssistRes {
                         reply: format!("切线时遇到提示：{}。建议打开左下角设置刷新订阅。", e),
-                        trace: "POST /api/agent/proxy/heal -> warn".into(),
+                        trace: "AGY -> proxy/heal -> warn".into(),
+                        need_agy_setup: false,
+                        open_agy_desktop: false,
                     },
                     None,
                 ));
@@ -1480,9 +1752,10 @@ async fn handle_agent_assist(
         }
     }
 
-    // 3. NotebookLM + File Import
+    // 4. NotebookLM + File Import
     if raw.contains("笔记本") || low.contains("notebook") || raw.contains("导文件") || raw.contains("复习资料") {
         let _ = c.ensure_proxy_running().await;
+        let acc = c.local_state.read().await.active_account();
         let want_pick = raw.contains("导") || raw.contains("文件") || raw.contains("资料");
         let mut staged_names = Vec::new();
         if want_pick {
@@ -1501,12 +1774,15 @@ async fn handle_agent_assist(
         c.emit(AppEvent::SpawnNotebook {
             title: Some("学习笔记本".into()),
             files: staged_names.clone(),
+            account_id: Some(acc.id),
+            account_label: Some(acc.label.clone()),
         });
         let reply = if staged_names.is_empty() {
-            "已为您单独打开一个新的 NotebookLM 窗体，直接把资料拖进去就能检索问答或生成中文音频。".into()
+            format!("已使用「{}」为您单开一个新的 NotebookLM 窗体，直接拖入资料即可检索问答或生成中文音频。", acc.label)
         } else {
             format!(
-                "已单开 NotebookLM 窗体，并整理好 {} 份资料（{}），把弹出的文件夹内容拖进去就能开始学习。",
+                "已使用「{}」单开 NotebookLM 窗体，并整理好 {} 份资料（{}），把弹出的文件夹内容拖进去即可开始学习。",
+                acc.label,
                 staged_names.len(),
                 staged_names.iter().take(2).cloned().collect::<Vec<_>>().join("、")
             )
@@ -1514,31 +1790,32 @@ async fn handle_agent_assist(
         return Ok(ok_json(
             AssistRes {
                 reply,
-                trace: format!("POST /api/agent/notebooklm/open {{ files:{} }}", staged_names.len()),
+                trace: format!("AGY -> notebooklm/open {{ files:{} }}", staged_names.len()),
+                need_agy_setup: false,
+                open_agy_desktop: false,
             },
             None,
         ));
     }
 
-    // 4. Desktop Organizer
+    // 5. Desktop Organizer
     if raw.contains("整理桌面") || raw.contains("整理下载") {
         let kind = if raw.contains("下载") { "downloads" } else { "desktop" };
-        match tokio::task::spawn_blocking(move || safe_organize_folder(kind)).await {
-            Ok(Ok(res)) => {
-                c.logger.ok("TOOL", &res.summary);
-                return Ok(ok_json(
-                    AssistRes {
-                        reply: res.summary,
-                        trace: format!("POST /api/tools/organize {{ target:\"{}\" }}", kind),
-                    },
-                    None,
-                ));
-            }
-            _ => {}
+        if let Ok(Ok(res)) = tokio::task::spawn_blocking(move || safe_organize_folder(kind)).await {
+            c.logger.ok("TOOL", &res.summary);
+            return Ok(ok_json(
+                AssistRes {
+                    reply: res.summary,
+                    trace: format!("AGY -> tools/organize {{ target:\"{}\" }}", kind),
+                    need_agy_setup: false,
+                    open_agy_desktop: false,
+                },
+                None,
+            ));
         }
     }
 
-    // 5. GitHub Update Check
+    // 6. GitHub Update Check
     if raw.contains("更新") || raw.contains("新版本") || raw.contains("升级") {
         match c.check_app_update_now().await {
             Ok(info) if info.update_available => {
@@ -1552,10 +1829,12 @@ async fn handle_agent_assist(
                 return Ok(ok_json(
                     AssistRes {
                         reply: format!(
-                            "检测到 GitHub 新版本 {}，已在主界面顶部弹出「立即更新」按钮，点一下就会自动升级。",
+                            "检测到 GitHub 新版本 {}，已在主界面弹出「立即更新」按钮，点击即可自动升级并查看实时进度。",
                             info.latest_tag.as_deref().unwrap_or("")
                         ),
-                        trace: "POST /api/update/check -> update_available".into(),
+                        trace: "AGY -> update/check -> update_available".into(),
+                        need_agy_setup: false,
+                        open_agy_desktop: false,
                     },
                     None,
                 ));
@@ -1564,7 +1843,9 @@ async fn handle_agent_assist(
                 return Ok(ok_json(
                     AssistRes {
                         reply: format!("当前 v{} 已经是最新版本，无需更新。", APP_VERSION),
-                        trace: "POST /api/update/check -> up_to_date".into(),
+                        trace: "AGY -> update/check -> up_to_date".into(),
+                        need_agy_setup: false,
+                        open_agy_desktop: false,
                     },
                     None,
                 ));
@@ -1573,7 +1854,9 @@ async fn handle_agent_assist(
                 return Ok(ok_json(
                     AssistRes {
                         reply: format!("检查更新时遇到提示：{}", e),
-                        trace: "POST /api/update/check -> err".into(),
+                        trace: "AGY -> update/check -> err".into(),
+                        need_agy_setup: false,
+                        open_agy_desktop: false,
                     },
                     None,
                 ));
@@ -1581,36 +1864,112 @@ async fn handle_agent_assist(
         }
     }
 
-    // 6. Launch Antigravity directly
-    if raw.contains("打开agy") || raw.contains("打开 antigravity") || raw.contains("启动主程序") {
+    // 7. Launch Antigravity Desktop explicitly
+    if low.contains("打开agy") || low.contains("打开 antigravity") || raw.contains("启动主程序") {
         c.emit(AppEvent::LaunchAgy);
         return Ok(ok_json(
             AssistRes {
                 reply: "正在为您打开 Antigravity 桌面端，已自动进入家庭工作区。".into(),
-                trace: "POST /api/agy/launch".into(),
+                trace: "AGY -> agy/launch".into(),
+                need_agy_setup: false,
+                open_agy_desktop: false,
             },
             None,
         ));
     }
 
-    // 7. Default & Gemini Tasks / Quick Q&A: Expand Gemini outward side-wing and prefill prompt!
-    let _ = c.ensure_proxy_running().await;
-    let is_task = raw.contains("任务") || raw.contains("提醒") || raw.contains("定时");
-    c.emit(AppEvent::OpenGemini {
-        prompt: Some(raw.to_string()),
-        create_task: is_task,
-        toggle: false,
-        always_on_top: None,
-    });
-    let reply = if is_task {
-        "已为您展开右侧 Gemini 独立侧窗并填好定时任务内容，直接在侧窗中发送即可生效。".into()
-    } else {
-        "已为您展开右侧 Gemini 独立侧窗并填好您的问题，直接在侧窗里就能查看回答。".into()
+    // 8. ONLY route to Gemini Side-Wing when the user EXPLICITLY asks for Gemini or creating a Gemini task!
+    let explicit_gemini = low.contains("gemini")
+        || raw.contains("杰米尼")
+        || raw.contains("侧窗")
+        || (raw.contains("建") && raw.contains("任务"))
+        || (raw.contains("提醒") && raw.contains("任务"));
+    if explicit_gemini {
+        let _ = c.ensure_proxy_running().await;
+        let acc = c.local_state.read().await.active_account();
+        let is_task = raw.contains("任务") || raw.contains("提醒") || raw.contains("定时");
+        c.emit(AppEvent::OpenGemini {
+            prompt: Some(raw.to_string()),
+            create_task: is_task,
+            toggle: false,
+            always_on_top: None,
+            account_id: Some(acc.id),
+            account_label: Some(acc.label.clone()),
+        });
+        let reply = if is_task {
+            format!("已按您的要求使用「{}」展开右侧 Gemini 外展侧窗并填好定时任务，直接在侧窗中发送即可。", acc.label)
+        } else {
+            format!("已按您的要求使用「{}」展开右侧 Gemini 外展侧窗并填好您的问题。", acc.label)
+        };
+        return Ok(ok_json(
+            AssistRes {
+                reply,
+                trace: format!("AGY -> gemini/open {{ account:\"{}\", create_task:{} }}", acc.label, is_task),
+                need_agy_setup: false,
+                open_agy_desktop: false,
+            },
+            None,
+        ));
+    }
+
+    // 9. DEFAULT ROUTE: Connect directly to internal Antigravity (`agy -p`)! NEVER hijack to Gemini!
+    let proxy_port = {
+        let mut m = c.mihomo.lock().await;
+        if m.is_running() { Some(m.mixed_port) } else { None }
     };
+    let ws_name = c.preset.read().await.family_workspace_name.clone();
+    let ws = ensure_family_workspace(&c.install_dir, &ws_name);
+    let bridge_port = *c.server_port.read().await;
+
+    if let Some(agy_cli) = find_agy_cli(&c.install_dir) {
+        c.logger.agy("AGY", format!("调用内部 agy -p 处理自然语言需求：「{}」", raw));
+        match query_internal_agy(&agy_cli, &ws, proxy_port, bridge_port, &c.token, raw).await {
+            Ok(res) => {
+                if res.quota_limited {
+                    *c.quota_status.write().await = AgyQuotaStatus {
+                        limit_reached: true,
+                        message: Some("Antigravity 当前周期额度已达上限".into()),
+                        reset_hint: Some("稍后自动恢复 · 如需临时提问可明确说「帮我问问 Gemini」".into()),
+                        detected_at: Some(chrono::Local::now().format("%H:%M").to_string()),
+                    };
+                    c.logger.warn("QUOTA", "内部 agy 对话返回额度上限提示");
+                }
+                return Ok(ok_json(
+                    AssistRes {
+                        reply: res.answer,
+                        trace: "内部 AGY (agy -p) 已直接回复".into(),
+                        need_agy_setup: res.auth_required,
+                        open_agy_desktop: false,
+                    },
+                    None,
+                ));
+            }
+            Err(e) => {
+                c.logger.warn("AGY", format!("内部 agy 调用异常：{}", e));
+                return Ok(ok_json(
+                    AssistRes {
+                        reply: format!("内部 AGY 响应遇到小状况：{}。您可以直接点击下方「打开 Antigravity 桌面端」继续。", e),
+                        trace: "内部 AGY -> fallback".into(),
+                        need_agy_setup: false,
+                        open_agy_desktop: true,
+                    },
+                    None,
+                ));
+            }
+        }
+    }
+
+    // Internal `agy` CLI not downloaded yet — hand off cleanly to workspace + offer 1-click CLI setup (never wrongly open Gemini!)
+    let _ = copy_text_to_clipboard(raw);
+    let brief_path = ws.join("待处理文件").join("随身助手最新需求.txt");
+    let _ = std::fs::write(&brief_path, raw);
+    c.logger.info("AGY", "本机尚未安装内部 agy 命令行引擎，已暂存需求并提示一键开启直连");
     Ok(ok_json(
         AssistRes {
-            reply,
-            trace: format!("POST /api/agent/gemini/open {{ create_task:{} }}", is_task),
+            reply: "本机还没有下载内部 AGY 随身引擎（只需一键准备一次，之后即可直接在随身助手内与内部 Antigravity 对话并控制全部功能）。\n\n同时我已把您的这句话复制到剪贴板并存入家庭工作区，您也可以直接点下方「打开 Antigravity 桌面端」粘贴使用；如果确实想问 Gemini，只需说「帮我问问 Gemini ...」。".into(),
+            trace: "内部 AGY 引擎待一键准备（已保留原意，未误发至 Gemini）".into(),
+            need_agy_setup: true,
+            open_agy_desktop: true,
         },
         None,
     ))
@@ -1677,6 +2036,7 @@ async fn handle_tool_run(
         }
         "study_notebook" => {
             let _ = c.ensure_proxy_running().await;
+            let acc = c.local_state.read().await.active_account();
             let picked = tokio::task::spawn_blocking(|| pick_files_dialog("选择要导入学习笔记本的文件（可多选，也可直接取消空白打开）"))
                 .await
                 .unwrap_or_default();
@@ -1692,6 +2052,8 @@ async fn handle_tool_run(
             c.emit(AppEvent::SpawnNotebook {
                 title: Some("学习笔记本".into()),
                 files: files.clone(),
+                account_id: Some(acc.id),
+                account_label: Some(acc.label),
             });
             c.logger.ok("TOOL", format!("打开学习笔记本（准备 {} 份文件）", files.len()));
             Ok(ok_json(
@@ -1701,7 +2063,11 @@ async fn handle_tool_run(
         }
         "translate" => {
             let _ = c.ensure_proxy_running().await;
-            c.emit(AppEvent::OpenTranslate);
+            let acc = c.local_state.read().await.active_account();
+            c.emit(AppEvent::OpenTranslate {
+                account_id: acc.id,
+                account_label: acc.label,
+            });
             c.logger.info("TOOL", "已打开独立谷歌翻译窗口");
             Ok(ok_json(serde_json::json!({ "opened": true }), Some("已打开谷歌翻译".into())))
         }
@@ -1850,6 +2216,7 @@ struct SettingsReq {
     auto_heal_proxy: Option<bool>,
     auto_start_on_login: Option<bool>,
     floating_helper_enabled: Option<bool>,
+    auto_check_update_on_start: Option<bool>,
 }
 
 async fn handle_settings(
@@ -1877,6 +2244,10 @@ async fn handle_settings(
         if let Some(v) = req.floating_helper_enabled {
             st.floating_helper_enabled = v;
             c.logger.info("APP", if v { "已开启页面内随身悬浮助手" } else { "已隐藏页面内随身悬浮助手" });
+        }
+        if let Some(v) = req.auto_check_update_on_start {
+            st.auto_check_update_on_start = v;
+            c.logger.info("UPDATE", if v { "已开启每次启动自动检测 GitHub 更新" } else { "已关闭启动自动检测更新" });
         }
         let _ = st.save();
     }
@@ -2129,6 +2500,8 @@ fn sync_windows_snapshot(
         .map(|w| ManagedWindowInfo {
             id: w.id.clone(),
             kind: w.kind.clone(),
+            account_id: w.account_id.clone(),
+            account_label: w.account_label.clone(),
             title: w.title.clone(),
             visible: w.visible,
             always_on_top: w.always_on_top,
@@ -2206,11 +2579,37 @@ fn build_gemini_prompt_injection_js(prompt: &str, create_task: bool) -> String {
     )
 }
 
+fn account_web_context_subdir(account_id: &str) -> String {
+    if account_id == "family" {
+        // Keep exact v3.0.0-beta.1..3 directory for default family slot so existing Google login cookies stay intact!
+        "shared_google".to_string()
+    } else {
+        let safe: String = account_id
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+            .collect();
+        format!("shared_google_{}", if safe.is_empty() { "alt" } else { &safe })
+    }
+}
+
+fn get_or_create_account_context<'a>(
+    contexts: &'a mut HashMap<String, WebContext>,
+    account_id: &str,
+) -> &'a mut WebContext {
+    if !contexts.contains_key(account_id) {
+        let dir = webview_data_dir(&account_web_context_subdir(account_id));
+        contexts.insert(account_id.to_string(), WebContext::new(Some(dir)));
+    }
+    contexts.get_mut(account_id).unwrap()
+}
+
 fn spawn_google_child_window(
     target: &EventLoopWindowTarget<AppEvent>,
     google_ctx: &mut WebContext,
     id: String,
     kind: &str,
+    account_id: &str,
+    account_label: &str,
     title: &str,
     url: &str,
     size: (f64, f64),
@@ -2249,6 +2648,8 @@ fn spawn_google_child_window(
         window,
         id,
         kind: kind.to_string(),
+        account_id: account_id.to_string(),
+        account_label: account_label.to_string(),
         title: title.to_string(),
         files,
         always_on_top: false,
@@ -2334,7 +2735,11 @@ fn main() {
     let main_win_id = window.id();
 
     let mut app_web_context = WebContext::new(Some(webview_data_dir("app")));
-    let mut google_web_context = WebContext::new(Some(webview_data_dir("shared_google")));
+    let mut google_contexts: HashMap<String, WebContext> = HashMap::new();
+    google_contexts.insert(
+        "family".to_string(),
+        WebContext::new(Some(webview_data_dir("shared_google"))),
+    );
 
     let drop_proxy = proxy.clone();
     let webview_res = WebViewBuilder::with_web_context(&mut app_web_context)
@@ -2417,11 +2822,15 @@ fn main() {
                 create_task: false,
                 toggle: true,
                 always_on_top: None,
+                account_id: None,
+                account_label: None,
             });
         } else if ev.id == id_nlm {
             let _ = p_menu.send_event(AppEvent::SpawnNotebook {
                 title: None,
                 files: Vec::new(),
+                account_id: None,
+                account_label: None,
             });
         } else if ev.id == id_switch {
             let _ = p_menu.send_event(AppEvent::SwitchFast);
@@ -2445,7 +2854,7 @@ fn main() {
     }));
 
     let mut children: HashMap<WindowId, ManagedNativeWin> = HashMap::new();
-    let mut gemini_win_id: Option<WindowId> = None;
+    let mut gemini_wins: HashMap<String, WindowId> = HashMap::new();
     let mut nlm_counter: usize = 0;
 
     let ctrl_loop = ctrl.clone();
@@ -2470,8 +2879,8 @@ fn main() {
                             }
                         }
                         WindowEvent::Moved(_) => {
-                            if let Some(gid) = gemini_win_id {
-                                if let Some(g) = children.get(&gid) {
+                            for gid in gemini_wins.values() {
+                                if let Some(g) = children.get(gid) {
                                     if g.visible {
                                         position_gemini_outside_right(&window, &g.window);
                                     }
@@ -2481,7 +2890,8 @@ fn main() {
                         _ => {}
                     }
                 } else if let WindowEvent::CloseRequested = win_ev {
-                    if Some(window_id) == gemini_win_id {
+                    let is_gemini = gemini_wins.values().any(|&id| id == window_id);
+                    if is_gemini {
                         if let Some(g) = children.get_mut(&window_id) {
                             g.window.set_visible(false);
                             g.visible = false;
@@ -2508,8 +2918,28 @@ fn main() {
                 create_task,
                 toggle,
                 always_on_top,
+                account_id,
+                account_label,
             }) => {
-                if let Some(gid) = gemini_win_id {
+                let (acc_id, acc_label) = match (account_id, account_label) {
+                    (Some(id), Some(lb)) => (id, lb),
+                    _ => rt.block_on(async {
+                        let a = ctrl_loop.local_state.read().await.active_account();
+                        (a.id, a.label)
+                    }),
+                };
+
+                // Hide any other account's visible Gemini wing when switching accounts cleanly
+                for (other_acc, &other_wid) in &gemini_wins {
+                    if other_acc != &acc_id {
+                        if let Some(og) = children.get_mut(&other_wid) {
+                            og.window.set_visible(false);
+                            og.visible = false;
+                        }
+                    }
+                }
+
+                if let Some(&gid) = gemini_wins.get(&acc_id) {
                     if let Some(g) = children.get_mut(&gid) {
                         if toggle && g.visible && prompt.is_none() {
                             g.window.set_visible(false);
@@ -2535,12 +2965,17 @@ fn main() {
                     }
                 }
 
+                let ctx = get_or_create_account_context(&mut google_contexts, &acc_id);
+                let win_id_str = format!("gemini-{}", acc_id);
+                let win_title = format!("Gemini 侧窗 · {}", acc_label);
                 if let Some(mut g) = spawn_google_child_window(
                     target,
-                    &mut google_web_context,
-                    "gemini-wing".into(),
+                    ctx,
+                    win_id_str,
                     "gemini",
-                    "Gemini 外展侧窗",
+                    &acc_id,
+                    &acc_label,
+                    &win_title,
                     "https://gemini.google.com/app",
                     (420.0, 650.0),
                     0,
@@ -2557,7 +2992,7 @@ fn main() {
                             .evaluate_script(&build_gemini_prompt_injection_js(p, create_task));
                     }
                     let wid = g.window.id();
-                    gemini_win_id = Some(wid);
+                    gemini_wins.insert(acc_id, wid);
                     children.insert(wid, g);
                     sync_windows_snapshot(&rt, &ctrl_loop, &children);
                 } else {
@@ -2565,18 +3000,33 @@ fn main() {
                 }
             }
 
-            Event::UserEvent(AppEvent::SpawnNotebook { title, files }) => {
+            Event::UserEvent(AppEvent::SpawnNotebook {
+                title,
+                files,
+                account_id,
+                account_label,
+            }) => {
+                let (acc_id, acc_label) = match (account_id, account_label) {
+                    (Some(id), Some(lb)) => (id, lb),
+                    _ => rt.block_on(async {
+                        let a = ctrl_loop.local_state.read().await.active_account();
+                        (a.id, a.label)
+                    }),
+                };
                 nlm_counter += 1;
                 let id = format!("nlm-{}", nlm_counter);
                 let label = match title.filter(|s| !s.trim().is_empty()) {
-                    Some(t) => format!("NotebookLM · {}", t.trim()),
-                    None => format!("NotebookLM #{}", nlm_counter),
+                    Some(t) => format!("NotebookLM · {} [{}]", t.trim(), acc_label),
+                    None => format!("NotebookLM #{} [{}]", nlm_counter, acc_label),
                 };
+                let ctx = get_or_create_account_context(&mut google_contexts, &acc_id);
                 if let Some(win) = spawn_google_child_window(
                     target,
-                    &mut google_web_context,
+                    ctx,
                     id,
                     "notebooklm",
+                    &acc_id,
+                    &acc_label,
                     &label,
                     "https://notebooklm.google.com/",
                     (960.0, 680.0),
@@ -2591,10 +3041,14 @@ fn main() {
                 }
             }
 
-            Event::UserEvent(AppEvent::OpenTranslate) => {
+            Event::UserEvent(AppEvent::OpenTranslate {
+                account_id,
+                account_label,
+            }) => {
+                let win_key = format!("translate-{}", account_id);
                 let existing = children
                     .iter()
-                    .find(|(_, w)| w.id == "translate")
+                    .find(|(_, w)| w.id == win_key)
                     .map(|(k, _)| *k);
                 if let Some(wid) = existing {
                     if let Some(w) = children.get_mut(&wid) {
@@ -2604,22 +3058,66 @@ fn main() {
                         w.visible = true;
                     }
                     sync_windows_snapshot(&rt, &ctrl_loop, &children);
-                } else if let Some(win) = spawn_google_child_window(
-                    target,
-                    &mut google_web_context,
-                    "translate".into(),
-                    "translate",
-                    "谷歌翻译",
-                    "https://translate.google.com/",
-                    (860.0, 620.0),
-                    2,
-                    Vec::new(),
-                ) {
-                    let wid = win.window.id();
-                    children.insert(wid, win);
+                } else {
+                    let ctx = get_or_create_account_context(&mut google_contexts, &account_id);
+                    if let Some(win) = spawn_google_child_window(
+                        target,
+                        ctx,
+                        win_key,
+                        "translate",
+                        &account_id,
+                        &account_label,
+                        &format!("谷歌翻译 · {}", account_label),
+                        "https://translate.google.com/",
+                        (860.0, 620.0),
+                        2,
+                        Vec::new(),
+                    ) {
+                        let wid = win.window.id();
+                        children.insert(wid, win);
+                        sync_windows_snapshot(&rt, &ctrl_loop, &children);
+                    } else {
+                        open_url_in_browser("https://translate.google.com/");
+                    }
+                }
+            }
+
+            Event::UserEvent(AppEvent::OpenAccountLogin {
+                account_id,
+                account_label,
+            }) => {
+                let win_key = format!("login-{}", account_id);
+                let existing = children
+                    .iter()
+                    .find(|(_, w)| w.id == win_key)
+                    .map(|(k, _)| *k);
+                if let Some(wid) = existing {
+                    if let Some(w) = children.get_mut(&wid) {
+                        w.window.set_visible(true);
+                        w.window.set_minimized(false);
+                        w.window.set_focus();
+                        w.visible = true;
+                    }
                     sync_windows_snapshot(&rt, &ctrl_loop, &children);
                 } else {
-                    open_url_in_browser("https://translate.google.com/");
+                    let ctx = get_or_create_account_context(&mut google_contexts, &account_id);
+                    if let Some(win) = spawn_google_child_window(
+                        target,
+                        ctx,
+                        win_key,
+                        "account_login",
+                        &account_id,
+                        &account_label,
+                        &format!("统一登录 Google 账号 · {}", account_label),
+                        "https://accounts.google.com/",
+                        (540.0, 680.0),
+                        1,
+                        Vec::new(),
+                    ) {
+                        let wid = win.window.id();
+                        children.insert(wid, win);
+                        sync_windows_snapshot(&rt, &ctrl_loop, &children);
+                    }
                 }
             }
 
@@ -2632,7 +3130,7 @@ fn main() {
                     match action.as_str() {
                         "focus" => {
                             if let Some(w) = children.get_mut(&wid) {
-                                if w.id == "gemini-wing" {
+                                if w.kind == "gemini" {
                                     position_gemini_outside_right(&window, &w.window);
                                 }
                                 w.window.set_visible(true);
@@ -2648,7 +3146,8 @@ fn main() {
                             }
                         }
                         "close" => {
-                            if Some(wid) == gemini_win_id {
+                            let is_gem = gemini_wins.values().any(|&g| g == wid);
+                            if is_gem {
                                 if let Some(w) = children.get_mut(&wid) {
                                     w.window.set_visible(false);
                                     w.visible = false;
@@ -2765,6 +3264,11 @@ async fn start_daily_server(c: Arc<DailyController>) -> Result<u16> {
     let app = Router::new()
         .route("/", get(handle_index))
         .route("/api/status", get(handle_status))
+        .route("/api/progress", get(handle_progress))
+        .route("/api/accounts/select", post(handle_account_select))
+        .route("/api/accounts/save", post(handle_account_save))
+        .route("/api/accounts/open-login", post(handle_account_open_login))
+        .route("/api/agy/prepare-cli", post(handle_agy_cli_prepare))
         .route("/api/proxy/start", post(handle_proxy_start))
         .route("/api/proxy/stop", post(handle_proxy_stop))
         .route("/api/proxy/switch-fast", post(handle_switch_fast))

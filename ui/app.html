@@ -428,6 +428,57 @@ button { font-family: inherit; }
 .diag-item { padding: 9px 12px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 0.8rem; }
 .hidden { display: none !important; }
 
+/* ===== Account Switcher Pill in Sidebar ===== */
+.acct-box { position: relative; margin: 0 4px 10px; }
+.acct-pill {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 7px;
+  padding: 6.5px 10px; border-radius: 10px; background: var(--pill);
+  border: 1px solid var(--border); color: var(--fg); font-size: 0.78rem; font-weight: 560;
+  cursor: pointer; white-space: nowrap; transition: all .14s;
+}
+.acct-pill:hover { background: var(--pill-hover); border-color: var(--border-strong); }
+.acct-pill-left { display: flex; align-items: center; gap: 7px; min-width: 0; overflow: hidden; }
+.acct-pill-left span { overflow: hidden; text-overflow: ellipsis; }
+.acct-menu {
+  position: absolute; left: 0; right: 0; bottom: calc(100% + 6px);
+  background: var(--float-bg); backdrop-filter: blur(18px);
+  border: 1px solid var(--border-strong); border-radius: 13px;
+  box-shadow: 0 14px 36px rgba(0,0,0,0.46); padding: 6px;
+  display: none; flex-direction: column; gap: 3px; z-index: 50;
+}
+[data-theme="light"] .acct-menu { box-shadow: 0 10px 30px rgba(15,23,42,0.16); }
+.acct-menu.open { display: flex; }
+.acct-item {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  padding: 7px 9px; border-radius: 9px; border: none; background: transparent;
+  color: var(--fg-2); font-size: 0.78rem; font-weight: 550; cursor: pointer; text-align: left;
+  white-space: nowrap; transition: background .12s;
+}
+.acct-item:hover { background: var(--pill-hover); color: var(--fg); }
+.acct-item.active { background: var(--accent-soft); color: var(--accent); font-weight: 640; }
+.acct-div { height: 1px; background: var(--border); margin: 3px 4px; }
+.acct-tag {
+  font-size: 0.67rem; font-weight: 600; padding: 1.5px 6px; border-radius: 999px;
+  background: var(--pill); color: var(--fg-2); white-space: nowrap; flex-shrink: 0;
+}
+
+/* ===== Global Floating Live Progress Strip (Visible on EVERY view!) ===== */
+.global-prog {
+  position: fixed; left: 224px; right: 20px; top: 14px; z-index: 42;
+  padding: 10px 14px; border-radius: 13px;
+  background: var(--float-bg); backdrop-filter: blur(18px);
+  border: 1px solid rgba(76,142,255,0.34);
+  box-shadow: 0 12px 32px rgba(0,0,0,0.36);
+  display: none; flex-direction: column; gap: 5px;
+}
+[data-theme="light"] .global-prog { box-shadow: 0 8px 24px rgba(15,23,42,0.14); }
+.global-prog.show { display: flex; }
+.gp-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 0.8rem; font-weight: 620; }
+.gp-pct { font-variant-numeric: tabular-nums; color: var(--accent); white-space: nowrap; flex-shrink: 0; }
+.gp-detail { font-size: 0.73rem; color: var(--fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.hp-act-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; align-self: flex-start; }
+
 /* ===== IN-APP FLOATING HELP ORB & POPOVER (Cleanly inside Easy2AGY!) ===== */
 .help-float-wrap {
   position: fixed; right: 20px; bottom: 18px; z-index: 45;
@@ -550,6 +601,17 @@ button { font-family: inherit; }
     </button>
   </nav>
 
+  <div class="acct-box" id="acctBox">
+    <div class="acct-menu" id="acctMenu"></div>
+    <button class="acct-pill" onclick="toggleAcctMenu(event)" title="切换或统一登录共享 Google 账号">
+      <span class="acct-pill-left">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+        <span id="acctActiveLabel">家人常用号</span>
+      </span>
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="6 9 12 15 18 9"/></svg>
+    </button>
+  </div>
+
   <div class="rail-foot">
     <button class="foot-icon" id="btnTheme" title="浅色 / 深色" onclick="toggleTheme()"></button>
     <button class="foot-icon" id="btnScale" title="关怀大字" onclick="toggleScale()">Aa</button>
@@ -564,6 +626,13 @@ button { font-family: inherit; }
 </aside>
 
 <main class="canvas">
+  <!-- Global Live Progress Bar (Updates, Speed Tests, AGY Downloads — Always Visible!) -->
+  <div class="global-prog" id="globalProg">
+    <div class="gp-head"><span id="gpStage">处理中...</span><span class="gp-pct" id="gpPct">0%</span></div>
+    <div class="prog-track" style="margin-top:0;"><div class="prog-fill" id="gpFill"></div></div>
+    <div class="gp-detail" id="gpDetail"></div>
+  </div>
+
   <!-- ===== VIEW 1: 开始 ===== -->
   <section class="view home-center active" id="view-home">
     <div class="home-focus">
@@ -810,11 +879,15 @@ button { font-family: inherit; }
           </div>
         </div>
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;flex-wrap:wrap;">
-          <div style="font-size:0.8rem;color:var(--fg-2);" id="ghStatusLine">当前版本 v3.0.0-beta.1</div>
+          <div style="font-size:0.8rem;color:var(--fg-2);" id="ghStatusLine">当前版本 v3.0.0-beta.4</div>
           <div style="display:flex;gap:6px;">
-            <button class="btn btn-sm" onclick="checkGithubUpdate()">立即检查更新</button>
+            <button class="btn btn-sm" id="btnCheckGh" onclick="checkGithubUpdate()">立即检查更新</button>
             <button class="btn btn-p btn-sm hidden" id="btnApplyGh" onclick="applyGithubUpdate()">一键同步升级</button>
           </div>
+        </div>
+        <div class="maint-card" style="margin-top:12px;">
+          <div><div style="font-weight:600;font-size:0.82rem;">每次启动自动检测更新</div><div style="font-size:0.73rem;color:var(--fg-2);">打开助手时后台检测 GitHub 新版本并提示</div></div>
+          <button class="sw on" id="swAutoCheckUpd" onclick="toggleSetting('auto_check_update_on_start')"></button>
         </div>
         <div class="json-preview hidden" id="ghNotesBox" style="margin-top:10px;background:var(--input);border:1px solid var(--border);border-radius:10px;"></div>
       </div>
@@ -842,11 +915,25 @@ button { font-family: inherit; }
       </div>
 
       <div class="card">
-        <div class="card-title">Google 家庭组账号登录</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <div class="card-title" style="margin-bottom:0;">多账号共享持续登录空间</div>
+          <button class="btn btn-p btn-sm" onclick="openAccountLogin()">统一登录当前账号</button>
+        </div>
+        <div style="font-size:0.77rem;color:var(--fg-2);margin-bottom:10px;">每个账号只需登录一次 Google，该账号下的 Gemini 侧窗、所有 NotebookLM 窗体与翻译全部自动免登共用。</div>
+        <div id="acctManageList" style="display:flex;flex-direction:column;gap:7px;margin-bottom:10px;"></div>
+        <div class="input-row">
+          <input class="text-input" id="newAcctLabel" placeholder="新增账号名称（如：妈妈的号 / 我的主力号）">
+          <button class="btn btn-sm" onclick="addAccountProfile()">新增空间</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Antigravity 桌面端与内部 AGY 引擎</div>
         <div style="font-size:0.79rem;color:var(--fg-2);margin-bottom:10px;" id="authLine">检测中...</div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button class="btn btn-p btn-sm" onclick="browserLogin()">浏览器正常登录</button>
-          <button class="btn btn-sm" onclick="startRemoteAuth()">远程协助登录（发链接给家人）</button>
+          <button class="btn btn-p btn-sm" onclick="prepareInternalAgy()">一键连接内部 AGY 引擎</button>
+          <button class="btn btn-sm" onclick="browserLogin()">浏览器正常登录</button>
+          <button class="btn btn-sm" onclick="startRemoteAuth()">远程协助登录</button>
         </div>
         <div id="remoteBox" class="hidden" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border);">
           <div style="font-size:0.78rem;color:var(--fg-2);margin-bottom:8px;" id="remoteMsg"></div>
@@ -913,18 +1000,18 @@ button { font-family: inherit; }
         <button class="btn btn-sm" onclick="toggleHelpFloat(false)">收起</button>
       </div>
       <div class="hp-body" id="hpBody">
-        <div class="hp-msg ai">不知道点哪里，或者想让我直接帮你开 Gemini 建任务、导文件进笔记本？打字或点麦克风说话就行。</div>
+        <div class="hp-msg ai">我是连接内部 Antigravity 的随身助手：直接说你的需求我来帮办；如果专门想问 Gemini，只要说「帮我问问 Gemini ...」就行。</div>
       </div>
       <div class="hp-quick">
-        <button class="hp-chip" onclick="sendHelpPreset('帮我打开 Gemini 建一个每周提醒任务')">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M12 2C12.8 7.5 16.5 11.2 22 12C16.5 12.8 12.8 16.5 12 22C11.2 16.5 7.5 12.8 2 12C7.5 11.2 11.2 7.5 12 2Z" fill="url(#gg)"/></svg>
-          <span>开 Gemini 建任务</span>
-        </button>
         <button class="hp-chip" onclick="sendHelpPreset('把我的文件导进一个新的学习笔记本')">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
           <span>导文件开笔记本</span>
         </button>
-        <button class="hp-chip" onclick="sendHelpPreset('字有点小，帮我调大字号')">Aa 调大字号</button>
+        <button class="hp-chip" onclick="sendHelpPreset('帮我问问 Gemini 今天适合做什么家常菜')">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M12 2C12.8 7.5 16.5 11.2 22 12C16.5 12.8 12.8 16.5 12 22C11.2 16.5 7.5 12.8 2 12C7.5 11.2 11.2 7.5 12 2Z" fill="url(#gg)"/></svg>
+          <span>问问 Gemini</span>
+        </button>
+        <button class="hp-chip" onclick="sendHelpPreset('帮我切换账号')">切换账号</button>
         <button class="hp-chip" onclick="sendHelpPreset('帮我换一条更快的线路')">换快线路</button>
       </div>
       <div class="hp-input-row">
@@ -1106,6 +1193,10 @@ function renderAll() {
   document.getElementById('swHelper').classList.toggle('on', !!st.floating_helper_enabled);
   document.getElementById('helpFloatWrap').classList.toggle('hidden', !st.floating_helper_enabled);
   document.getElementById('swTray').classList.toggle('on', !!st.minimize_to_tray);
+  const swUpd = document.getElementById('swAutoCheckUpd');
+  if (swUpd) swUpd.classList.toggle('on', st.auto_check_update_on_start !== false);
+
+  renderAccountSwitcher();
 
   // Routing mode pills
   ['rule_social', 'smart_ai_only', 'global_overseas'].forEach(k => {
@@ -1115,7 +1206,8 @@ function renderAll() {
 
   // Companion pills & monitor badge
   const wins = st.windows || [];
-  const gemWin = wins.find(w => w.id === 'gemini-wing');
+  const activeAcct = st.active_account_id || 'family';
+  const gemWin = wins.find(w => w.kind === 'gemini' && w.account_id === activeAcct) || wins.find(w => w.kind === 'gemini' && w.visible);
   const gemLive = !!(gemWin && gemWin.visible);
   const nlmList = wins.filter(w => w.kind === 'notebooklm');
   document.getElementById('monCount').textContent = wins.length;
@@ -1166,16 +1258,8 @@ function renderAll() {
     notesBox.classList.add('hidden');
   }
 
-  // Progress bar
-  const p = st.progress || {};
-  const pw = document.getElementById('progWrap');
-  pw.classList.toggle('show', !!p.active);
-  if (p.active) {
-    document.getElementById('pStage').textContent = p.stage || '处理中...';
-    document.getElementById('pPct').textContent = (p.percent || 0) + '%';
-    document.getElementById('pFill').style.width = (p.percent || 0) + '%';
-    document.getElementById('pDetail').textContent = p.detail || '';
-  }
+  // Live global progress bar (synced across ALL views + inline home progress)
+  renderProgress(st.progress);
 
   // Subscription & Auth inside maintenance
   document.getElementById('subMetaLine').textContent =
@@ -1199,9 +1283,11 @@ function renderMonitor() {
     const statusLabel = w.kind === 'antigravity'
       ? (w.visible ? '运行中' : '点击启动')
       : w.kind === 'gemini'
-        ? (w.visible ? '已外展' : '待命中')
-        : ((w.files && w.files.length) ? `独立窗 · ${w.files.length} 文件` : '独立窗');
-    const shortTitle = w.title.replace(/^NotebookLM\s*·\s*/, '');
+        ? (w.visible ? `${w.account_label || '外展'} · 已展开` : `${w.account_label || '侧窗'} · 待命中`)
+        : w.kind === 'account_login'
+          ? `${w.account_label || ''} · 登录中`
+          : ((w.files && w.files.length) ? `${w.account_label || '独立窗'} · ${w.files.length} 文件` : `${w.account_label || '独立窗'}`);
+    const shortTitle = w.title.replace(/^NotebookLM\s*·\s*/, '').replace(/\s*\[[^\]]+\]\s*$/, '');
     const pinBtn = w.kind === 'gemini'
       ? `<button class="wt-pin${w.always_on_top ? ' on' : ''}" title="置顶" onclick="event.stopPropagation(); winAct('${esc(w.id)}','pin')">${SVG_PIN}</button>`
       : '';
@@ -1346,26 +1432,36 @@ async function applyRoutingMode(mode) {
 async function testAllNodes() {
   const btn = document.getElementById('btnSpeedTest');
   btn.disabled = true;
+  btn.textContent = '测速中...';
+  startFastProgressPoll();
   try {
     const j = await api('/api/proxy/test-all', 'POST');
     st = j.data;
     renderAll();
     showFb(j.message || '测速完成', 'netFb');
   } catch (e) { showFb(e.message, 'netFb'); }
-  finally { btn.disabled = false; }
+  finally {
+    stopFastProgressPoll();
+    btn.disabled = false;
+    btn.textContent = '一键测速';
+  }
 }
 
 /* ===== Actions ===== */
 async function launchAgy() {
   const btn = document.getElementById('btnLaunchAgy');
   btn.disabled = true;
+  startFastProgressPoll();
   try {
     const j = await api('/api/agy/launch', 'POST');
     st = j.data;
     renderAll();
     showFb(j.message || '正在打开 Antigravity');
   } catch (e) { showFb(e.message); }
-  finally { btn.disabled = false; }
+  finally {
+    stopFastProgressPoll();
+    btn.disabled = false;
+  }
 }
 async function pickAndStageFiles() {
   try {
@@ -1436,15 +1532,162 @@ async function checkGithubUpdate() {
 async function applyGithubUpdate() {
   const b1 = document.getElementById('btnQuickUpdate');
   const b2 = document.getElementById('btnApplyGh');
-  if (b1) b1.disabled = true;
-  if (b2) b2.disabled = true;
+  if (b1) { b1.disabled = true; b1.textContent = '下载更新中...'; }
+  if (b2) { b2.disabled = true; b2.textContent = '下载更新中...'; }
+  startFastProgressPoll();
   try {
     const j = await api('/api/update/apply', 'POST');
     showFb(j.message || '正在重启至新版本...', maintOpen ? 'maintFb' : 'inlineFb');
   } catch (e) {
+    stopFastProgressPoll();
     showFb(e.message, maintOpen ? 'maintFb' : 'inlineFb');
-    if (b1) b1.disabled = false;
-    if (b2) b2.disabled = false;
+    if (b1) { b1.disabled = false; b1.textContent = '立即更新'; }
+    if (b2) { b2.disabled = false; b2.textContent = '一键同步升级'; }
+  }
+}
+
+/* ===== Fast 250ms Live Progress Polling (Updates / Speed Test / Downloads) ===== */
+let fastProgTimer = null;
+function renderProgress(p) {
+  const active = !!(p && p.active);
+  const gp = document.getElementById('globalProg');
+  const pw = document.getElementById('progWrap');
+  if (gp) gp.classList.toggle('show', active);
+  if (pw) pw.classList.toggle('show', active && document.getElementById('view-home').classList.contains('active'));
+  if (active) {
+    const stage = p.stage || '处理中...';
+    const pct = (p.percent || 0) + '%';
+    const detail = p.detail || '';
+    if (gp) {
+      document.getElementById('gpStage').textContent = stage;
+      document.getElementById('gpPct').textContent = pct;
+      document.getElementById('gpFill').style.width = pct;
+      document.getElementById('gpDetail').textContent = detail;
+    }
+    if (pw) {
+      document.getElementById('pStage').textContent = stage;
+      document.getElementById('pPct').textContent = pct;
+      document.getElementById('pFill').style.width = pct;
+      document.getElementById('pDetail').textContent = detail;
+    }
+  }
+}
+function startFastProgressPoll() {
+  stopFastProgressPoll();
+  const tick = async () => {
+    try {
+      const j = await api('/api/progress');
+      renderProgress(j.data);
+    } catch (e) {}
+  };
+  tick();
+  fastProgTimer = setInterval(tick, 240);
+}
+function stopFastProgressPoll() {
+  if (fastProgTimer) { clearInterval(fastProgTimer); fastProgTimer = null; }
+  renderProgress({ active: false });
+}
+
+/* ===== Shared Multi-Account Switcher ===== */
+let acctMenuOpen = false;
+function toggleAcctMenu(e) {
+  if (e) e.stopPropagation();
+  acctMenuOpen = !acctMenuOpen;
+  document.getElementById('acctMenu').classList.toggle('open', acctMenuOpen);
+}
+document.addEventListener('click', () => {
+  if (acctMenuOpen) {
+    acctMenuOpen = false;
+    const m = document.getElementById('acctMenu');
+    if (m) m.classList.remove('open');
+  }
+});
+function renderAccountSwitcher() {
+  if (!st) return;
+  const accts = st.accounts || [];
+  const curId = st.active_account_id || 'family';
+  const cur = accts.find(a => a.id === curId) || accts[0] || { id: 'family', label: '家人常用号' };
+  const lb = document.getElementById('acctActiveLabel');
+  if (lb) lb.textContent = cur.label;
+
+  const menu = document.getElementById('acctMenu');
+  if (menu) {
+    let html = accts.map(a => `
+      <button class="acct-item${a.id === curId ? ' active' : ''}" onclick="selectAccount('${esc(a.id)}')">
+        <span>${esc(a.label)}</span>
+        <span class="acct-tag">${a.id === curId ? '当前' : '切换'}</span>
+      </button>`).join('');
+    html += `<div class="acct-div"></div>
+      <button class="acct-item" onclick="openAccountLogin()">
+        <span>统一登录此账号</span>
+        <span class="acct-tag">共用</span>
+      </button>
+      <button class="acct-item" onclick="toggleMaint(true); switchMaintTab('sub', document.querySelectorAll('.maint-tabs .chip')[2])">
+        <span>管理 / 新增账号...</span>
+      </button>`;
+    menu.innerHTML = html;
+  }
+
+  const mlist = document.getElementById('acctManageList');
+  if (mlist) {
+    mlist.innerHTML = accts.map(a => `
+      <div class="maint-card" style="padding:9px 12px;">
+        <div style="min-width:0;">
+          <div style="font-weight:620;font-size:0.82rem;">${esc(a.label)}${a.id === curId ? ' <span class="acct-tag" style="color:var(--ok);background:var(--ok-soft);">使用中</span>' : ''}</div>
+          <div style="font-size:0.72rem;color:var(--fg-2);margin-top:2px;">${esc(a.note || '独立持续登录空间 · 全部窗体自动共用')}</div>
+        </div>
+        <div style="display:flex;gap:5px;flex-shrink:0;">
+          ${a.id !== curId ? `<button class="btn btn-sm" onclick="selectAccount('${esc(a.id)}')">切换</button>` : ''}
+          <button class="btn btn-sm" onclick="openAccountLogin('${esc(a.id)}')">登录此号</button>
+        </div>
+      </div>`).join('');
+  }
+}
+async function selectAccount(id) {
+  acctMenuOpen = false;
+  document.getElementById('acctMenu').classList.remove('open');
+  try {
+    const j = await api('/api/accounts/select', 'POST', { id });
+    st = j.data;
+    renderAll();
+    showFb(j.message || '账号已切换', maintOpen ? 'maintFb' : 'inlineFb');
+  } catch (e) { showFb(e.message); }
+}
+async function openAccountLogin(id) {
+  acctMenuOpen = false;
+  document.getElementById('acctMenu').classList.remove('open');
+  try {
+    const j = await api('/api/accounts/open-login', 'POST', id ? { id } : {});
+    showFb(j.message || '已打开共享登录窗口', maintOpen ? 'maintFb' : 'inlineFb');
+    setTimeout(pollStatus, 260);
+  } catch (e) { showFb(e.message); }
+}
+async function addAccountProfile() {
+  const inp = document.getElementById('newAcctLabel');
+  const label = inp.value.trim();
+  if (!label) { showFb('请先输入账号名称', 'maintFb'); return; }
+  try {
+    const j = await api('/api/accounts/save', 'POST', { label });
+    inp.value = '';
+    st = j.data;
+    renderAll();
+    showFb(j.message || '已新增账号空间', 'maintFb');
+  } catch (e) { showFb(e.message, 'maintFb'); }
+}
+async function prepareInternalAgy() {
+  startFastProgressPoll();
+  showFb('正在准备官方内部 AGY 引擎（仅首次需要，进度显示在顶部）...', maintOpen ? 'maintFb' : 'inlineFb');
+  try {
+    const j = await api('/api/agy/prepare-cli', 'POST');
+    st = j.data;
+    renderAll();
+    showFb(j.message || '内部 AGY 引擎已就绪', maintOpen ? 'maintFb' : 'inlineFb');
+    if (helpOpen) appendHelpMsg('hp-msg ai', j.message || '内部 AGY 引擎已连接就绪，现在直接说话即可由内部 AGY 为您解答与操控！');
+  } catch (e) {
+    showFb(e.message, maintOpen ? 'maintFb' : 'inlineFb');
+    if (helpOpen) appendHelpMsg('hp-msg ai', '准备内部 AGY 引擎失败：' + e.message);
+  } finally {
+    stopFastProgressPoll();
   }
 }
 
@@ -1633,12 +1876,41 @@ async function sendHelpCmd() {
   if (!txt) return;
   inp.value = '';
   appendHelpMsg('hp-msg me', txt);
+  const body = document.getElementById('hpBody');
+  const thinking = document.createElement('div');
+  thinking.className = 'hp-msg ai';
+  thinking.textContent = '内部 AGY 思考处理中...';
+  body.appendChild(thinking);
+  body.scrollTop = body.scrollHeight;
   try {
     const j = await api('/api/agent/assist', 'POST', { text: txt });
-    if (j.data && j.data.trace) appendHelpMsg('hp-trace', j.data.trace);
-    appendHelpMsg('hp-msg ai', (j.data && j.data.reply) || '已执行完成');
+    thinking.remove();
+    const d = j.data || {};
+    if (d.trace) appendHelpMsg('hp-trace', d.trace);
+    appendHelpMsg('hp-msg ai', d.reply || '已执行完成');
+    if (d.need_agy_setup || d.open_agy_desktop) {
+      const row = document.createElement('div');
+      row.className = 'hp-act-row';
+      if (d.need_agy_setup) {
+        const b1 = document.createElement('button');
+        b1.className = 'btn btn-p btn-sm';
+        b1.textContent = '一键连接内部 AGY';
+        b1.onclick = () => prepareInternalAgy();
+        row.appendChild(b1);
+      }
+      if (d.open_agy_desktop) {
+        const b2 = document.createElement('button');
+        b2.className = 'btn btn-sm';
+        b2.textContent = '打开 Antigravity 桌面端';
+        b2.onclick = () => launchAgy();
+        row.appendChild(b2);
+      }
+      body.appendChild(row);
+      body.scrollTop = body.scrollHeight;
+    }
     setTimeout(pollStatus, 260);
   } catch (e) {
+    thinking.remove();
     appendHelpMsg('hp-msg ai', '操作遇到提示：' + e.message);
   }
 }

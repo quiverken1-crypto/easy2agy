@@ -466,36 +466,113 @@ impl MihomoManager {
 
     /// Run live latency test across ALL nodes in `AI-All` and return updated status with real delays.
     pub async fn test_all_nodes_latency(&mut self) -> Result<MihomoRuntimeStatus> {
+        let dummy = Arc::new(RwLock::new(ProgressState::default()));
+        self.test_all_nodes_latency_with_progress(dummy).await
+    }
+
+    pub async fn test_all_nodes_latency_with_progress(
+        &mut self,
+        progress: Arc<RwLock<ProgressState>>,
+    ) -> Result<MihomoRuntimeStatus> {
         if !self.is_running() {
             bail!("加速引擎尚未启动，请先开启加速。");
         }
+        set_progress(&progress, true, "正在测速所有线路节点", "读取节点列表...", 6).await;
+        let snapshot = self.query_status().await;
+        let node_names: Vec<String> = snapshot.nodes.iter().map(|n| n.name.clone()).collect();
+        let total = node_names.len();
+
         let client = reqwest::Client::builder()
             .no_proxy()
-            .timeout(Duration::from_secs(16))
+            .timeout(Duration::from_secs(6))
             .build()?;
 
         self.last_delays.clear();
-        for group in ["AI-Auto", "AI-All"] {
-            let test_url = format!(
-                "http://127.0.0.1:{}/group/{}/delay?url=https%3A%2F%2Fwww.gstatic.com%2Fgenerate_204&timeout=4500",
-                self.api_port, group
-            );
-            if let Ok(resp) = client
-                .get(&test_url)
-                .header("Authorization", format!("Bearer {}", self.api_secret))
-                .send()
-                .await
-            {
-                if let Ok(map) = resp.json::<HashMap<String, u64>>().await {
-                    for (k, d) in map {
-                        if d > 0 {
-                            self.last_delays.insert(k, d);
-                        }
+
+        if total > 0 {
+            let api_port = self.api_port;
+            let secret = self.api_secret.clone();
+            let mut done = 0usize;
+            let mut alive = 0usize;
+
+            for chunk in node_names.chunks(5) {
+                let mut futs = Vec::with_capacity(chunk.len());
+                for name in chunk {
+                    let c = client.clone();
+                    let sec = secret.clone();
+                    let n = name.clone();
+                    futs.push(async move {
+                        let url = format!(
+                            "http://127.0.0.1:{}/proxies/{}/delay?url=https%3A%2F%2Fwww.gstatic.com%2Fgenerate_204&timeout=3500",
+                            api_port,
+                            urlencoding_simple(&n)
+                        );
+                        let ms = match c
+                            .get(&url)
+                            .header("Authorization", format!("Bearer {}", sec))
+                            .send()
+                            .await
+                        {
+                            Ok(resp) if resp.status().is_success() => resp
+                                .json::<serde_json::Value>()
+                                .await
+                                .ok()
+                                .and_then(|v| v["delay"].as_u64())
+                                .filter(|d| *d > 0),
+                            _ => None,
+                        };
+                        (n, ms)
+                    });
+                }
+
+                let results = futures_util::future::join_all(futs).await;
+                let mut last_hit = String::new();
+                for (name, ms) in results {
+                    done += 1;
+                    if let Some(d) = ms {
+                        alive += 1;
+                        self.last_delays.insert(name.clone(), d);
+                        last_hit = format!("{} ({}ms)", name, d);
+                    }
+                }
+                let pct = (10 + (done * 80 / total.max(1))).min(90) as u8;
+                let detail = if last_hit.is_empty() {
+                    format!("已完成 {}/{} 个节点（{} 个可用）", done, total, alive)
+                } else {
+                    format!("已完成 {}/{} · {}", done, total, last_hit)
+                };
+                set_progress(&progress, true, "正在测速所有线路节点", &detail, pct).await;
+            }
+        }
+
+        // Also refresh Mihomo AI-Auto group delay table so automatic selection picks the freshest fastest node
+        set_progress(&progress, true, "正在同步自动优选延迟", "更新 AI-Auto 优选组...", 94).await;
+        let group_client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(8))
+            .build()?;
+        let group_url = format!(
+            "http://127.0.0.1:{}/group/AI-Auto/delay?url=https%3A%2F%2Fwww.gstatic.com%2Fgenerate_204&timeout=4000",
+            self.api_port
+        );
+        if let Ok(resp) = group_client
+            .get(&group_url)
+            .header("Authorization", format!("Bearer {}", self.api_secret))
+            .send()
+            .await
+        {
+            if let Ok(map) = resp.json::<HashMap<String, u64>>().await {
+                for (k, d) in map {
+                    if d > 0 {
+                        self.last_delays.insert(k, d);
                     }
                 }
             }
         }
-        Ok(self.query_status().await)
+
+        let res = self.query_status().await;
+        set_progress(&progress, false, "测速完成", "", 100).await;
+        Ok(res)
     }
 
     pub async fn select_proxy(&self, group: &str, target: &str) -> Result<()> {
