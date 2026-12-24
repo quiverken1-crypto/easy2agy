@@ -930,7 +930,17 @@ fn run_agy_prompt_with_timeout(
     timeout: Duration,
 ) -> Result<String> {
     let mut cmd = Command::new(agy_exe);
-    cmd.args(["-p", prompt, "--output-format", "text"])
+    cmd.args([
+        "-p",
+        prompt,
+        "--output-format",
+        "text",
+        "--disable-slash-commands",
+        "--effort",
+        "low",
+        "--print-timeout",
+        "45s",
+    ])
         .current_dir(working_dir)
         .env("NO_PROXY", "localhost,127.0.0.1,::1")
         .stdin(Stdio::null())

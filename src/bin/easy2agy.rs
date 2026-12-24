@@ -14,8 +14,8 @@ use easy2agy::antigravity::{
     AntigravityReleaseInfo,
 };
 use easy2agy::auth::{
-    check_auth_status, ensure_agy_cli, find_agy_cli, launch_cli_browser_login, query_internal_agy,
-    AuthStatusInfo, RemoteAuthManager, RemoteLoginState,
+    check_auth_status, ensure_agy_cli, find_agy_cli, launch_cli_browser_login,
+    query_internal_agy_plan, AuthStatusInfo, RemoteAuthManager, RemoteLoginState,
 };
 use easy2agy::config::{
     has_webview_session_cookies, normalize_github_repo, redact_url,
@@ -1261,7 +1261,7 @@ async fn handle_remote_start(
         Ok(p) => p,
         Err(e) => return Ok(err_json(e.to_string())),
     };
-    let agy_exe = match ensure_agy_cli(&c.install_dir, port, c.progress.clone()).await {
+    let agy_exe = match ensure_agy_cli(&c.install_dir, Some(port), c.progress.clone()).await {
         Ok(p) => p,
         Err(e) => return Ok(err_json(e.to_string())),
     };
@@ -1458,17 +1458,18 @@ async fn handle_agy_cli_prepare(
     headers: HeaderMap,
 ) -> Result<Json<ApiResp<DailyStatus>>, StatusCode> {
     check_auth(&headers, &c.token)?;
-    let port = match c.ensure_proxy_running().await {
-        Ok(p) => p,
-        Err(e) => return Ok(err_json(e.to_string())),
+    let port_opt = match c.ensure_proxy_running().await {
+        Ok(p) => Some(p),
+        Err(_) => c.active_proxy_port().await,
     };
-    let agy_exe = match ensure_agy_cli(&c.install_dir, port, c.progress.clone()).await {
+    let agy_exe = match ensure_agy_cli(&c.install_dir, port_opt, c.progress.clone()).await {
         Ok(p) => p,
         Err(e) => return Ok(err_json(e.to_string())),
     };
     let auth = check_auth_status(&c.install_dir);
     if !auth.signed_in {
-        let _ = launch_cli_browser_login(&agy_exe, port);
+        let port_for_login = port_opt.unwrap_or(17890);
+        let _ = launch_cli_browser_login(&agy_exe, port_for_login);
         c.logger.ok("AGY", "已准备内部 agy 引擎并拉起官方浏览器授权");
         return Ok(ok_json(
             c.snapshot().await,
@@ -1754,6 +1755,7 @@ struct UiControlReq {
     theme: Option<String>,
     scale: Option<String>,
     spotlight_id: Option<String>,
+    open_tool: Option<String>,
     #[serde(default)]
     show_main: bool,
 }
@@ -1767,8 +1769,8 @@ async fn handle_agent_ui_control(
     c.logger.agy(
         "BRIDGE",
         format!(
-            "前端调控 navigate={:?} theme={:?} scale={:?}",
-            req.navigate, req.theme, req.scale
+            "前端调控 navigate={:?} theme={:?} scale={:?} open_tool={:?}",
+            req.navigate, req.theme, req.scale, req.open_tool
         ),
     );
     c.emit(AppEvent::UiControl {
@@ -1776,7 +1778,7 @@ async fn handle_agent_ui_control(
         theme: req.theme,
         scale: req.scale,
         spotlight_id: req.spotlight_id,
-        open_tool: None,
+        open_tool: req.open_tool,
         show_main: req.show_main,
     });
     Ok(ok_json(true, Some("前端界面指令已执行".into())))
@@ -1849,11 +1851,16 @@ async fn handle_diag_bundle(
     Ok(ok_json(c.build_ai_diag_bundle().await, None))
 }
 
-// ==================== FLOATING HELPER & NATURAL-LANGUAGE DISPATCHER ====================
+// ==================== FLOATING HELPER, UNIFIED ACTION EXECUTOR & AGY PLANNER ====================
 
 #[derive(Deserialize)]
 struct AssistReq {
     text: String,
+}
+
+#[derive(Deserialize)]
+struct ExecuteActionsReq {
+    actions: Vec<serde_json::Value>,
 }
 
 #[derive(Serialize)]
@@ -1861,9 +1868,792 @@ struct AssistRes {
     reply: String,
     trace: String,
     #[serde(default)]
+    executed_actions: Vec<String>,
+    #[serde(default)]
     need_agy_setup: bool,
     #[serde(default)]
     open_agy_desktop: bool,
+}
+
+/// Unified internal control executor shared by:
+/// 1) Floating helper fast-path,
+/// 2) Internal `agy` CLI structured action plans,
+/// 3) Direct `POST /api/agent/execute` API callers.
+async fn execute_agent_action(
+    c: &Arc<DailyController>,
+    action: &serde_json::Value,
+) -> (String, Option<String>) {
+    let kind = action
+        .get("type")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+
+    match kind {
+        "ui_control" => {
+            let navigate = action.get("navigate").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(str::to_string);
+            let theme = action.get("theme").and_then(|v| v.as_str()).filter(|s| matches!(*s, "dark" | "light")).map(str::to_string);
+            let scale = action.get("scale").and_then(|v| v.as_str()).filter(|s| matches!(*s, "normal" | "large")).map(str::to_string);
+            let open_tool = action.get("open_tool").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(str::to_string);
+            let spotlight_id = action.get("spotlight_id").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(str::to_string);
+            let show_main = action.get("show_main").and_then(|v| v.as_bool()).unwrap_or(true);
+
+            let mut parts = Vec::new();
+            if let Some(ref nav) = navigate {
+                parts.push(format!("navigate:{}", nav));
+            }
+            if let Some(ref t) = theme {
+                parts.push(format!("theme:{}", t));
+            }
+            if let Some(ref s) = scale {
+                parts.push(format!("scale:{}", s));
+            }
+            if let Some(ref ot) = open_tool {
+                parts.push(format!("tool:{}", ot));
+            }
+            c.logger.agy("BRIDGE", format!("内部控制 ui_control ({})", parts.join(", ")));
+            c.emit(AppEvent::UiControl {
+                navigate,
+                theme,
+                scale,
+                spotlight_id,
+                open_tool,
+                show_main,
+            });
+            (format!("ui_control({})", parts.join(",")), None)
+        }
+        "open_translate" => {
+            let _ = c.ensure_proxy_running().await;
+            let text = action.get("text").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+            let toggle = action.get("toggle").and_then(|v| v.as_bool()).unwrap_or(false);
+            let always_on_top = action.get("always_on_top").and_then(|v| v.as_bool());
+            let (acc_id, acc_win_label) = {
+                let st = c.local_state.read().await;
+                let acc = st.active_account();
+                (acc.id.clone(), c.format_account_for_window(&st, &acc))
+            };
+            c.logger.agy("BRIDGE", format!("内部控制 open_translate (toggle={}, has_text={})", toggle, text.is_some()));
+            c.emit(AppEvent::OpenTranslate {
+                text,
+                toggle,
+                always_on_top,
+                account_id: acc_id,
+                account_label: acc_win_label,
+            });
+            ("open_translate".into(), Some("已为您展开一体式谷歌翻译侧窗。".into()))
+        }
+        "open_gemini" => {
+            let _ = c.ensure_proxy_running().await;
+            let prompt = action.get("prompt").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+            let create_task = action.get("create_task").and_then(|v| v.as_bool()).unwrap_or(false);
+            let toggle = action.get("toggle").and_then(|v| v.as_bool()).unwrap_or(false);
+            let always_on_top = action.get("always_on_top").and_then(|v| v.as_bool());
+            let (acc_id, acc_win_label) = {
+                let st = c.local_state.read().await;
+                let acc = st.active_account();
+                (acc.id.clone(), c.format_account_for_window(&st, &acc))
+            };
+            c.logger.agy("BRIDGE", format!("内部控制 open_gemini (task={}, toggle={})", create_task, toggle));
+            c.emit(AppEvent::OpenGemini {
+                prompt,
+                create_task,
+                toggle,
+                always_on_top,
+                account_id: Some(acc_id),
+                account_label: Some(acc_win_label),
+            });
+            (
+                format!("open_gemini(task={})", create_task),
+                Some(if create_task {
+                    "已按您的要求展开右侧 Gemini 外展侧窗并填好定时任务。".into()
+                } else {
+                    "已按您的要求展开右侧 Gemini 外展侧窗。".into()
+                }),
+            )
+        }
+        "open_notebook" => {
+            let _ = c.ensure_proxy_running().await;
+            let title = action.get("title").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+            let pick_files = action.get("pick_files").and_then(|v| v.as_bool()).unwrap_or(false);
+            let (acc_id, acc_win_label) = {
+                let st = c.local_state.read().await;
+                let acc = st.active_account();
+                (acc.id.clone(), c.format_account_for_window(&st, &acc))
+            };
+            let mut staged_names = Vec::new();
+            if pick_files {
+                let picked = tokio::task::spawn_blocking(|| pick_files_dialog("选择要导入 NotebookLM 的文件"))
+                    .await
+                    .unwrap_or_default();
+                if !picked.is_empty() {
+                    let ws_name = c.preset.read().await.family_workspace_name.clone();
+                    let ws = ensure_family_workspace(&c.install_dir, &ws_name);
+                    if let Ok(st) = stage_files_for_workspace(&ws, &picked, title.as_deref()) {
+                        staged_names = st.files;
+                        open_folder_in_explorer(Path::new(&st.staged_dir));
+                    }
+                }
+            }
+            c.emit(AppEvent::SpawnNotebook {
+                title: title.or_else(|| Some("学习笔记本".into())),
+                files: staged_names.clone(),
+                account_id: Some(acc_id),
+                account_label: Some(acc_win_label),
+            });
+            let note = if staged_names.is_empty() {
+                "已为您单开一个新的 NotebookLM 独立窗体。".to_string()
+            } else {
+                format!("已单开 NotebookLM 并备好 {} 份资料，直接拖进窗口即可学习。", staged_names.len())
+            };
+            (format!("open_notebook(files={})", staged_names.len()), Some(note))
+        }
+        "open_browser" => {
+            let raw_url = action.get("url").and_then(|v| v.as_str()).unwrap_or("").trim();
+            match normalize_browser_url(raw_url) {
+                Ok(url) => {
+                    let _ = c.ensure_proxy_running().await;
+                    let title = action.get("title").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+                    let (acc_id, acc_win_label) = {
+                        let st = c.local_state.read().await;
+                        let acc = st.active_account();
+                        (acc.id.clone(), c.format_account_for_window(&st, &acc))
+                    };
+                    c.logger.info("BROWSER", format!("随身助手在共用浏览器打开：{}", url));
+                    c.emit(AppEvent::OpenBrowser {
+                        url: url.clone(),
+                        title,
+                        account_id: acc_id,
+                        account_label: acc_win_label,
+                    });
+                    (format!("open_browser({})", url), Some(format!("已在共用 Cookie 内置浏览器中打开 {}", url)))
+                }
+                Err(e) => ("open_browser(invalid_url)".into(), Some(format!("无法打开网页：{}", e))),
+            }
+        }
+        "window_action" => {
+            let act = action.get("action").and_then(|v| v.as_str()).unwrap_or("focus").to_string();
+            let target_id = action.get("id").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+            let target_kind = action.get("kind").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty());
+
+            let resolved_id = if let Some(id) = target_id {
+                Some(id)
+            } else if let Some(k) = target_kind {
+                if k == "antigravity" {
+                    Some("agy-desktop".into())
+                } else {
+                    let snap = c.windows_snapshot.read().await;
+                    snap.iter()
+                        .find(|w| w.kind == k && w.visible)
+                        .or_else(|| snap.iter().find(|w| w.kind == k))
+                        .map(|w| w.id.clone())
+                }
+            } else {
+                None
+            };
+
+            match resolved_id {
+                Some(id) if id == "agy-desktop" => {
+                    c.emit(AppEvent::LaunchAgy);
+                    ("window_action(agy-desktop,focus)".into(), Some("正在为您置前 Antigravity 桌面端。".into()))
+                }
+                Some(id) => {
+                    c.emit(AppEvent::WindowAction {
+                        id: id.clone(),
+                        action: act.clone(),
+                    });
+                    (format!("window_action({},{})", id, act), Some("已为您操作对应窗口。".into()))
+                }
+                None => {
+                    ("window_action(not_found)".into(), Some("当前没有找到已打开的对应窗口。".into()))
+                }
+            }
+        }
+        "proxy_heal" => {
+            let _ = c.ensure_proxy_running().await;
+            match c.mihomo.lock().await.switch_to_next_fast_node().await {
+                Ok((node, ms)) => {
+                    c.logger.ok("PROXY", format!("随身助手自动切换节点 -> {} ({}ms)", node, ms));
+                    ("proxy_heal(ok)".into(), Some(format!("已为您切换到更快的合规线路：{}（{} ms）。", node, ms)))
+                }
+                Err(e) => ("proxy_heal(warn)".into(), Some(format!("切线遇到提示：{}。建议打开设置刷新订阅。", e))),
+            }
+        }
+        "proxy_speedtest" => {
+            let ctrl = c.clone();
+            tokio::spawn(async move {
+                if ctrl.ensure_proxy_running().await.is_ok() {
+                    let _ = ctrl
+                        .mihomo
+                        .lock()
+                        .await
+                        .test_all_nodes_latency_with_progress(ctrl.progress.clone())
+                        .await;
+                }
+            });
+            c.emit(AppEvent::UiControl {
+                navigate: Some("network".into()),
+                theme: None,
+                scale: None,
+                spotlight_id: Some("btnSpeedTest".into()),
+                open_tool: None,
+                show_main: true,
+            });
+            ("proxy_speedtest(started)".into(), Some("已为您启动全节点一键测速，顶部进度条与线路页会实时显示结果。".into()))
+        }
+        "proxy_auto_route" => {
+            let res = c.mihomo.lock().await.reset_to_auto().await;
+            match res {
+                Ok(_) => {
+                    let mut st = c.local_state.write().await;
+                    st.auto_route_mode = true;
+                    st.selected_node = None;
+                    let _ = st.save();
+                    c.logger.ok("PROXY", "随身助手已恢复自动优选最快合规线路");
+                    ("proxy_auto_route(ok)".into(), Some("已为您恢复「自动优选」最快合规线路。".into()))
+                }
+                Err(e) => ("proxy_auto_route(err)".into(), Some(format!("恢复自动优选失败：{}", e))),
+            }
+        }
+        "proxy_routing_mode" => {
+            let mode_str = action.get("mode").and_then(|v| v.as_str()).unwrap_or("rule_social");
+            let (mode, cn) = match mode_str {
+                "smart_ai_only" => (RoutingMode::SmartAiOnly, "专注 AI"),
+                "global_overseas" => (RoutingMode::GlobalOverseas, "全局海外"),
+                _ => (RoutingMode::RuleSocial, "规则代理（推荐）"),
+            };
+            {
+                let mut st = c.local_state.write().await;
+                st.routing_mode = mode;
+                let _ = st.save();
+            }
+            let preset = c.preset.read().await.clone();
+            let mut m = c.mihomo.lock().await;
+            if m.is_running() {
+                let _ = m.reload(&preset, mode).await;
+            }
+            c.logger.ok("PROXY", format!("随身助手切换分流模式 -> {:?}", mode));
+            (format!("proxy_routing_mode({})", mode_str), Some(format!("已将分流规则切换为「{}」并生效。", cn)))
+        }
+        "proxy_toggle" => {
+            let want_on = action.get("running").and_then(|v| v.as_bool()).unwrap_or(true);
+            if want_on {
+                match c.ensure_proxy_running().await {
+                    Ok(p) => (format!("proxy_toggle(on:{})", p), Some("网络加速已开启并自动托管。".into())),
+                    Err(e) => ("proxy_toggle(err)".into(), Some(format!("开启加速失败：{}", e))),
+                }
+            } else {
+                c.cleanup_before_exit().await;
+                ("proxy_toggle(off)".into(), Some("已暂停本地加速并恢复正常网络。".into()))
+            }
+        }
+        "account_switch" => {
+            let mut switched_to: Option<String> = None;
+            let mut open_login_slot: Option<(String, String, bool)> = None;
+            {
+                let mut st = c.local_state.write().await;
+                st.sanitize_accounts(Some(&c.install_dir));
+                if st.accounts.len() >= 2 {
+                    let cur_idx = st.accounts.iter().position(|a| a.id == st.active_account_id).unwrap_or(0);
+                    let next_idx = (cur_idx + 1) % st.accounts.len();
+                    let next = st.accounts[next_idx].clone();
+                    st.active_account_id = next.id.clone();
+                    let _ = st.save();
+                    let signed = next.email.is_some() || has_webview_session_cookies(&c.install_dir, &next.id);
+                    switched_to = Some(next.display_label(signed));
+                } else {
+                    let cur = st.active_account();
+                    let cur_signed = cur.email.is_some() || has_webview_session_cookies(&c.install_dir, &cur.id);
+                    open_login_slot = Some((cur.id.clone(), cur.display_label(cur_signed), cur_signed));
+                }
+            }
+            if let Some(label) = switched_to {
+                c.logger.ok("ACCOUNT", format!("随身助手已切换账号 -> {}", label));
+                (format!("account_switch({})", label), Some(format!("已切换到 {}，全部内置窗体自动共用此登录态。", label)))
+            } else if let Some((aid, alabel, add_session)) = open_login_slot {
+                let _ = c.ensure_proxy_running().await;
+                c.emit(AppEvent::OpenAccountLogin {
+                    account_id: aid,
+                    account_label: alabel,
+                    add_session,
+                });
+                ("account_login".into(), Some("已打开共用 Google 登录窗口，登录一次后所有窗体自动同步。".into()))
+            } else {
+                ("account_switch(noop)".into(), None)
+            }
+        }
+        "account_login" => {
+            let _ = c.ensure_proxy_running().await;
+            let (aid, alabel, add_session) = {
+                let st = c.local_state.read().await;
+                let cur = st.active_account();
+                let signed = cur.email.is_some() || has_webview_session_cookies(&c.install_dir, &cur.id);
+                (cur.id.clone(), cur.display_label(signed), signed)
+            };
+            c.emit(AppEvent::OpenAccountLogin {
+                account_id: aid,
+                account_label: alabel,
+                add_session,
+            });
+            ("account_login".into(), Some("已为您打开共用 Google 登录窗口，登录完成后会自动识别邮箱并同步全部窗体。".into()))
+        }
+        "desktop_restore" => {
+            let install_dir = c.install_dir.clone();
+            let bid = action.get("backup_id").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+            match tokio::task::spawn_blocking(move || restore_desktop_backup(&install_dir, bid.as_deref())).await {
+                Ok(Ok(res)) => {
+                    c.logger.ok("DESKTOP", &res.summary);
+                    ("desktop_restore(ok)".into(), Some(res.summary))
+                }
+                Ok(Err(e)) => ("desktop_restore(err)".into(), Some(format!("还原桌面布置提示：{}", e))),
+                Err(e) => ("desktop_restore(err)".into(), Some(format!("还原桌面任务异常：{}", e))),
+            }
+        }
+        "run_diag" => {
+            c.emit(AppEvent::UiControl {
+                navigate: None,
+                theme: None,
+                scale: None,
+                spotlight_id: None,
+                open_tool: Some("diagnostics".into()),
+                show_main: true,
+            });
+            ("run_diag".into(), Some("已为您打开设置并启动一键体检，逐项检测网络、节点与客户端状态。".into()))
+        }
+        "diag_fix" => {
+            let _ = c.apply_remote_config_if_configured(None).await;
+            let _ = c.refresh_subscription(true).await;
+            let mut detail = "已刷新订阅并检查本地配置".to_string();
+            if let Ok(port) = c.ensure_proxy_running().await {
+                let _ = enable_system_proxy(port, &c.proxy_backup_path());
+                if let Ok((node, ms)) = c.mihomo.lock().await.switch_to_next_fast_node().await {
+                    detail = format!("已完成全自动修复并切至高速节点 {}（{} ms）", node, ms);
+                }
+            }
+            c.logger.ok("DIAG", format!("随身助手一键自动修复：{}", detail));
+            ("diag_fix(ok)".into(), Some(detail))
+        }
+        "check_update" => match c.check_app_update_now().await {
+            Ok(info) if info.update_available => {
+                c.emit(AppEvent::UiControl {
+                    navigate: Some("home".into()),
+                    theme: None,
+                    scale: None,
+                    spotlight_id: None,
+                    open_tool: None,
+                    show_main: true,
+                });
+                (
+                    "check_update(available)".into(),
+                    Some(format!(
+                        "检测到新版本 {}，已在主界面弹出「立即更新」按钮，您也可以直接对我说「立即更新」。",
+                        info.latest_tag.as_deref().unwrap_or("")
+                    )),
+                )
+            }
+            Ok(_) => ("check_update(latest)".into(), Some(format!("当前 v{} 已经是最新版本。", APP_VERSION))),
+            Err(e) => ("check_update(err)".into(), Some(format!("检查更新提示：{}", e))),
+        },
+        "apply_update" => {
+            let _ = c.check_app_update_now().await;
+            let info = c.app_update.read().await.clone();
+            if !info.update_available {
+                ("apply_update(latest)".into(), Some(format!("当前 v{} 已是最新版本，无需升级。", APP_VERSION)))
+            } else {
+                let proxy_port = c.active_proxy_port().await;
+                let ctrl = c.clone();
+                let tag = info.latest_tag.clone().unwrap_or_else(|| "新版本".into());
+                tokio::spawn(async move {
+                    if let Ok(new_exe) = download_and_stage_update(
+                        &ctrl.install_dir,
+                        &ctrl.current_exe,
+                        &info,
+                        proxy_port,
+                        ctrl.progress.clone(),
+                    )
+                    .await
+                    {
+                        ctrl.logger.ok("UPDATE", "随身助手完成新版本下载，正在自动重启");
+                        ctrl.cleanup_before_exit().await;
+                        let _ = spawn_restarted_app(&new_exe);
+                        tokio::time::sleep(Duration::from_millis(180)).await;
+                        ctrl.emit(AppEvent::Quit);
+                    }
+                });
+                (format!("apply_update({})", tag), Some(format!("正在后台下载并安装 {}，顶部会显示实时进度，完成后自动重启。", tag)))
+            }
+        }
+        "open_folder" => {
+            let target = action.get("target").and_then(|v| v.as_str()).unwrap_or("outputs");
+            let state = c.local_state.read().await.clone();
+            let dir = match target {
+                "workspace" => {
+                    let ws_name = c.preset.read().await.family_workspace_name.clone();
+                    ensure_family_workspace(&c.install_dir, &ws_name)
+                }
+                "projects" => resolve_output_dir(&c.install_dir, &state, OutputKind::Projects, None),
+                "summaries" => resolve_output_dir(&c.install_dir, &state, OutputKind::Summaries, None),
+                "converted" => resolve_output_dir(&c.install_dir, &state, OutputKind::Converted, None),
+                "outputs" => c.install_dir.join("outputs"),
+                "logs" => c.logger.log_dir(),
+                _ => c.install_dir.clone(),
+            };
+            let _ = std::fs::create_dir_all(&dir);
+            open_folder_in_explorer(&dir);
+            (format!("open_folder({})", target), Some(format!("已在资源管理器中为您打开：{}", dir.display())))
+        }
+        "toggle_setting" => {
+            let key = action.get("key").and_then(|v| v.as_str()).unwrap_or("");
+            let val = action.get("value").and_then(|v| v.as_bool()).unwrap_or(true);
+            let mut st = c.local_state.write().await;
+            let label = match key {
+                "auto_start_on_login" => {
+                    if let Err(e) = set_login_autostart(val, &c.current_exe) {
+                        return ("toggle_setting(err)".into(), Some(format!("设置开机自启失败：{}", e)));
+                    }
+                    st.auto_start_on_login = val;
+                    "开机静默启动"
+                }
+                "minimize_to_tray" => {
+                    st.minimize_to_tray = val;
+                    "关闭窗口缩小到托盘"
+                }
+                "auto_heal_proxy" => {
+                    st.auto_heal_proxy = val;
+                    "断流自动切线"
+                }
+                "floating_helper_enabled" => {
+                    st.floating_helper_enabled = val;
+                    "随身悬浮助手"
+                }
+                "auto_check_update_on_start" => {
+                    st.auto_check_update_on_start = val;
+                    "启动自动检查更新"
+                }
+                _ => return ("toggle_setting(unknown)".into(), None),
+            };
+            let _ = st.save();
+            (format!("toggle_setting({}={})", key, val), Some(format!("已{}「{}」。", if val { "开启" } else { "关闭" }, label)))
+        }
+        "dismiss_quota" => {
+            *c.quota_status.write().await = AgyQuotaStatus::default();
+            ("dismiss_quota".into(), Some("已清除额度提醒横幅。".into()))
+        }
+        "launch_agy" => {
+            c.emit(AppEvent::LaunchAgy);
+            ("launch_agy".into(), Some("正在为您打开 Antigravity 桌面端并进入家庭工作区。".into()))
+        }
+        "prepare_converter_tools" => {
+            let proxy_port = c.active_proxy_port().await;
+            let _ = c.converter.prepare_tools_bg(
+                vec!["ffmpeg".into(), "pandoc".into()],
+                proxy_port,
+                c.progress.clone(),
+            );
+            ("prepare_converter_tools".into(), Some("已在后台静默准备格式转换工具（ffmpeg / pandoc），进度将在顶部显示。".into()))
+        }
+        _ => (format!("unknown({})", kind), None),
+    }
+}
+
+fn extract_translate_text(raw: &str) -> Option<String> {
+    for kw in ["翻译一下", "帮我翻译", "请翻译", "翻译成中文", "翻译成英文", "翻译"] {
+        if let Some(pos) = raw.find(kw) {
+            let tail = raw[pos + kw.len()..]
+                .trim()
+                .trim_start_matches([':', '：', ' ', '「', '“', '"'])
+                .trim_end_matches(['」', '”', '"']);
+            if !tail.is_empty()
+                && !matches!(
+                    tail,
+                    "窗" | "窗口" | "侧窗" | "工具" | "软件" | "页面" | "一下"
+                )
+                && !tail.starts_with("窗")
+                && !tail.starts_with("侧窗")
+            {
+                return Some(tail.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn extract_first_url(raw: &str) -> Option<String> {
+    let re = regex::Regex::new(r#"https?://[^\s"'<>）)]+"#).ok()?;
+    re.find(raw).map(|m| m.as_str().to_string())
+}
+
+/// Fast local intent extractor covering all core internal controls (works in 0ms even offline / without agy CLI).
+/// Returns `(actions, friendly_reply_parts)` when matched.
+fn match_local_control_actions(raw: &str) -> (Vec<serde_json::Value>, Vec<String>) {
+    let low = raw.to_ascii_lowercase();
+    let mut actions: Vec<serde_json::Value> = Vec::new();
+    let mut notes: Vec<String> = Vec::new();
+
+    // 1. UI theme & font scale (combine into one ui_control if both present)
+    let mut ui_nav: Option<&'static str> = None;
+    let mut ui_theme: Option<&'static str> = None;
+    let mut ui_scale: Option<&'static str> = None;
+    let mut ui_tool: Option<&'static str> = None;
+    let mut ui_spot: Option<&'static str> = None;
+
+    if raw.contains("大字") || raw.contains("字小") || raw.contains("字太小") || raw.contains("放大字") || raw.contains("调大字") {
+        ui_scale = Some("large");
+        ui_spot = Some("btnScale");
+        notes.push("已切换到「关怀大字」模式".into());
+    } else if raw.contains("小字") || raw.contains("字太大") || raw.contains("正常字") || raw.contains("默认字") || raw.contains("缩小字") || raw.contains("恢复字") {
+        ui_scale = Some("normal");
+        ui_spot = Some("btnScale");
+        notes.push("已恢复标准字号".into());
+    }
+
+    if raw.contains("浅色") || raw.contains("白色主题") || raw.contains("亮色") || raw.contains("白天模式") {
+        ui_theme = Some("light");
+        notes.push("已切换为浅色主题".into());
+    } else if raw.contains("深色") || raw.contains("暗色") || raw.contains("夜间模式") || raw.contains("黑色主题") {
+        ui_theme = Some("dark");
+        notes.push("已切换为 Antigravity 深色主题".into());
+    }
+
+    // Navigation & Modals
+    if raw.contains("关闭弹窗") || raw.contains("关掉弹窗") {
+        ui_tool = Some("close_modals");
+        notes.push("已关闭当前弹窗".into());
+    } else if raw.contains("打开设置") || raw.contains("进入设置") || raw == "设置" {
+        ui_tool = Some("settings");
+        notes.push("已打开设置页面".into());
+    } else if raw.contains("关闭设置") || raw.contains("退出设置") {
+        ui_tool = Some("close_settings");
+        notes.push("已关闭设置页面".into());
+    } else if raw.contains("默认保存") || raw.contains("输出设置") || raw.contains("保存位置设置") {
+        ui_tool = Some("outputs");
+        notes.push("已打开默认产出位置设置".into());
+    } else if raw.contains("格式转换") || raw.contains("转格式") || raw.contains("转成pdf") || raw.contains("转pdf") || raw.contains("转mp3") || raw.contains("转mp4") || raw.contains("音频转换") || raw.contains("视频转换") {
+        ui_nav = Some("tools");
+        ui_tool = Some("format_convert");
+        notes.push("已打开格式转换面板，拖入或选择文件即可本地无广告转换".into());
+    } else if raw.contains("文档总结") || raw.contains("总结文档") || raw.contains("总结文件") || raw.contains("提炼文档") {
+        ui_nav = Some("tools");
+        ui_tool = Some("doc_summary");
+        notes.push("已打开文档总结上传窗，拖入文档即可由内部 AGY 静默提炼要点".into());
+    } else if raw.contains("整理桌面") || raw.contains("清理桌面") {
+        ui_nav = Some("tools");
+        ui_tool = Some("organize_desktop");
+        notes.push("已打开 AGY 智能桌面整理预览窗口".into());
+    } else if raw.contains("整理下载") || raw.contains("清理下载") {
+        ui_nav = Some("tools");
+        ui_tool = Some("organize_downloads");
+        notes.push("已打开下载文件夹整理预览窗口".into());
+    } else if raw.contains("文档管理") || raw.contains("会话管理") || raw.contains("会话列表") || raw.contains("找文件") || raw.contains("项目文件夹") || raw.contains("会话文件夹") {
+        ui_nav = Some("docs");
+        ui_tool = Some("doc_manager");
+        notes.push("已切换到「会话与文档」，双击任意目录或文件即可直达资源管理器".into());
+    } else if raw.contains("监视窗") || raw.contains("监视") || raw.contains("打开了哪些窗") || raw.contains("多开管理") {
+        ui_nav = Some("monitor");
+        ui_spot = Some("nav-monitor");
+        notes.push("已切换到「监视窗」".into());
+    } else if raw.contains("打开小工具") || raw.contains("小工具页") || raw == "小工具" {
+        ui_nav = Some("tools");
+        notes.push("已切换到「小工具」".into());
+    } else if raw.contains("打开线路") || raw.contains("查看线路") || raw.contains("线路页") || raw == "线路" {
+        ui_nav = Some("network");
+        notes.push("已切换到「线路」页面".into());
+    } else if raw.contains("回首页") || raw.contains("回到首页") || raw.contains("开始页") || raw == "首页" {
+        ui_nav = Some("home");
+        notes.push("已返回「开始」首页".into());
+    }
+
+    if ui_nav.is_some() || ui_theme.is_some() || ui_scale.is_some() || ui_tool.is_some() {
+        actions.push(serde_json::json!({
+            "type": "ui_control",
+            "navigate": ui_nav,
+            "theme": ui_theme,
+            "scale": ui_scale,
+            "open_tool": ui_tool,
+            "spotlight_id": ui_spot,
+            "show_main": true,
+        }));
+    }
+
+    // 2. Window close / pin actions (check BEFORE open_translate / open_gemini!)
+    let want_close = raw.contains("关闭") || raw.contains("关掉") || raw.contains("收起") || raw.contains("隐藏");
+    let want_pin = raw.contains("置顶");
+    if want_close && raw.contains("翻译") {
+        actions.push(serde_json::json!({ "type": "window_action", "kind": "translate", "action": "close" }));
+    } else if want_pin && raw.contains("翻译") {
+        actions.push(serde_json::json!({ "type": "window_action", "kind": "translate", "action": "pin" }));
+    } else if raw.contains("翻译") {
+        let text = extract_translate_text(raw);
+        actions.push(serde_json::json!({ "type": "open_translate", "text": text, "toggle": false }));
+    }
+
+    if want_close && (low.contains("gemini") || raw.contains("侧窗")) {
+        actions.push(serde_json::json!({ "type": "window_action", "kind": "gemini", "action": "close" }));
+    } else if want_pin && (low.contains("gemini") || raw.contains("侧窗")) {
+        actions.push(serde_json::json!({ "type": "window_action", "kind": "gemini", "action": "pin" }));
+    } else if low.contains("gemini")
+        || raw.contains("杰米尼")
+        || raw.contains("侧窗")
+        || (raw.contains("建") && raw.contains("任务"))
+        || (raw.contains("提醒") && raw.contains("任务"))
+    {
+        let is_task = raw.contains("任务") || raw.contains("提醒") || raw.contains("定时");
+        actions.push(serde_json::json!({
+            "type": "open_gemini",
+            "prompt": raw,
+            "create_task": is_task,
+            "toggle": false,
+        }));
+    }
+
+    // 3. NotebookLM
+    if want_close && (raw.contains("笔记本") || low.contains("notebook")) {
+        actions.push(serde_json::json!({ "type": "window_action", "kind": "notebooklm", "action": "close" }));
+    } else if raw.contains("笔记本") || low.contains("notebook") || raw.contains("导文件") || raw.contains("复习资料") {
+        let pick_files = raw.contains("导") || raw.contains("文件") || raw.contains("资料");
+        actions.push(serde_json::json!({
+            "type": "open_notebook",
+            "title": "学习笔记本",
+            "pick_files": pick_files,
+        }));
+    }
+
+    // 4. Built-in shared-cookie Browser / YouTube
+    if low.contains("youtube") || raw.contains("油管") {
+        actions.push(serde_json::json!({
+            "type": "open_browser",
+            "url": "https://www.youtube.com",
+            "title": "YouTube",
+        }));
+    } else if let Some(u) = extract_first_url(raw) {
+        actions.push(serde_json::json!({ "type": "open_browser", "url": u }));
+    }
+
+    // 5. Desktop Backup Restore
+    if raw.contains("还原桌面") || raw.contains("恢复桌面") || raw.contains("撤销桌面整理") {
+        actions.push(serde_json::json!({ "type": "desktop_restore" }));
+    }
+
+    // 6. Proxy controls (Heal / Speedtest / Auto-route / Routing mode / Toggle)
+    if raw.contains("测速") {
+        actions.push(serde_json::json!({ "type": "proxy_speedtest" }));
+    } else if raw.contains("自动优选") || raw.contains("恢复自动线路") {
+        actions.push(serde_json::json!({ "type": "proxy_auto_route" }));
+    } else if raw.contains("专注ai") || low.contains("专注 ai") {
+        actions.push(serde_json::json!({ "type": "proxy_routing_mode", "mode": "smart_ai_only" }));
+    } else if raw.contains("全局海外") || raw.contains("全局代理") {
+        actions.push(serde_json::json!({ "type": "proxy_routing_mode", "mode": "global_overseas" }));
+    } else if raw.contains("规则代理") || raw.contains("规则分流") {
+        actions.push(serde_json::json!({ "type": "proxy_routing_mode", "mode": "rule_social" }));
+    } else if raw.contains("换线") || raw.contains("换快线") || raw.contains("换一条") || raw.contains("网慢") || raw.contains("连不上") || raw.contains("卡顿") {
+        actions.push(serde_json::json!({ "type": "proxy_heal" }));
+    } else if raw.contains("关闭加速") || raw.contains("暂停加速") || raw.contains("关掉代理") {
+        actions.push(serde_json::json!({ "type": "proxy_toggle", "running": false }));
+    } else if raw.contains("开启加速") || raw.contains("启动加速") {
+        actions.push(serde_json::json!({ "type": "proxy_toggle", "running": true }));
+    }
+
+    // 7. Diagnostics & Auto-Fix
+    if raw.contains("自动修复") || raw.contains("一键修复") || raw.contains("修复网络") {
+        actions.push(serde_json::json!({ "type": "diag_fix" }));
+    } else if raw.contains("体检") || raw.contains("诊断") {
+        actions.push(serde_json::json!({ "type": "run_diag" }));
+    }
+
+    // 8. Accounts
+    if raw.contains("切换账号") || raw.contains("换号") || raw.contains("换个号") {
+        actions.push(serde_json::json!({ "type": "account_switch" }));
+    } else if raw.contains("登录账号") || raw.contains("登录google") || low.contains("登录 google") {
+        actions.push(serde_json::json!({ "type": "account_login" }));
+    }
+
+    // 9. Output / Workspace / Log Folders
+    if raw.contains("打开输出目录") || raw.contains("打开产出目录") {
+        actions.push(serde_json::json!({ "type": "open_folder", "target": "outputs" }));
+    } else if raw.contains("打开总结目录") || raw.contains("总结在哪里") {
+        actions.push(serde_json::json!({ "type": "open_folder", "target": "summaries" }));
+    } else if raw.contains("打开转换目录") || raw.contains("转换的文件在哪") {
+        actions.push(serde_json::json!({ "type": "open_folder", "target": "converted" }));
+    } else if raw.contains("打开工作区") || raw.contains("家庭工作区") {
+        actions.push(serde_json::json!({ "type": "open_folder", "target": "workspace" }));
+    } else if raw.contains("打开日志") || raw.contains("日志目录") {
+        actions.push(serde_json::json!({ "type": "open_folder", "target": "logs" }));
+    }
+
+    // 10. Settings toggles
+    if raw.contains("开机自启") || raw.contains("开机启动") {
+        let val = !(raw.contains("关闭") || raw.contains("取消"));
+        actions.push(serde_json::json!({ "type": "toggle_setting", "key": "auto_start_on_login", "value": val }));
+    }
+    if raw.contains("缩小到托盘") || raw.contains("最小化到托盘") {
+        let val = !(raw.contains("关闭") || raw.contains("取消"));
+        actions.push(serde_json::json!({ "type": "toggle_setting", "key": "minimize_to_tray", "value": val }));
+    }
+
+    // 11. Updates & Tools & Antigravity Desktop
+    if raw.contains("立即更新") || raw.contains("一键更新") || raw.contains("马上升级") {
+        actions.push(serde_json::json!({ "type": "apply_update" }));
+    } else if raw.contains("检查更新") || raw.contains("有没有更新") || raw.contains("新版本") {
+        actions.push(serde_json::json!({ "type": "check_update" }));
+    }
+    if raw.contains("下载ffmpeg") || raw.contains("安装ffmpeg") || raw.contains("准备转换工具") {
+        actions.push(serde_json::json!({ "type": "prepare_converter_tools" }));
+    }
+    if low.contains("打开agy") || low.contains("打开 antigravity") || raw.contains("启动主程序") || raw.contains("打开桌面端") {
+        actions.push(serde_json::json!({ "type": "launch_agy" }));
+    }
+    if raw.contains("关闭额度提示") || raw.contains("清除额度") {
+        actions.push(serde_json::json!({ "type": "dismiss_quota" }));
+    }
+
+    (actions, notes)
+}
+
+fn looks_like_question_or_open_ended(raw: &str) -> bool {
+    raw.contains('？')
+        || raw.contains('?')
+        || raw.contains("怎么")
+        || raw.contains("如何")
+        || raw.contains("为什么")
+        || raw.contains("是什么")
+        || raw.contains("解释")
+        || raw.contains("帮我写")
+        || raw.contains("推荐")
+        || raw.contains("介绍")
+}
+
+async fn handle_agent_execute(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+    Json(req): Json<ExecuteActionsReq>,
+) -> Result<Json<ApiResp<AssistRes>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    if req.actions.is_empty() {
+        return Ok(err_json("actions 不能为空"));
+    }
+    let mut traces = Vec::new();
+    let mut notes = Vec::new();
+    for act in &req.actions {
+        let (tr, note) = execute_agent_action(&c, act).await;
+        traces.push(tr);
+        if let Some(n) = note {
+            notes.push(n);
+        }
+    }
+    let reply = if notes.is_empty() {
+        "已执行全部内部控制指令。".to_string()
+    } else {
+        notes.join("\n")
+    };
+    Ok(ok_json(
+        AssistRes {
+            reply,
+            trace: format!("BRIDGE -> {}", traces.join(" ; ")),
+            executed_actions: traces,
+            need_agy_setup: false,
+            open_agy_desktop: false,
+        },
+        None,
+    ))
 }
 
 async fn handle_agent_assist(
@@ -1876,244 +2666,38 @@ async fn handle_agent_assist(
     if raw.is_empty() {
         return Ok(err_json("请先输入或说出您的需求"));
     }
-    let low = raw.to_ascii_lowercase();
     c.logger.agy("BRIDGE", format!("随身助手收到指令：「{}」", raw));
 
-    // 1. UI Font Size / Theme / View navigation (Instant local execution)
-    if raw.contains("大字") || raw.contains("字小") || raw.contains("字太小") || raw.contains("放大") {
-        c.emit(AppEvent::UiControl {
-            navigate: None,
-            theme: None,
-            scale: Some("large".into()),
-            spotlight_id: Some("btnScale".into()),
-            open_tool: None,
-            show_main: true,
-        });
-        return Ok(ok_json(
-            AssistRes {
-                reply: "已为您切换到「关怀大字」模式，界面字体已放大。".into(),
-                trace: "AGY -> ui/control { scale:\"large\" }".into(),
-                need_agy_setup: false,
-                open_agy_desktop: false,
-            },
-            None,
-        ));
-    }
-    if raw.contains("浅色") || raw.contains("白色") || raw.contains("亮色") {
-        c.emit(AppEvent::UiControl {
-            navigate: None,
-            theme: Some("light".into()),
-            scale: None,
-            spotlight_id: None,
-            open_tool: None,
-            show_main: true,
-        });
-        return Ok(ok_json(
-            AssistRes {
-                reply: "已为您切换为浅色主题。".into(),
-                trace: "AGY -> ui/control { theme:\"light\" }".into(),
-                need_agy_setup: false,
-                open_agy_desktop: false,
-            },
-            None,
-        ));
-    }
-    if raw.contains("深色") || raw.contains("暗色") || raw.contains("黑色") {
-        c.emit(AppEvent::UiControl {
-            navigate: None,
-            theme: Some("dark".into()),
-            scale: None,
-            spotlight_id: None,
-            open_tool: None,
-            show_main: true,
-        });
-        return Ok(ok_json(
-            AssistRes {
-                reply: "已为您切换为 Antigravity 深色主题。".into(),
-                trace: "AGY -> ui/control { theme:\"dark\" }".into(),
-                need_agy_setup: false,
-                open_agy_desktop: false,
-            },
-            None,
-        ));
-    }
-    if raw.contains("监视") || raw.contains("多开") || raw.contains("打开了哪些") {
-        c.emit(AppEvent::UiControl {
-            navigate: Some("monitor".into()),
-            theme: None,
-            scale: None,
-            spotlight_id: Some("nav-monitor".into()),
-            open_tool: None,
-            show_main: true,
-        });
-        return Ok(ok_json(
-            AssistRes {
-                reply: "已带您切到「监视窗」，所有已打开的窗口都在小方块里一目了然。".into(),
-                trace: "AGY -> ui/control { navigate:\"monitor\" }".into(),
-                need_agy_setup: false,
-                open_agy_desktop: false,
-            },
-            None,
-        ));
-    }
-    if raw.contains("文档管理") || raw.contains("会话管理") || raw.contains("找文件") || raw.contains("项目文件夹") || raw.contains("会话文件夹") {
-        c.emit(AppEvent::UiControl {
-            navigate: Some("docs".into()),
-            theme: None,
-            scale: None,
-            spotlight_id: None,
-            open_tool: Some("doc_manager".into()),
-            show_main: true,
-        });
-        return Ok(ok_json(
-            AssistRes {
-                reply: "已为您打开「会话与文档管理」，可查看所有工作区、项目、产出与会话资料位置，双击即可在资源管理器中打开。".into(),
-                trace: "AGY -> ui/control { navigate:\"docs\", open_tool:\"doc_manager\" }".into(),
-                need_agy_setup: false,
-                open_agy_desktop: false,
-            },
-            None,
-        ));
-    }
+    // Step 1: Try instant local control matcher (0ms latency, covers all 23 internal capabilities!).
+    // If the message is NOT an open-ended question (or explicitly targets Gemini), execute immediately!
+    let (local_actions, local_notes) = match_local_control_actions(raw);
+    let has_explicit_gemini = local_actions
+        .iter()
+        .any(|a| a.get("type").and_then(|v| v.as_str()) == Some("open_gemini"));
+    let agy_cli_opt = find_agy_cli(&c.install_dir);
 
-    // 2. Account Switching / Login
-    if raw.contains("切换账号") || raw.contains("换号") || raw.contains("换个号") || raw.contains("登录账号") {
-        let mut switched_to: Option<String> = None;
-        let mut open_login_slot: Option<(String, String, bool)> = None;
-        {
-            let mut st = c.local_state.write().await;
-            st.sanitize_accounts(Some(&c.install_dir));
-            if st.accounts.len() >= 2 && !raw.contains("登录新") {
-                let cur_idx = st.accounts.iter().position(|a| a.id == st.active_account_id).unwrap_or(0);
-                let next_idx = (cur_idx + 1) % st.accounts.len();
-                let next = st.accounts[next_idx].clone();
-                st.active_account_id = next.id.clone();
-                let _ = st.save();
-                let signed = next.email.is_some() || has_webview_session_cookies(&c.install_dir, &next.id);
-                switched_to = Some(next.display_label(signed));
-            } else {
-                let cur = st.active_account();
-                let cur_signed = cur.email.is_some() || has_webview_session_cookies(&c.install_dir, &cur.id);
-                if !cur_signed {
-                    open_login_slot = Some((cur.id.clone(), cur.display_label(false), false));
-                } else {
-                    let new_id = format!("acct_{}", rand::random::<u32>() % 100000);
-                    st.accounts.push(AccountProfile {
-                        id: new_id.clone(),
-                        email: None,
-                        display_name: None,
-                        label: String::new(),
-                        note: None,
-                    });
-                    st.active_account_id = new_id.clone();
-                    let _ = st.save();
-                    open_login_slot = Some((new_id, "登录其他账号".into(), true));
+    if !local_actions.is_empty() && (has_explicit_gemini || !looks_like_question_or_open_ended(raw) || agy_cli_opt.is_none()) {
+        let mut traces = Vec::new();
+        let mut replies = local_notes;
+        for act in &local_actions {
+            let (tr, note) = execute_agent_action(&c, act).await;
+            traces.push(tr);
+            if let Some(n) = note {
+                if !replies.iter().any(|existing| existing == &n) {
+                    replies.push(n);
                 }
             }
         }
-        if let Some(label) = switched_to {
-            c.logger.ok("ACCOUNT", format!("随身助手已切换账号 -> {}", label));
-            return Ok(ok_json(
-                AssistRes {
-                    reply: format!("已为您切换到 {}，接下来打开的 Gemini / NotebookLM / 翻译都将自动共用此账号登录。", label),
-                    trace: format!("AGY -> accounts/select {{ account:\"{}\" }}", label),
-                    need_agy_setup: false,
-                    open_agy_desktop: false,
-                },
-                None,
-            ));
-        }
-        if let Some((aid, alabel, add_session)) = open_login_slot {
-            let _ = c.ensure_proxy_running().await;
-            c.emit(AppEvent::OpenAccountLogin {
-                account_id: aid,
-                account_label: alabel,
-                add_session,
-            });
-            return Ok(ok_json(
-                AssistRes {
-                    reply: "已为您打开 Google 登录窗口，登录完成后会自动识别账号并在所有窗体共用。".into(),
-                    trace: "AGY -> accounts/open-login".into(),
-                    need_agy_setup: false,
-                    open_agy_desktop: false,
-                },
-                None,
-            ));
-        }
-    }
-
-    // 3. Proxy Heal / Switch Fast Node
-    if raw.contains("换线") || raw.contains("网慢") || raw.contains("连不上") || raw.contains("卡顿") || raw.contains("修复网络") {
-        let _ = c.ensure_proxy_running().await;
-        match c.mihomo.lock().await.switch_to_next_fast_node().await {
-            Ok((node, ms)) => {
-                c.logger.ok("PROXY", format!("随身助手自动切换节点 -> {} ({}ms)", node, ms));
-                return Ok(ok_json(
-                    AssistRes {
-                        reply: format!("已为您自动切换到更快的合规线路：{}（{} ms）。", node, ms),
-                        trace: "AGY -> proxy/heal -> ok".into(),
-                        need_agy_setup: false,
-                        open_agy_desktop: false,
-                    },
-                    None,
-                ));
-            }
-            Err(e) => {
-                return Ok(ok_json(
-                    AssistRes {
-                        reply: format!("切线时遇到提示：{}。建议打开左下角设置刷新订阅。", e),
-                        trace: "AGY -> proxy/heal -> warn".into(),
-                        need_agy_setup: false,
-                        open_agy_desktop: false,
-                    },
-                    None,
-                ));
-            }
-        }
-    }
-
-    // 4. NotebookLM + File Import
-    if raw.contains("笔记本") || low.contains("notebook") || raw.contains("导文件") || raw.contains("复习资料") {
-        let _ = c.ensure_proxy_running().await;
-        let (acc_id, acc_win_label) = {
-            let st = c.local_state.read().await;
-            let acc = st.active_account();
-            (acc.id.clone(), c.format_account_for_window(&st, &acc))
-        };
-        let want_pick = raw.contains("导") || raw.contains("文件") || raw.contains("资料");
-        let mut staged_names = Vec::new();
-        if want_pick {
-            let picked = tokio::task::spawn_blocking(|| pick_files_dialog("选择要导入 NotebookLM 的文件"))
-                .await
-                .unwrap_or_default();
-            if !picked.is_empty() {
-                let ws_name = c.preset.read().await.family_workspace_name.clone();
-                let ws = ensure_family_workspace(&c.install_dir, &ws_name);
-                if let Ok(st) = stage_files_for_workspace(&ws, &picked, Some(raw)) {
-                    staged_names = st.files;
-                    open_folder_in_explorer(Path::new(&st.staged_dir));
-                }
-            }
-        }
-        c.emit(AppEvent::SpawnNotebook {
-            title: Some("学习笔记本".into()),
-            files: staged_names.clone(),
-            account_id: Some(acc_id),
-            account_label: Some(acc_win_label),
-        });
-        let reply = if staged_names.is_empty() {
-            "已为您单开一个新的 NotebookLM 窗体，直接拖入资料即可检索问答或生成中文音频。".to_string()
+        let reply = if replies.is_empty() {
+            "已为您执行完成。".to_string()
         } else {
-            format!(
-                "已单开 NotebookLM 窗体，并整理好 {} 份资料（{}），把弹出的文件夹内容拖进去即可开始学习。",
-                staged_names.len(),
-                staged_names.iter().take(2).cloned().collect::<Vec<_>>().join("、")
-            )
+            replies.join("；")
         };
         return Ok(ok_json(
             AssistRes {
                 reply,
-                trace: format!("AGY -> notebooklm/open {{ files:{} }}", staged_names.len()),
+                trace: format!("AGY 直控 -> {}", traces.join(" ; ")),
+                executed_actions: traces,
                 need_agy_setup: false,
                 open_agy_desktop: false,
             },
@@ -2121,144 +2705,43 @@ async fn handle_agent_assist(
         ));
     }
 
-    // 5. Desktop Organizer (Always open preview first so family sees what will move!)
-    if raw.contains("整理桌面") || raw.contains("整理下载") {
-        let tool = if raw.contains("下载") { "organize_downloads" } else { "organize_desktop" };
-        c.emit(AppEvent::UiControl {
-            navigate: Some("tools".into()),
-            theme: None,
-            scale: None,
-            spotlight_id: None,
-            open_tool: Some(tool.into()),
-            show_main: true,
-        });
-        return Ok(ok_json(
-            AssistRes {
-                reply: "已为您打开整理预览窗口，您可以先确认待归类的文件清单，再点「确认整理」。".into(),
-                trace: format!("AGY -> ui/control {{ open_tool:\"{}\" }}", tool),
-                need_agy_setup: false,
-                open_agy_desktop: false,
-            },
-            None,
-        ));
-    }
-
-    // 6. GitHub Update Check
-    if raw.contains("更新") || raw.contains("新版本") || raw.contains("升级") {
-        match c.check_app_update_now().await {
-            Ok(info) if info.update_available => {
-                c.emit(AppEvent::UiControl {
-                    navigate: Some("home".into()),
-                    theme: None,
-                    scale: None,
-                    spotlight_id: None,
-                    open_tool: None,
-                    show_main: true,
-                });
-                return Ok(ok_json(
-                    AssistRes {
-                        reply: format!(
-                            "检测到 GitHub 新版本 {}，已在主界面弹出「立即更新」按钮，点击即可自动升级并查看实时进度。",
-                            info.latest_tag.as_deref().unwrap_or("")
-                        ),
-                        trace: "AGY -> update/check -> update_available".into(),
-                        need_agy_setup: false,
-                        open_agy_desktop: false,
-                    },
-                    None,
-                ));
-            }
-            Ok(_) => {
-                return Ok(ok_json(
-                    AssistRes {
-                        reply: format!("当前 v{} 已经是最新版本，无需更新。", APP_VERSION),
-                        trace: "AGY -> update/check -> up_to_date".into(),
-                        need_agy_setup: false,
-                        open_agy_desktop: false,
-                    },
-                    None,
-                ));
-            }
-            Err(e) => {
-                return Ok(ok_json(
-                    AssistRes {
-                        reply: format!("检查更新时遇到提示：{}", e),
-                        trace: "AGY -> update/check -> err".into(),
-                        need_agy_setup: false,
-                        open_agy_desktop: false,
-                    },
-                    None,
-                ));
-            }
-        }
-    }
-
-    // 7. Launch Antigravity Desktop explicitly
-    if low.contains("打开agy") || low.contains("打开 antigravity") || raw.contains("启动主程序") {
-        c.emit(AppEvent::LaunchAgy);
-        return Ok(ok_json(
-            AssistRes {
-                reply: "正在为您打开 Antigravity 桌面端，已自动进入家庭工作区。".into(),
-                trace: "AGY -> agy/launch".into(),
-                need_agy_setup: false,
-                open_agy_desktop: false,
-            },
-            None,
-        ));
-    }
-
-    // 8. ONLY route to Gemini Side-Wing when the user EXPLICITLY asks for Gemini or creating a Gemini task!
-    let explicit_gemini = low.contains("gemini")
-        || raw.contains("杰米尼")
-        || raw.contains("侧窗")
-        || (raw.contains("建") && raw.contains("任务"))
-        || (raw.contains("提醒") && raw.contains("任务"));
-    if explicit_gemini {
-        let _ = c.ensure_proxy_running().await;
-        let (acc_id, acc_win_label) = {
-            let st = c.local_state.read().await;
-            let acc = st.active_account();
-            (acc.id.clone(), c.format_account_for_window(&st, &acc))
-        };
-        let is_task = raw.contains("任务") || raw.contains("提醒") || raw.contains("定时");
-        c.emit(AppEvent::OpenGemini {
-            prompt: Some(raw.to_string()),
-            create_task: is_task,
-            toggle: false,
-            always_on_top: None,
-            account_id: Some(acc_id),
-            account_label: Some(acc_win_label),
-        });
-        let reply = if is_task {
-            "已按您的要求展开右侧 Gemini 外展侧窗并填好定时任务，直接在侧窗中发送即可。".to_string()
-        } else {
-            "已按您的要求展开右侧 Gemini 外展侧窗并填好您的问题。".to_string()
-        };
-        return Ok(ok_json(
-            AssistRes {
-                reply,
-                trace: format!("AGY -> gemini/open {{ create_task:{} }}", is_task),
-                need_agy_setup: false,
-                open_agy_desktop: false,
-            },
-            None,
-        ));
-    }
-
-    // 9. DEFAULT ROUTE: Connect directly to internal Antigravity (`agy -p`)! NEVER hijack to Gemini!
-    let proxy_port = {
-        let mut m = c.mihomo.lock().await;
-        if m.is_running() { Some(m.mixed_port) } else { None }
-    };
+    // Step 2: Natural-language / complex / conversational request -> route to internal `agy` CLI
+    // using structured JSON action planning so `agy` NEVER hangs on shell permissions and CAN
+    // orchestrate ANY combination of internal controls + conversational answers!
+    let proxy_port = c.active_proxy_port().await;
     let ws_name = c.preset.read().await.family_workspace_name.clone();
     let ws = ensure_family_workspace(&c.install_dir, &ws_name);
-    let bridge_port = *c.server_port.read().await;
 
-    if let Some(agy_cli) = find_agy_cli(&c.install_dir) {
-        c.logger.agy("AGY", format!("调用内部 agy -p 处理自然语言需求：「{}」", raw));
-        match query_internal_agy(&agy_cli, &ws, proxy_port, bridge_port, &c.token, raw).await {
-            Ok(res) => {
-                if res.quota_limited {
+    if let Some(agy_cli) = agy_cli_opt {
+        let snap = c.snapshot().await;
+        let out_view = {
+            let st = c.local_state.read().await;
+            build_output_config_view(&c.install_dir, &st)
+        };
+        let live_summary = serde_json::json!({
+            "app_version": snap.app_version,
+            "proxy_running": snap.mihomo.running,
+            "active_node": snap.mihomo.active_node,
+            "active_delay_ms": snap.mihomo.active_delay_ms,
+            "routing_mode": snap.routing_mode,
+            "auto_route_mode": snap.auto_route_mode,
+            "google_account": snap.active_account_label,
+            "open_windows": snap.windows.iter().map(|w| serde_json::json!({"id": w.id, "kind": w.kind, "title": w.title, "visible": w.visible})).collect::<Vec<_>>(),
+            "update_available": snap.app_update.update_available,
+            "latest_tag": snap.app_update.latest_tag,
+            "quota_limited": snap.quota.limit_reached,
+            "outputs": {
+                "projects": out_view.projects_effective,
+                "summaries": out_view.summaries_effective,
+                "converted": out_view.converted_effective,
+            }
+        })
+        .to_string();
+
+        c.logger.agy("AGY", format!("调用内部 agy 控制规划处理：「{}」", raw));
+        match query_internal_agy_plan(&agy_cli, &ws, proxy_port, &live_summary, raw).await {
+            Ok(plan) => {
+                if plan.quota_limited {
                     *c.quota_status.write().await = AgyQuotaStatus {
                         limit_reached: true,
                         message: Some("Antigravity 当前周期额度已达上限".into()),
@@ -2267,11 +2750,33 @@ async fn handle_agent_assist(
                     };
                     c.logger.warn("QUOTA", "内部 agy 对话返回额度上限提示");
                 }
+                let mut traces = Vec::new();
+                let mut exec_notes = Vec::new();
+                for act in &plan.actions {
+                    let (tr, note) = execute_agent_action(&c, act).await;
+                    traces.push(tr);
+                    if let Some(n) = note {
+                        exec_notes.push(n);
+                    }
+                }
+                let reply = if !plan.reply.trim().is_empty() {
+                    plan.reply
+                } else if !exec_notes.is_empty() {
+                    exec_notes.join("\n")
+                } else {
+                    "内部 AGY 已处理完成。".into()
+                };
+                let trace = if traces.is_empty() {
+                    "内部 AGY (agy -p) 已直接回复".into()
+                } else {
+                    format!("内部 AGY 规划并执行 -> {}", traces.join(" ; "))
+                };
                 return Ok(ok_json(
                     AssistRes {
-                        reply: res.answer,
-                        trace: "内部 AGY (agy -p) 已直接回复".into(),
-                        need_agy_setup: res.auth_required,
+                        reply,
+                        trace,
+                        executed_actions: traces,
+                        need_agy_setup: plan.auth_required,
                         open_agy_desktop: false,
                     },
                     None,
@@ -2281,8 +2786,12 @@ async fn handle_agent_assist(
                 c.logger.warn("AGY", format!("内部 agy 调用异常：{}", e));
                 return Ok(ok_json(
                     AssistRes {
-                        reply: format!("内部 AGY 响应遇到小状况：{}。您可以直接点击下方「打开 Antigravity 桌面端」继续。", e),
+                        reply: format!(
+                            "内部 AGY 响应遇到小状况：{}。您可以直接说具体功能指令（如「打开翻译」「格式转换」「一键测速」「打开设置」），或点击下方打开桌面端。",
+                            e
+                        ),
                         trace: "内部 AGY -> fallback".into(),
+                        executed_actions: Vec::new(),
                         need_agy_setup: false,
                         open_agy_desktop: true,
                     },
@@ -2292,15 +2801,16 @@ async fn handle_agent_assist(
         }
     }
 
-    // Internal `agy` CLI not downloaded yet — hand off cleanly to workspace + offer 1-click CLI setup (never wrongly open Gemini!)
+    // Internal `agy` CLI not downloaded yet — hand off cleanly + offer 1-click CLI setup (never wrongly open Gemini!)
     let _ = copy_text_to_clipboard(raw);
     let brief_path = ws.join("待处理文件").join("随身助手最新需求.txt");
     let _ = std::fs::write(&brief_path, raw);
     c.logger.info("AGY", "本机尚未安装内部 agy 命令行引擎，已暂存需求并提示一键开启直连");
     Ok(ok_json(
         AssistRes {
-            reply: "本机还没有下载内部 AGY 随身引擎（只需一键准备一次，之后即可直接在随身助手内与内部 Antigravity 对话并控制全部功能）。\n\n同时我已把您的这句话复制到剪贴板并存入家庭工作区，您也可以直接点下方「打开 Antigravity 桌面端」粘贴使用；如果确实想问 Gemini，只需说「帮我问问 Gemini ...」。".into(),
+            reply: "本机还没有下载内部 AGY 随身引擎（只需一键准备一次，之后即可直接在随身助手内与内部 Antigravity 自由对话并联动控制全部功能）。\n\n常用快捷指令（如打开翻译、格式转换、整理桌面、一键测速、切换主题/大字、打开设置等）现在已经可以直接操控；如需自由对话，点下方「一键连接内部 AGY」即可。".into(),
             trace: "内部 AGY 引擎待一键准备（已保留原意，未误发至 Gemini）".into(),
+            executed_actions: Vec::new(),
             need_agy_setup: true,
             open_agy_desktop: true,
         },
@@ -5003,6 +5513,7 @@ async fn start_daily_server(c: Arc<DailyController>) -> Result<u16> {
         .route("/api/agent/diag-bundle", get(handle_diag_bundle))
         .route("/api/agent/quota", post(handle_agent_quota))
         .route("/api/agent/assist", post(handle_agent_assist))
+        .route("/api/agent/execute", post(handle_agent_execute))
         .with_state(c.clone());
 
     tokio::spawn(async move {
@@ -5098,7 +5609,29 @@ async fn start_daily_server(c: Arc<DailyController>) -> Result<u16> {
 fn run_headless_smoke(exe: PathBuf) -> Result<()> {
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
     rt.block_on(async {
-        let ctrl = Arc::new(DailyController::initialize(exe, Arc::new(|_| {})));
+        let captured_events = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let cap_cb = captured_events.clone();
+        let ctrl = Arc::new(DailyController::initialize(
+            exe,
+            Arc::new(move |ev| {
+                let tag = match ev {
+                    AppEvent::UiControl { navigate, theme, scale, open_tool, .. } => {
+                        format!("UiControl(nav={:?},theme={:?},scale={:?},tool={:?})", navigate, theme, scale, open_tool)
+                    }
+                    AppEvent::OpenTranslate { .. } => "OpenTranslate".into(),
+                    AppEvent::OpenGemini { .. } => "OpenGemini".into(),
+                    AppEvent::SpawnNotebook { .. } => "SpawnNotebook".into(),
+                    AppEvent::OpenBrowser { .. } => "OpenBrowser".into(),
+                    AppEvent::WindowAction { id, action } => format!("WindowAction({},{})", id, action),
+                    AppEvent::LaunchAgy => "LaunchAgy".into(),
+                    AppEvent::OpenAccountLogin { .. } => "OpenAccountLogin".into(),
+                    _ => "Other".into(),
+                };
+                if let Ok(mut g) = cap_cb.lock() {
+                    g.push(tag);
+                }
+            }),
+        ));
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let port = listener.local_addr()?.port();
         *ctrl.server_port.write().await = port;
@@ -5107,6 +5640,8 @@ fn run_headless_smoke(exe: PathBuf) -> Result<()> {
             .route("/api/logs", get(handle_logs_get))
             .route("/api/agent/windows", get(handle_agent_windows))
             .route("/api/agent/ui/control", post(handle_agent_ui_control))
+            .route("/api/agent/assist", post(handle_agent_assist))
+            .route("/api/agent/execute", post(handle_agent_execute))
             .route("/api/agent/quota", post(handle_agent_quota))
             .route("/api/update/status", get(handle_update_status))
             .route("/api/explorer/catalog", get(handle_explorer_catalog))
@@ -5231,13 +5766,67 @@ fn run_headless_smoke(exe: PathBuf) -> Result<()> {
         let ui_ctrl: serde_json::Value = client
             .post(format!("http://127.0.0.1:{}/api/agent/ui/control", port))
             .header("X-Easy2AGY-Token", &ctrl.token)
-            .json(&serde_json::json!({"navigate": "home"}))
+            .json(&serde_json::json!({"navigate": "home", "open_tool": "format_convert"}))
             .send()
             .await?
             .json()
             .await?;
         if ui_ctrl["ok"].as_bool() != Some(true) {
             bail!("UI control endpoint failed");
+        }
+
+        // 4. End-to-end Floating Helper internal control verification (single + compound commands!)
+        for cmd_text in [
+            "帮我把字放大并切到浅色主题",
+            "帮我打开翻译窗翻译 Hello",
+            "帮我打开格式转换",
+            "帮我打开文档总结",
+            "帮我整理桌面",
+            "帮我打开设置",
+            "帮我打开会话管理",
+            "帮我打开YouTube",
+            "帮我体检一下",
+            "帮我打开监视窗",
+            "帮我问问 Gemini 今天天气",
+        ] {
+            let resp: serde_json::Value = client
+                .post(format!("http://127.0.0.1:{}/api/agent/assist", port))
+                .header("X-Easy2AGY-Token", &ctrl.token)
+                .json(&serde_json::json!({"text": cmd_text}))
+                .send()
+                .await?
+                .json()
+                .await?;
+            if resp["ok"].as_bool() != Some(true)
+                || resp["data"]["executed_actions"]
+                    .as_array()
+                    .map(|a| a.is_empty())
+                    .unwrap_or(true)
+            {
+                bail!("Floating helper assist failed for '{}': {}", cmd_text, resp);
+            }
+        }
+
+        let exec_res: serde_json::Value = client
+            .post(format!("http://127.0.0.1:{}/api/agent/execute", port))
+            .header("X-Easy2AGY-Token", &ctrl.token)
+            .json(&serde_json::json!({
+                "actions": [
+                    {"type": "ui_control", "scale": "normal", "theme": "dark"},
+                    {"type": "dismiss_quota"}
+                ]
+            }))
+            .send()
+            .await?
+            .json()
+            .await?;
+        if exec_res["ok"].as_bool() != Some(true) {
+            bail!("Agent execute endpoint failed: {}", exec_res);
+        }
+
+        let emitted_count = captured_events.lock().map(|g| g.len()).unwrap_or(0);
+        if emitted_count < 10 {
+            bail!("Expected >=10 emitted AppEvents from floating helper controls, got {}", emitted_count);
         }
 
         let org_prev: serde_json::Value = client
@@ -5253,7 +5842,7 @@ fn run_headless_smoke(exe: PathBuf) -> Result<()> {
         }
 
         println!(
-            "APP_SMOKE_OK version={} port={} agy_installed={} logs={} windows={} catalog={} tools={}",
+            "APP_SMOKE_OK version={} port={} agy_installed={} logs={} windows={} catalog={} tools={} helper_events={}",
             body["data"]["app_version"],
             port,
             body["data"]["antigravity"]["installed"],
@@ -5261,6 +5850,7 @@ fn run_headless_smoke(exe: PathBuf) -> Result<()> {
             wins["data"].as_array().map(|a| a.len()).unwrap_or(0),
             cat["data"].as_array().map(|a| a.len()).unwrap_or(0),
             conv_status["data"]["tools"].as_array().map(|a| a.len()).unwrap_or(0),
+            emitted_count,
         );
         Ok(())
     })

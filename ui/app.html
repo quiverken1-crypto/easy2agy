@@ -1649,7 +1649,7 @@ button { font-family: inherit; }
         <div class="hp-title">
           <svg width="16" height="16" viewBox="0 0 32 32" fill="none"><path d="M5.4 25.4 C4.5 24.4 5.0 22.3 6.2 19.6 L11.5 8.9 C13.2 5.4 18.8 5.4 20.5 8.9 L25.8 19.6 C27.0 22.3 27.5 24.4 26.6 25.4 C25.6 26.5 23.4 25.9 21.8 23.9 L19.1 20.2 C17.5 18.0 14.5 18.0 12.9 20.2 L10.2 23.9 C8.6 25.9 6.4 26.5 5.4 25.4 Z" fill="url(#ag-g)"/></svg>
           <span>随身助手</span>
-          <span class="hp-pill">连接 AGY</span>
+          <span class="hp-pill" id="hpStatusPill">连接 AGY</span>
         </div>
         <button class="btn btn-sm" onclick="toggleHelpFloat(false)">收起</button>
       </div>
@@ -1779,6 +1779,15 @@ window.__agyUiControl = function(cmd) {
   if (cmd.navigate) switchView(cmd.navigate);
   if (cmd.open_tool === 'doc_manager') {
     switchView('docs');
+  } else if (cmd.open_tool === 'settings') {
+    toggleMaint(true);
+  } else if (cmd.open_tool === 'close_settings') {
+    toggleMaint(false);
+  } else if (cmd.open_tool === 'diagnostics') {
+    toggleMaint(true);
+    runDiag();
+  } else if (cmd.open_tool === 'outputs') {
+    openOutputSettings();
   } else if (cmd.open_tool === 'organize_desktop') {
     switchView('tools');
     openOrganizeModal('desktop');
@@ -1791,6 +1800,13 @@ window.__agyUiControl = function(cmd) {
   } else if (cmd.open_tool === 'doc_summary' || cmd.open_tool === 'study_notebook') {
     switchView('tools');
     openUploadModal(cmd.open_tool);
+  } else if (cmd.open_tool === 'workspace_upload') {
+    openUploadModal('workspace_upload');
+  } else if (cmd.open_tool === 'close_modals') {
+    closeOrganizeModal();
+    closeUploadModal();
+    closeConverterModal();
+    toggleMaint(false);
   }
   if (cmd.spotlight_id) {
     const el = document.getElementById(cmd.spotlight_id);
@@ -1952,6 +1968,11 @@ function renderAll() {
   document.getElementById('subMetaLine').textContent =
     `${st.redacted_subscription || '(未配置)'}${st.sub_userinfo_summary ? ' · ' + st.sub_userinfo_summary : ''}${st.last_sub_update ? ' · 更新于 ' + st.last_sub_update : ''}`;
   document.getElementById('authLine').textContent = (st.auth_status && st.auth_status.status_text) || '就绪';
+  const hpPill = document.getElementById('hpStatusPill');
+  if (hpPill) {
+    const cliReady = !!(st.auth_status && st.auth_status.cli_installed && st.auth_status.signed_in);
+    hpPill.textContent = cliReady ? '内部 AGY 就绪' : '快捷直控';
+  }
   renderRemoteAuth(st.remote_login);
 
   if (document.getElementById('view-monitor').classList.contains('active')) renderMonitor();

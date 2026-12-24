@@ -176,31 +176,16 @@ impl SummaryManager {
                     j.message = j.stage.clone();
                     j.percent = 15;
                 });
-                match proxy_port {
-                    Some(port) => {
-                        if let Err(e) = ensure_agy_cli(&install_dir, port, progress).await {
-                            let msg = format!("需要授权或准备内部 AGY 引擎失败：{}", e);
-                            update_job(&jobs_arc, &job_id_bg, |j| {
-                                j.status = "error".to_string();
-                                j.stage = "内部 AGY 准备失败".to_string();
-                                j.percent = 100;
-                                j.error = Some(msg.clone());
-                                j.message = msg;
-                            });
-                            return;
-                        }
-                    }
-                    None => {
-                        let msg = "需要授权内部 AGY 引擎（请先开启网络加速以准备组件）".to_string();
-                        update_job(&jobs_arc, &job_id_bg, |j| {
-                            j.status = "error".to_string();
-                            j.stage = "需要授权内部 AGY 引擎".to_string();
-                            j.percent = 100;
-                            j.error = Some(msg.clone());
-                            j.message = msg;
-                        });
-                        return;
-                    }
+                if let Err(e) = ensure_agy_cli(&install_dir, proxy_port, progress).await {
+                    let msg = format!("需要授权或准备内部 AGY 引擎失败：{}", e);
+                    update_job(&jobs_arc, &job_id_bg, |j| {
+                        j.status = "error".to_string();
+                        j.stage = "内部 AGY 准备失败".to_string();
+                        j.percent = 100;
+                        j.error = Some(msg.clone());
+                        j.message = msg;
+                    });
+                    return;
                 }
             }
 
@@ -540,7 +525,17 @@ async fn run_agy_cli_prompt(
     prompt: &str,
 ) -> Result<String> {
     let mut cmd = tokio::process::Command::new(agy_exe);
-    cmd.args(["-p", prompt, "--output-format", "text"])
+    cmd.args([
+        "-p",
+        prompt,
+        "--output-format",
+        "text",
+        "--disable-slash-commands",
+        "--effort",
+        "low",
+        "--print-timeout",
+        "60s",
+    ])
         .current_dir(work_dir)
         .env("NO_PROXY", "localhost,127.0.0.1,::1")
         .stdin(std::process::Stdio::null())

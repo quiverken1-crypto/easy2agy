@@ -430,10 +430,11 @@ pub fn check_auth_status_with_exe(exe: &Path) -> AuthStatusInfo {
     }
 }
 
-/// Download official `agy.exe` CLI binary through the local Clash proxy with SHA-512 verification.
+/// Download official `agy.exe` CLI binary with SHA-512 verification.
+/// Tries through local proxy first when running, falling back to direct connection if proxy is unavailable.
 pub async fn ensure_agy_cli(
     install_dir: &Path,
-    proxy_port: u16,
+    proxy_port: Option<u16>,
     progress: Arc<RwLock<ProgressState>>,
 ) -> Result<PathBuf> {
     if let Some(existing) = find_agy_cli(install_dir) {
@@ -451,46 +452,81 @@ pub async fn ensure_agy_cli(
     set_progress(
         &progress,
         true,
-        "正在准备官方远程登录组件",
-        "首次使用远程协助登录需要下载官方 agy 组件（约 310 MB，仅需一次）...",
+        "正在准备官方内部 AGY 引擎",
+        "首次启用需要下载官方 agy 组件（约 320 MB，仅需一次）...",
         5,
     )
     .await;
 
-    let client = reqwest::Client::builder()
-        .user_agent("Easy2AGY/1.0")
-        .proxy(reqwest::Proxy::all(format!("http://127.0.0.1:{}", proxy_port))?)
-        .timeout(Duration::from_secs(600))
-        .build()?;
+    let mut proxy_attempts: Vec<Option<u16>> = Vec::new();
+    if let Some(p) = proxy_port {
+        proxy_attempts.push(Some(p));
+    }
+    proxy_attempts.push(None);
 
     let manifest_url = format!("{}/{}.json", CLI_MANIFEST_BASE, platform);
-    let manifest: CliManifest = client
-        .get(&manifest_url)
-        .timeout(Duration::from_secs(20))
-        .send()
-        .await
-        .context("获取官方 agy 组件清单失败，请确认网络加速正常")?
-        .error_for_status()?
-        .json()
-        .await
-        .context("解析官方 agy 组件清单失败")?;
+    let mut chosen_client: Option<reqwest::Client> = None;
+    let mut manifest_opt: Option<CliManifest> = None;
+    let mut last_err = anyhow!("获取官方 agy 组件清单失败");
+
+    for p_opt in proxy_attempts {
+        let mut b = reqwest::Client::builder()
+            .user_agent("Easy2AGY/3.0")
+            .timeout(Duration::from_secs(600));
+        if let Some(p) = p_opt {
+            if let Ok(pr) = reqwest::Proxy::all(format!("http://127.0.0.1:{}", p)) {
+                b = b.proxy(pr);
+            }
+        } else {
+            b = b.no_proxy();
+        }
+        let Ok(c) = b.build() else { continue; };
+        match c
+            .get(&manifest_url)
+            .timeout(Duration::from_secs(20))
+            .send()
+            .await
+        {
+            Ok(resp) if resp.status().is_success() => match resp.json::<CliManifest>().await {
+                Ok(m) => {
+                    chosen_client = Some(c);
+                    manifest_opt = Some(m);
+                    break;
+                }
+                Err(e) => last_err = anyhow!("解析官方 agy 清单失败: {}", e),
+            },
+            Ok(resp) => last_err = anyhow!("官方清单返回 HTTP {}", resp.status()),
+            Err(e) => last_err = anyhow!("连接官方服务器失败: {}", e),
+        }
+    }
+
+    let (client, manifest) = match (chosen_client, manifest_opt) {
+        (Some(c), Some(m)) => (c, m),
+        _ => {
+            set_progress(&progress, false, "", "", 0).await;
+            return Err(last_err.context("获取官方 agy 组件清单失败，请确认网络或切换线路后重试"));
+        }
+    };
 
     let core_dir = install_dir.join("core");
     std::fs::create_dir_all(&core_dir)?;
     let target = core_dir.join(bin_name);
     let part = core_dir.join(format!("{}.part", bin_name));
 
-    stream_download_to_file(
+    if let Err(e) = stream_download_to_file(
         &client,
         &manifest.url,
         &part,
         &progress,
-        &format!("正在下载官方登录组件 agy v{}", manifest.version),
+        &format!("正在下载官方内部 AGY 引擎 v{}", manifest.version),
         10,
         88,
     )
     .await
-    .context("下载官方登录组件失败，请换一条更快线路后重试")?;
+    {
+        set_progress(&progress, false, "", "", 0).await;
+        return Err(e.context("下载官方 AGY 组件失败，请换一条更快线路后重试"));
+    }
 
     set_progress(
         &progress,
@@ -521,7 +557,7 @@ pub async fn ensure_agy_cli(
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755));
     }
-    set_progress(&progress, false, "官方登录组件已就绪", "", 100).await;
+    set_progress(&progress, false, "官方内部 AGY 引擎已就绪", "", 100).await;
     Ok(target)
 }
 
@@ -542,39 +578,154 @@ pub fn launch_cli_browser_login(agy_exe: &Path, proxy_port: u16) -> Result<()> {
     Ok(())
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub struct AgyCliQueryResult {
-    pub answer: String,
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct AgyAssistPlan {
+    #[serde(default)]
+    pub actions: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub reply: String,
+    #[serde(default)]
     pub quota_limited: bool,
+    #[serde(default)]
     pub auth_required: bool,
 }
 
-/// Run a headless prompt directly against the local official `agy` CLI (`agy -p ... --output-format text`)
-/// inside the family workspace with local Easy2AGY control bridge context.
-pub async fn query_internal_agy(
+/// Parse a structured JSON action plan from `agy -p` output (handles raw JSON, markdown fences,
+/// or plain prose fallback when no JSON block was produced).
+pub fn parse_agy_assist_plan(raw_output: &str) -> AgyAssistPlan {
+    let trimmed = raw_output.trim();
+    if trimmed.is_empty() {
+        return AgyAssistPlan::default();
+    }
+
+    // 1. Direct JSON object
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(trimmed) {
+        if let Some(plan) = value_to_assist_plan(&v) {
+            return plan;
+        }
+    }
+
+    // 2. Markdown ```json ... ``` fenced block
+    if let Some(start) = trimmed.find("```") {
+        let after_ticks = &trimmed[start + 3..];
+        let body_start = after_ticks.find('\n').map(|i| i + 1).unwrap_or(0);
+        let body = &after_ticks[body_start..];
+        if let Some(end) = body.find("```") {
+            let candidate = body[..end].trim();
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(candidate) {
+                if let Some(plan) = value_to_assist_plan(&v) {
+                    return plan;
+                }
+            }
+        }
+    }
+
+    // 3. First `{` .. last `}` slice
+    if let (Some(first), Some(last)) = (trimmed.find('{'), trimmed.rfind('}')) {
+        if last > first {
+            let candidate = &trimmed[first..=last];
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(candidate) {
+                if let Some(plan) = value_to_assist_plan(&v) {
+                    return plan;
+                }
+            }
+        }
+    }
+
+    // 4. Plain conversational reply (no actions)
+    AgyAssistPlan {
+        actions: Vec::new(),
+        reply: trimmed.to_string(),
+        quota_limited: false,
+        auth_required: false,
+    }
+}
+
+fn value_to_assist_plan(v: &serde_json::Value) -> Option<AgyAssistPlan> {
+    let obj = v.as_object()?;
+    if !obj.contains_key("actions") && !obj.contains_key("reply") {
+        return None;
+    }
+    let actions = obj
+        .get("actions")
+        .and_then(|a| a.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let reply = obj
+        .get("reply")
+        .and_then(|r| r.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    Some(AgyAssistPlan {
+        actions,
+        reply,
+        quota_limited: false,
+        auth_required: false,
+    })
+}
+
+/// Ask local `agy` CLI (`agy -p ... --output-format text --disable-slash-commands --effort low`)
+/// to produce a structured JSON action plan (`{ "actions": [...], "reply": "..." }`).
+/// NEVER lets headless `agy` hang waiting for interactive shell/curl tool approval:
+/// Easy2AGY's Rust backend executes every returned action directly inside the app!
+pub async fn query_internal_agy_plan(
     agy_exe: &Path,
     workspace_dir: &Path,
     proxy_port: Option<u16>,
-    bridge_port: u16,
-    bridge_token: &str,
+    live_state_summary: &str,
     user_text: &str,
-) -> Result<AgyCliQueryResult> {
+) -> Result<AgyAssistPlan> {
     let prompt = format!(
-        "你是 Easy2AGY 家庭助手内置的 Antigravity 随身助手，请用简洁通俗的简体中文回答或协助完成以下需求。\
-        如需操控 Easy2AGY 前端，可调用本地控制桥 http://127.0.0.1:{} (Header X-Easy2AGY-Token: {})。\
-        \n\n用户需求：{}",
-        bridge_port, bridge_token, user_text
+        "你是 Easy2AGY 家庭助手内置的 Antigravity 控制大脑。请用通俗亲切的简体中文帮助家庭用户操控软件或解答疑问。\n\
+        【硬性规则】\n\
+        1. 严禁调用任何终端/Shell/文件/网络工具！只输出一行严格 JSON：{{\"actions\":[...],\"reply\":\"简短中文答复\"}}。\n\
+        2. 绝不擅自输出 open_gemini，除非用户明确说出 Gemini / 杰米尼 / 侧窗 / 定时任务。\n\
+        3. 如果只是普通问答或教程，输出 {{\"actions\":[],\"reply\":\"你的回答\"}}；如需操控软件，把需要执行的动作按顺序放入 actions 数组（支持多动作连发）。\n\
+        【当前软件实时状态】\n\
+        {state}\n\
+        【全部可用内部控制动作 actions】\n\
+        - {{\"type\":\"ui_control\",\"navigate\":\"home|docs|monitor|tools|network\",\"theme\":\"dark|light\",\"scale\":\"normal|large\",\"open_tool\":\"settings|close_settings|diagnostics|outputs|doc_manager|organize_desktop|organize_downloads|format_convert|doc_summary|study_notebook|workspace_upload|close_modals\"}}\n\
+        - {{\"type\":\"open_translate\",\"text\":\"可选待翻译文本\",\"toggle\":false,\"always_on_top\":false}}\n\
+        - {{\"type\":\"open_gemini\",\"prompt\":\"可选问题\",\"create_task\":false,\"toggle\":false,\"always_on_top\":false}}\n\
+        - {{\"type\":\"open_notebook\",\"title\":\"可选标题\",\"pick_files\":false}}\n\
+        - {{\"type\":\"open_browser\",\"url\":\"https://...\",\"title\":\"可选标题\"}}\n\
+        - {{\"type\":\"window_action\",\"kind\":\"gemini|translate|notebooklm|browser|antigravity\",\"id\":\"可选窗口ID\",\"action\":\"focus|close|pin|toggle\"}}\n\
+        - {{\"type\":\"proxy_heal\"}}\n\
+        - {{\"type\":\"proxy_speedtest\"}}\n\
+        - {{\"type\":\"proxy_auto_route\"}}\n\
+        - {{\"type\":\"proxy_routing_mode\",\"mode\":\"rule_social|smart_ai_only|global_overseas\"}}\n\
+        - {{\"type\":\"proxy_toggle\",\"running\":true}}\n\
+        - {{\"type\":\"account_login\"}} 或 {{\"type\":\"account_switch\"}}\n\
+        - {{\"type\":\"desktop_restore\",\"backup_id\":\"可选留空用最新\"}}\n\
+        - {{\"type\":\"run_diag\"}} 或 {{\"type\":\"diag_fix\"}}\n\
+        - {{\"type\":\"check_update\"}} 或 {{\"type\":\"apply_update\"}}\n\
+        - {{\"type\":\"open_folder\",\"target\":\"workspace|outputs|projects|summaries|converted|logs|install\"}}\n\
+        - {{\"type\":\"toggle_setting\",\"key\":\"auto_start_on_login|minimize_to_tray|auto_heal_proxy|floating_helper_enabled|auto_check_update_on_start\",\"value\":true}}\n\
+        - {{\"type\":\"dismiss_quota\"}} / {{\"type\":\"launch_agy\"}} / {{\"type\":\"prepare_converter_tools\"}}\n\n\
+        用户需求：{user}",
+        state = live_state_summary,
+        user = user_text
     );
 
     let mut cmd = tokio::process::Command::new(agy_exe);
-    cmd.args(["-p", &prompt, "--output-format", "text"])
-        .current_dir(workspace_dir)
-        .env("EASY2AGY_BRIDGE_URL", format!("http://127.0.0.1:{}", bridge_port))
-        .env("EASY2AGY_BRIDGE_TOKEN", bridge_token)
-        .env("NO_PROXY", "localhost,127.0.0.1,::1")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
+    cmd.args([
+        "-p",
+        &prompt,
+        "--output-format",
+        "text",
+        "--disable-slash-commands",
+        "--effort",
+        "low",
+        "--print-timeout",
+        "40s",
+    ])
+    .current_dir(workspace_dir)
+    .env("NO_PROXY", "localhost,127.0.0.1,::1")
+    .stdin(std::process::Stdio::null())
+    .stdout(std::process::Stdio::piped())
+    .stderr(std::process::Stdio::piped())
+    .kill_on_drop(true);
 
     if let Some(p) = proxy_port {
         let proxy_url = format!("http://127.0.0.1:{}", p);
@@ -588,9 +739,9 @@ pub async fn query_internal_agy(
     #[cfg(target_os = "windows")]
     cmd.creation_flags(CREATE_NO_WINDOW);
 
-    let output = tokio::time::timeout(Duration::from_secs(75), cmd.output())
+    let output = tokio::time::timeout(Duration::from_secs(52), cmd.output())
         .await
-        .map_err(|_| anyhow!("内部 Antigravity 响应超时（超过 75 秒），建议打开桌面端继续处理"))?
+        .map_err(|_| anyhow!("内部 Antigravity 响应超时（超过 52 秒），请稍后重试或检查线路"))?
         .context("无法调用内部 agy 组件")?;
 
     let stdout = strip_ansi(&String::from_utf8_lossy(&output.stdout)).trim().to_string();
@@ -609,29 +760,32 @@ pub async fn query_internal_agy(
             || combined_low.contains("authenticate"));
 
     if auth_required {
-        return Ok(AgyCliQueryResult {
-            answer: "内部 AGY 组件尚未完成账号授权，请点击下方「授权连接内部 AGY」用浏览器登录一次即可。".into(),
+        return Ok(AgyAssistPlan {
+            actions: Vec::new(),
+            reply: "内部 AGY 组件尚未完成账号授权，请点击下方「一键连接内部 AGY」用浏览器登录一次即可。".into(),
             quota_limited: false,
             auth_required: true,
         });
     }
 
     if quota_limited && stdout.is_empty() {
-        return Ok(AgyCliQueryResult {
-            answer: "Antigravity 当前周期额度已达上限，请稍后再试；若需临时查资料，可明确说「帮我问问 Gemini」。".into(),
+        return Ok(AgyAssistPlan {
+            actions: Vec::new(),
+            reply: "Antigravity 当前周期额度已达上限，请稍后再试；若需临时查资料，可明确说「帮我问问 Gemini」。".into(),
             quota_limited: true,
             auth_required: false,
         });
     }
 
     if !stdout.is_empty() {
-        Ok(AgyCliQueryResult {
-            answer: stdout,
-            quota_limited,
-            auth_required: false,
-        })
+        let mut plan = parse_agy_assist_plan(&stdout);
+        plan.quota_limited = quota_limited;
+        Ok(plan)
     } else if !stderr.is_empty() {
-        bail!("内部 AGY 返回提示：{}", stderr.lines().take(3).collect::<Vec<_>>().join(" "))
+        bail!(
+            "内部 AGY 返回提示：{}",
+            stderr.lines().take(3).collect::<Vec<_>>().join(" ")
+        )
     } else {
         bail!("内部 AGY 未返回内容（退出码 {:?}）", output.status.code())
     }
@@ -677,5 +831,24 @@ mod tests {
             h,
             "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
         );
+    }
+
+    #[test]
+    fn parse_agy_assist_plan_handles_raw_fenced_and_prose() {
+        let raw = r#"{"actions":[{"type":"open_translate","text":"hello"},{"type":"ui_control","theme":"light"}],"reply":"已打开翻译并切换浅色主题"}"#;
+        let p1 = parse_agy_assist_plan(raw);
+        assert_eq!(p1.actions.len(), 2);
+        assert_eq!(p1.reply, "已打开翻译并切换浅色主题");
+
+        let fenced = "好的：\n```json\n{\"actions\":[{\"type\":\"proxy_heal\"}],\"reply\":\"已换线\"}\n```";
+        let p2 = parse_agy_assist_plan(fenced);
+        assert_eq!(p2.actions.len(), 1);
+        assert_eq!(p2.actions[0]["type"], "proxy_heal");
+        assert_eq!(p2.reply, "已换线");
+
+        let prose = "NotebookLM 可以帮你把 PDF 转成中文播客和复习笔记。";
+        let p3 = parse_agy_assist_plan(prose);
+        assert!(p3.actions.is_empty());
+        assert_eq!(p3.reply, prose);
     }
 }
