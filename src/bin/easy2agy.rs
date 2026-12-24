@@ -39,7 +39,7 @@ use easy2agy::win_sys::{
     copy_text_to_clipboard, detect_running_processes, enable_system_proxy, install_panic_hook,
     is_login_autostart_enabled, open_folder_in_explorer, open_url_in_browser, pick_files_dialog,
     recover_stale_proxy_if_needed, restore_system_proxy, set_login_autostart, show_info_messagebox,
-    webview_data_dir, SingleInstanceGuard,
+    webview_data_dir_in, SingleInstanceGuard,
 };
 use easy2agy::{attach_parent_console_if_cli, bundle, APP_ICON_RGBA, APP_VERSION};
 use rand::Rng;
@@ -2430,7 +2430,7 @@ fn run_uninstall_gui(current_exe: PathBuf) {
 
     let state = Arc::new(UninstallState {
         token: token.clone(),
-        install_dir,
+        install_dir: install_dir.clone(),
         app_title: preset.app_title.clone(),
         workspace_name: preset.family_workspace_name.clone(),
         quit_cb,
@@ -2465,7 +2465,7 @@ fn run_uninstall_gui(current_exe: PathBuf) {
         .build(&event_loop)
         .unwrap();
 
-    let mut web_context = WebContext::new(Some(webview_data_dir("uninstall")));
+    let mut web_context = WebContext::new(Some(webview_data_dir_in(Some(&install_dir), "uninstall")));
     let wv = WebViewBuilder::with_web_context(&mut web_context)
         .with_background_color((19, 20, 22, 255))
         .with_url(&url)
@@ -2594,10 +2594,11 @@ fn account_web_context_subdir(account_id: &str) -> String {
 
 fn get_or_create_account_context<'a>(
     contexts: &'a mut HashMap<String, WebContext>,
+    install_dir: &Path,
     account_id: &str,
 ) -> &'a mut WebContext {
     if !contexts.contains_key(account_id) {
-        let dir = webview_data_dir(&account_web_context_subdir(account_id));
+        let dir = webview_data_dir_in(Some(install_dir), &account_web_context_subdir(account_id));
         contexts.insert(account_id.to_string(), WebContext::new(Some(dir)));
     }
     contexts.get_mut(account_id).unwrap()
@@ -2747,11 +2748,15 @@ fn main() {
         .unwrap();
     let main_win_id = window.id();
 
-    let mut app_web_context = WebContext::new(Some(webview_data_dir("app")));
+    let mut app_web_context =
+        WebContext::new(Some(webview_data_dir_in(Some(&ctrl.install_dir), "app")));
     let mut google_contexts: HashMap<String, WebContext> = HashMap::new();
     google_contexts.insert(
         "family".to_string(),
-        WebContext::new(Some(webview_data_dir("shared_google"))),
+        WebContext::new(Some(webview_data_dir_in(
+            Some(&ctrl.install_dir),
+            "shared_google",
+        ))),
     );
 
     let drop_proxy = proxy.clone();
@@ -2978,7 +2983,7 @@ fn main() {
                     }
                 }
 
-                let ctx = get_or_create_account_context(&mut google_contexts, &acc_id);
+                let ctx = get_or_create_account_context(&mut google_contexts, &ctrl_loop.install_dir, &acc_id);
                 let win_id_str = format!("gemini-{}", acc_id);
                 let win_title = format!("Gemini 侧窗 · {}", acc_label);
                 if let Some(mut g) = spawn_google_child_window(
@@ -3032,7 +3037,7 @@ fn main() {
                     Some(t) => format!("NotebookLM · {} [{}]", t.trim(), acc_label),
                     None => format!("NotebookLM #{} [{}]", nlm_counter, acc_label),
                 };
-                let ctx = get_or_create_account_context(&mut google_contexts, &acc_id);
+                let ctx = get_or_create_account_context(&mut google_contexts, &ctrl_loop.install_dir, &acc_id);
                 if let Some(win) = spawn_google_child_window(
                     target,
                     ctx,
@@ -3072,7 +3077,7 @@ fn main() {
                     }
                     sync_windows_snapshot(&rt, &ctrl_loop, &children);
                 } else {
-                    let ctx = get_or_create_account_context(&mut google_contexts, &account_id);
+                    let ctx = get_or_create_account_context(&mut google_contexts, &ctrl_loop.install_dir, &account_id);
                     if let Some(win) = spawn_google_child_window(
                         target,
                         ctx,
@@ -3113,7 +3118,7 @@ fn main() {
                     }
                     sync_windows_snapshot(&rt, &ctrl_loop, &children);
                 } else {
-                    let ctx = get_or_create_account_context(&mut google_contexts, &account_id);
+                    let ctx = get_or_create_account_context(&mut google_contexts, &ctrl_loop.install_dir, &account_id);
                     if let Some(win) = spawn_google_child_window(
                         target,
                         ctx,

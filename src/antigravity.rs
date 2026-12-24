@@ -36,6 +36,7 @@ pub struct AntigravityReleaseInfo {
 }
 
 /// Locate installed Google Antigravity App on Windows (x64/ARM64) or macOS (arm64/x64).
+/// Strictly prioritizes `<install_dir>/antigravity` FIRST so the user's chosen drive is always preferred over C:\AppData.
 pub fn detect_local_antigravity(
     preferred_dir: Option<&Path>,
     install_dir: Option<&Path>,
@@ -43,11 +44,11 @@ pub fn detect_local_antigravity(
     #[cfg(target_os = "windows")]
     {
         let mut candidates: Vec<PathBuf> = Vec::new();
-        if let Some(d) = preferred_dir {
-            candidates.push(d.join("Antigravity.exe"));
-        }
         if let Some(root) = install_dir {
             candidates.push(root.join("antigravity").join("Antigravity.exe"));
+        }
+        if let Some(d) = preferred_dir {
+            candidates.push(d.join("Antigravity.exe"));
         }
         if let Some(local) = dirs::data_local_dir() {
             candidates.push(local.join("Programs").join("antigravity").join("Antigravity.exe"));
@@ -390,6 +391,29 @@ pub async fn download_and_install_antigravity(
                 status.code()
             );
         }
+
+        // electron-builder NSIS oneClick installers sometimes ignore `/D=` and install into
+        // `%LOCALAPPDATA%\Programs\antigravity`. If so, relocate/mirror into `<install_dir>\antigravity`
+        // so the user's chosen drive truly holds the Antigravity binary instead of C:!
+        if !target_dir.join("Antigravity.exe").exists() {
+            if let Some(local) = dirs::data_local_dir() {
+                let default_c_dir = local.join("Programs").join("antigravity");
+                if default_c_dir.join("Antigravity.exe").exists() {
+                    set_progress(
+                        &progress,
+                        true,
+                        "正在迁移 Antigravity 到您指定的安装位置",
+                        &format!("目标位置：{}", target_dir.display()),
+                        94,
+                    )
+                    .await;
+                    let src_c = default_c_dir.clone();
+                    let dst_c = target_dir.clone();
+                    let _ = tokio::task::spawn_blocking(move || relocate_dir_cross_volume(&src_c, &dst_c))
+                        .await;
+                }
+            }
+        }
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -495,7 +519,134 @@ pub fn ensure_family_workspace(install_dir: &Path, folder_name: &str) -> PathBuf
     );
     let _ = std::fs::write(agents_md, agents_content);
 
+    // Pre-register `<install_dir>/<workspace>` in Antigravity's official projects registry
+    // (`~/.gemini/config/projects/`) so Antigravity immediately sees the family workspace ready to open!
+    let _ = register_family_workspace_project(&ws, name);
+
     ws
+}
+
+const EASY2AGY_PROJECT_ID: &str = "e2a90000-fa11-4000-a000-easy2agy0001";
+
+/// Non-invasively register the family workspace folder in `~/.gemini/config/projects/`
+/// using Antigravity's documented project JSON schema, and point `lastCreatedProjectId` at it
+/// ONLY if the user hasn't already selected a different project.
+pub fn register_family_workspace_project(workspace_dir: &Path, display_name: &str) -> Result<()> {
+    let Some(home) = dirs::home_dir() else {
+        return Ok(());
+    };
+    let projects_dir = home.join(".gemini").join("config").join("projects");
+    std::fs::create_dir_all(&projects_dir)?;
+
+    let uri = path_to_antigravity_file_uri(workspace_dir);
+    let project_json = serde_json::json!({
+        "id": EASY2AGY_PROJECT_ID,
+        "name": display_name,
+        "projectResources": {
+            "resources": [
+                { "folderUri": uri }
+            ]
+        },
+        "permissionGrants": {
+            "v2Migrated": true
+        },
+        "settings": {},
+        "isWorkspaceOnly": false
+    });
+    let proj_file = projects_dir.join(format!("{}.json", EASY2AGY_PROJECT_ID));
+    std::fs::write(&proj_file, serde_json::to_string_pretty(&project_json)?)?;
+
+    // If Antigravity hasn't stored a lastCreatedProjectId yet (fresh family PC), set our family workspace!
+    if let Some(cfg_dir) = dirs::config_dir() {
+        let app_storage_path = cfg_dir.join("Antigravity").join("app_storage.json");
+        if app_storage_path.exists() {
+            if let Ok(text) = std::fs::read_to_string(&app_storage_path) {
+                if let Ok(mut map) = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&text) {
+                    let missing_last = map
+                        .get("lastCreatedProjectId")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.trim().is_empty())
+                        .unwrap_or(true);
+                    if missing_last {
+                        map.insert(
+                            "lastCreatedProjectId".to_string(),
+                            serde_json::Value::String(EASY2AGY_PROJECT_ID.to_string()),
+                        );
+                        let _ = std::fs::write(
+                            &app_storage_path,
+                            serde_json::to_string_pretty(&map).unwrap_or_default(),
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
+pub fn path_to_antigravity_file_uri(path: &Path) -> String {
+    let norm = std::fs::canonicalize(path)
+        .unwrap_or_else(|_| path.to_path_buf())
+        .display()
+        .to_string();
+    let stripped = norm.strip_prefix(r"\\?\").unwrap_or(&norm).replace('\\', "/");
+    let mut out = String::from("file:///");
+    let mut chars = stripped.chars().peekable();
+    // Drive letter like `D:/...` -> `d%3A/...`
+    if let Some(first) = chars.next() {
+        if chars.peek() == Some(&':') {
+            out.push(first.to_ascii_lowercase());
+            out.push_str("%3A");
+            chars.next();
+        } else if first != '/' {
+            encode_uri_char(first, &mut out);
+        }
+    }
+    for ch in chars {
+        encode_uri_char(ch, &mut out);
+    }
+    out
+}
+
+fn encode_uri_char(ch: char, out: &mut String) {
+    if ch.is_ascii_alphanumeric() || matches!(ch, '/' | '-' | '_' | '.' | '~') {
+        out.push(ch);
+    } else {
+        let mut buf = [0u8; 4];
+        for b in ch.encode_utf8(&mut buf).as_bytes() {
+            out.push_str(&format!("%{:02X}", b));
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn relocate_dir_cross_volume(src: &Path, dst: &Path) -> Result<()> {
+    if std::fs::rename(src, dst).is_ok() {
+        return Ok(());
+    }
+    copy_dir_all(src, dst)?;
+    if dst.join("Antigravity.exe").exists() {
+        // Best-effort cleanup of C-drive copy so user's C drive stays clean
+        let _ = std::fs::remove_dir_all(src);
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn copy_dir_all(src: &Path, dst: &Path) -> Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let ty = entry.file_type()?;
+        let target = dst.join(entry.file_name());
+        if ty.is_dir() {
+            copy_dir_all(&entry.path(), &target)?;
+        } else if ty.is_file() {
+            std::fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
 }
 
 /// Write live local control bridge discovery file (`<install_dir>/data/bridge.json`) so internal Antigravity
@@ -640,6 +791,9 @@ pub fn launch_antigravity(exe_path: &Path, proxy_port: u16, workspace_dir: Optio
             .env("NO_PROXY", "localhost,127.0.0.1,::1,*.local");
         if let Some(ws) = workspace_dir {
             if ws.exists() {
+                // Pass workspace path BOTH as positional folder argument and current_dir
+                // so Antigravity opens straight into the pre-configured family workspace!
+                cmd.arg(ws);
                 cmd.current_dir(ws);
             }
         }
@@ -649,10 +803,14 @@ pub fn launch_antigravity(exe_path: &Path, proxy_port: u16, workspace_dir: Optio
 
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = workspace_dir;
-        Command::new("open")
-            .args(["-a", &exe_path.display().to_string()])
-            .env("HTTP_PROXY", &proxy_url)
+        let mut cmd = Command::new("open");
+        cmd.args(["-a", &exe_path.display().to_string()]);
+        if let Some(ws) = workspace_dir {
+            if ws.exists() {
+                cmd.arg(ws);
+            }
+        }
+        cmd.env("HTTP_PROXY", &proxy_url)
             .env("HTTPS_PROXY", &proxy_url)
             .env("ALL_PROXY", &proxy_url)
             .env("NO_PROXY", "localhost,127.0.0.1,::1,*.local")
@@ -673,5 +831,12 @@ mod tests {
         assert_eq!(compare_semver("2.39.0", "2.39.0"), 0);
         assert_eq!(compare_semver("2.38.5", "2.39.0"), -1);
         assert_eq!(compare_semver("v2.42.0.0", "2.42.0"), 0);
+    }
+
+    #[test]
+    fn file_uri_encodes_drive_and_unicode() {
+        let u = path_to_antigravity_file_uri(Path::new(r"D:\Easy2AGY_App\我的AI工作区"));
+        assert!(u.starts_with("file:///d%3A/Easy2AGY_App/"));
+        assert!(!u.contains('\\'));
     }
 }

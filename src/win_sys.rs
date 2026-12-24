@@ -1100,13 +1100,56 @@ mod platform_impl {
 
 pub use platform_impl::*;
 
-/// Writable WebView2 user-data directory (safe even when the EXE is launched from a read-only
-/// folder, Windows Sandbox mapped drive, or Chinese-character path).
+/// Writable WebView2 user-data directory stored inside `<install_dir>/data/webview/<subdir>`
+/// when an install directory is provided (so ALL cookies/cache stay inside the user's chosen drive
+/// instead of polluting C:\Users\...\AppData\Local!). Automatically migrates any legacy C-drive
+/// WebView2 profile on first run so existing logins are never lost.
+pub fn webview_data_dir_in(install_dir: Option<&Path>, subdir: &str) -> PathBuf {
+    let legacy = dirs::data_local_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("Easy2AGY_WebView2")
+        .join(subdir);
+
+    if let Some(root) = install_dir {
+        let dir = root.join("data").join("webview").join(subdir);
+        if std::fs::create_dir_all(&dir).is_ok() {
+            // One-time silent migration from old C:\AppData\Local\Easy2AGY_WebView2\<subdir>
+            let target_empty = std::fs::read_dir(&dir)
+                .map(|mut rd| rd.next().is_none())
+                .unwrap_or(true);
+            if target_empty && legacy.exists() {
+                if std::fs::rename(&legacy, &dir).is_err() {
+                    let _ = copy_dir_recursive_best_effort(&legacy, &dir);
+                }
+            }
+            return dir;
+        }
+    }
+
+    let _ = std::fs::create_dir_all(&legacy);
+    legacy
+}
+
 pub fn webview_data_dir(subdir: &str) -> PathBuf {
-    let base = dirs::data_local_dir().unwrap_or_else(std::env::temp_dir);
-    let dir = base.join("Easy2AGY_WebView2").join(subdir);
-    let _ = std::fs::create_dir_all(&dir);
-    dir
+    webview_data_dir_in(None, subdir)
+}
+
+fn copy_dir_recursive_best_effort(src: &Path, dst: &Path) -> Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let Ok(entry) = entry else { continue; };
+        let ty = match entry.file_type() {
+            Ok(t) => t,
+            Err(_) => continue,
+        };
+        let dst_path = dst.join(entry.file_name());
+        if ty.is_dir() {
+            let _ = copy_dir_recursive_best_effort(&entry.path(), &dst_path);
+        } else if ty.is_file() {
+            let _ = std::fs::copy(entry.path(), &dst_path);
+        }
+    }
+    Ok(())
 }
 
 /// Install a visible panic hook so GUI builds never fail silently without telling the user why.
