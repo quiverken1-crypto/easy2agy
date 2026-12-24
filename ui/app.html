@@ -831,7 +831,7 @@ button { font-family: inherit; }
 .rb-path { font-family: ui-monospace, Consolas, monospace; font-size: 0.72rem; color: var(--fg-2); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rb-acts { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 
-.hp-act-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; align-self: flex-start; }
+.hp-act-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; align-self: flex-start; flex-shrink: 0; }
 
 /* ===== IN-APP FLOATING HELP ORB & POPOVER (Cleanly inside Easy2AGY!) ===== */
 .help-float-wrap {
@@ -876,14 +876,14 @@ button { font-family: inherit; }
 }
 .hp-body::-webkit-scrollbar { width: 5px; }
 .hp-body::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 99px; }
-.hp-msg { padding: 8.5px 11px; border-radius: 12px; font-size: 0.8rem; line-height: 1.5; max-width: 92%; word-break: break-word; }
+.hp-msg { padding: 8.5px 11px; border-radius: 12px; font-size: 0.8rem; line-height: 1.5; max-width: 92%; word-break: break-word; flex-shrink: 0; }
 .hp-msg.ai { background: var(--surface); border: 1px solid var(--border); align-self: flex-start; }
 .hp-msg.me { background: var(--accent-soft); border: 1px solid rgba(76,142,255,0.28); align-self: flex-end; }
 .hp-trace {
-  font-family: ui-monospace, Consolas, monospace; font-size: 10.5px; color: var(--accent);
+  font-family: ui-monospace, Consolas, monospace; font-size: 10.5px; line-height: 1.38; color: var(--accent);
   background: var(--accent-soft); border: 1px solid rgba(76,142,255,0.22);
-  padding: 4px 8px; border-radius: 7px; align-self: flex-start;
-  max-width: 96%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 4.5px 8.5px; border-radius: 7px; align-self: flex-start;
+  max-width: 96%; word-break: break-word; flex-shrink: 0;
 }
 .hp-quick {
   padding: 7px 11px; border-top: 1px solid var(--border); flex-shrink: 0;
@@ -962,8 +962,8 @@ button { font-family: inherit; }
 
   <div class="rail-sessions">
     <div class="rail-sessions-head">
-      <span>最近会话与文档</span>
-      <button class="rail-mini-btn" title="刷新会话与文档列表" onclick="refreshRailCatalog()">
+      <span>最近会话</span>
+      <button class="rail-mini-btn" title="刷新最近会话列表" onclick="refreshRailCatalog()">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
       </button>
     </div>
@@ -3733,23 +3733,23 @@ function renderRailSessions() {
   if (cntEl) cntEl.textContent = (docState.catalog || []).length;
   const host = document.getElementById('railSessionList');
   if (!host) return;
-  const priority = { workspace: 0, project: 1, conversation: 2, outputs: 3, organized: 4 };
-  const sorted = [...(docState.catalog || [])]
-    .sort((a, b) => (priority[a.kind] ?? 9) - (priority[b.kind] ?? 9))
+  // Sidebar "最近会话" ONLY displays real conversations — strictly exclude tool outputs, workspace staging, and organized folders!
+  const sorted = (docState.catalog || [])
+    .filter(loc => loc.kind === 'conversation')
+    .sort((a, b) => (b.modified_ts || 0) - (a.modified_ts || 0))
     .slice(0, 12);
   if (!sorted.length) {
-    host.innerHTML = `<div style="padding:8px;font-size:0.71rem;color:var(--fg-3);white-space:nowrap;">暂无会话或文档</div>`;
+    host.innerHTML = `<div style="padding:8px;font-size:0.71rem;color:var(--fg-3);white-space:nowrap;">暂无最近会话</div>`;
     return;
   }
+  const chatIco = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`;
   host.innerHTML = sorted.map(loc => {
     const active = docState.selectedLocId === loc.id;
     const pJson = JSON.stringify(loc.path).replace(/"/g, '&quot;');
-    const ico = loc.kind === 'outputs' ? entryIconSvg('file') : entryIconSvg('folder');
     return `
-      <button class="rail-sess-item${active ? ' active' : ''}" title="单击打开 · 双击定位文件夹&#10;${esc(loc.path)}" onclick="openDocFromRail('${esc(loc.id)}')" ondblclick="revealPath(${pJson}, 'docFb')">
-        <span style="display:flex;align-items:center;flex-shrink:0;opacity:0.85;">${ico.replace(/width="15" height="15"/g, 'width="12" height="12"')}</span>
+      <button class="rail-sess-item${active ? ' active' : ''}" title="单击查看资料 · 双击打开文件夹&#10;${esc(loc.path)}" onclick="openDocFromRail('${esc(loc.id)}')" ondblclick="revealPath(${pJson}, 'docFb')">
+        <span style="display:flex;align-items:center;flex-shrink:0;opacity:0.85;">${chatIco}</span>
         <span class="rail-sess-name">${esc(loc.name)}</span>
-        <span class="rail-sess-tag">${esc(loc.kind_label || loc.kind)}</span>
       </button>`;
   }).join('');
 }

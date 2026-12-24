@@ -65,7 +65,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
-use tao::dpi::{LogicalPosition, LogicalSize, PhysicalPosition};
+use tao::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget};
 use tao::window::{Icon as WindowIcon, Theme, Window, WindowBuilder, WindowId};
@@ -2396,11 +2396,20 @@ fn match_local_control_actions(raw: &str) -> (Vec<serde_json::Value>, Vec<String
     let mut ui_tool: Option<&'static str> = None;
     let mut ui_spot: Option<&'static str> = None;
 
-    if raw.contains("大字") || raw.contains("字小") || raw.contains("字太小") || raw.contains("放大字") || raw.contains("调大字") {
+    let has_font_word = raw.contains("字") || raw.contains("文字");
+    if raw.contains("大字")
+        || raw.contains("字太小")
+        || raw.contains("字小")
+        || (has_font_word && (raw.contains("调大") || raw.contains("放大") || raw.contains("变大") || raw.contains("大一点") || raw.contains("大些")))
+    {
         ui_scale = Some("large");
         ui_spot = Some("btnScale");
         notes.push("已切换到「关怀大字」模式".into());
-    } else if raw.contains("小字") || raw.contains("字太大") || raw.contains("正常字") || raw.contains("默认字") || raw.contains("缩小字") || raw.contains("恢复字") {
+    } else if raw.contains("小字")
+        || raw.contains("字太大")
+        || raw.contains("字大")
+        || (has_font_word && (raw.contains("调小") || raw.contains("缩小") || raw.contains("变小") || raw.contains("小一点") || raw.contains("小些") || raw.contains("正常") || raw.contains("默认") || raw.contains("恢复")))
+    {
         ui_scale = Some("normal");
         ui_spot = Some("btnScale");
         notes.push("已恢复标准字号".into());
@@ -2497,9 +2506,10 @@ fn match_local_control_actions(raw: &str) -> (Vec<serde_json::Value>, Vec<String
         || (raw.contains("提醒") && raw.contains("任务"))
     {
         let is_task = raw.contains("任务") || raw.contains("提醒") || raw.contains("定时");
+        let cleaned = clean_gemini_prompt(raw);
         actions.push(serde_json::json!({
             "type": "open_gemini",
-            "prompt": raw,
+            "prompt": cleaned,
             "create_task": is_task,
             "toggle": false,
         }));
@@ -4098,35 +4108,56 @@ fn sync_windows_snapshot(
     });
 }
 
-fn position_sidecar_outside_right(main_win: &Window, sidecar_win: &Window) {
-    let Ok(pos) = main_win.outer_position() else { return; };
-    let size = main_win.outer_size();
+fn position_sidecar_outside_right(main_win: &Window, sidecar_win: &Window, allow_nudge_main: bool) {
+    let Ok(mut main_pos) = main_win.outer_position() else { return; };
+    let main_outer = main_win.outer_size();
+    let main_inner = main_win.inner_size();
     let sf = main_win.scale_factor().max(1.0);
-    let gap = (10.0 * sf).round() as i32;
-    let wing_w = (420.0 * sf).round() as i32;
 
-    let mut target_x = pos.x + size.width as i32 + gap;
-    let mut target_y = pos.y;
+    // Windows 10/11 DWM invisible resize border per window = (outer_width - inner_width) / 2 (~7-8px each side).
+    // Subtracting the combined invisible frame widths makes the VISIBLE window edges sit tightly with a sleek 2px seam!
+    let h_frame_total = main_outer.width.saturating_sub(main_inner.width) as i32;
+    let visual_gap = (2.0 * sf).round() as i32;
+    let wing_inner_w = (420.0 * sf).round() as u32;
+    let wing_inner_h = main_inner.height.max((480.0 * sf).round() as u32);
+    let wing_outer_w = wing_inner_w as i32 + h_frame_total;
+    let step_right = main_outer.width as i32 - h_frame_total + visual_gap;
+
+    let mut target_x = main_pos.x + step_right;
+    let mut target_y = main_pos.y;
 
     if let Some(mon) = main_win.current_monitor() {
         let mpos = mon.position();
         let msize = mon.size();
-        let max_x = mpos.x + msize.width as i32 - wing_w - gap;
-        if target_x > max_x {
-            // If near right screen edge, dock outside left edge if room, otherwise clamp at right edge
-            let left_x = pos.x - wing_w - gap;
-            if left_x >= mpos.x + gap {
-                target_x = left_x;
+        let mon_left = mpos.x;
+        let mon_right = mpos.x + msize.width as i32;
+        let visible_sidecar_right = target_x + wing_outer_w - (h_frame_total / 2);
+
+        if visible_sidecar_right > mon_right {
+            let total_visible_w = main_inner.width as i32 + wing_inner_w as i32 + visual_gap;
+            if allow_nudge_main && total_visible_w <= msize.width as i32 {
+                // Gently shift main window left so BOTH main + sidecar sit flush side-by-side with ZERO overlap!
+                let desired_visible_left = (mon_right - total_visible_w - visual_gap).max(mon_left);
+                let new_main_x = desired_visible_left - (h_frame_total / 2);
+                main_win.set_outer_position(PhysicalPosition::new(new_main_x, main_pos.y));
+                main_pos.x = new_main_x;
+                target_x = main_pos.x + step_right;
             } else {
-                target_x = max_x.max(mpos.x + gap);
+                // Fall back to docking flush on the left edge if there's space
+                let left_x = main_pos.x - wing_outer_w + h_frame_total - visual_gap;
+                if left_x + (h_frame_total / 2) >= mon_left {
+                    target_x = left_x;
+                } else {
+                    target_x = (mon_right - wing_outer_w + (h_frame_total / 2)).max(mon_left);
+                }
             }
         }
-        target_y = target_y.max(mpos.y + gap);
+        target_y = target_y.max(mpos.y);
     }
 
+    // Match exact client height of main window so top title bar & bottom border align pixel-for-pixel!
+    sidecar_win.set_inner_size(PhysicalSize::new(wing_inner_w, wing_inner_h));
     sidecar_win.set_outer_position(PhysicalPosition::new(target_x, target_y));
-    let logical_h = (size.height as f64 / sf).clamp(520.0, 920.0);
-    sidecar_win.set_inner_size(LogicalSize::new(420.0, logical_h));
 }
 
 fn build_translate_url(text: Option<&str>) -> String {
@@ -4165,35 +4196,136 @@ fn build_translate_populate_js(text: &str) -> String {
     )
 }
 
-fn build_gemini_prompt_injection_js(prompt: &str, create_task: bool) -> String {
-    let full = if create_task {
-        format!("请帮我创建一个定时任务或提醒：{}", prompt)
+fn clean_gemini_prompt(raw: &str) -> Option<String> {
+    let mut s = raw.trim().to_string();
+    let re = regex::Regex::new(
+        r"(?i)^(?:请|麻烦)?(?:帮我|给我)?(?:打开|展开|唤起)?\s*(?:gemini|杰米尼|侧窗)?\s*[，,。:：\s]*(?:并|然后|顺便)?(?:帮我|给我)?(?:问问|问一下|问下|询问|问|告诉|发给)?\s*(?:他|她|它|gemini|杰米尼)?\s*[，,。:：\s]*"
+    ).ok();
+    if let Some(r) = re {
+        s = r.replace(&s, "").trim().to_string();
+    }
+    if s.is_empty() || s.eq_ignore_ascii_case("gemini") || s == "侧窗" || s == "杰米尼" {
+        None
     } else {
-        prompt.to_string()
+        Some(s)
+    }
+}
+
+fn build_gemini_prompt_injection_js(prompt: &str, create_task: bool, auto_send: bool) -> String {
+    let cleaned = clean_gemini_prompt(prompt).unwrap_or_else(|| prompt.trim().to_string());
+    let full = if create_task {
+        format!("请帮我创建一个定时任务或提醒：{}", cleaned)
+    } else {
+        cleaned
     };
     let encoded = serde_json::to_string(&full).unwrap_or_else(|_| "\"\"".into());
+    let nonce = format!("e2a_gem_{}", rand::random::<u64>());
+    let nonce_json = serde_json::to_string(&nonce).unwrap_or_else(|_| "\"e2a\"".into());
     format!(
         r#"(function(){{
+  const nonce = {nonce};
+  try {{
+    if (window.sessionStorage && sessionStorage.getItem(nonce)) return;
+  }} catch (e) {{}}
   const txt = {encoded};
+  const autoSend = {auto_send};
+  if (!txt || !txt.trim()) return;
+
+  function findEditor() {{
+    const sels = [
+      'rich-textarea div.ql-editor[contenteditable="true"]',
+      'rich-textarea [contenteditable="true"][role="textbox"]',
+      'div.ql-editor[contenteditable="true"]',
+      '[contenteditable="true"][aria-label*="Gemini"]',
+      '[contenteditable="true"][aria-label*="提示"]',
+      '[contenteditable="true"][role="textbox"]',
+      'textarea'
+    ];
+    for (const s of sels) {{
+      const el = document.querySelector(s);
+      if (el && el.offsetParent !== null) return el;
+    }}
+    return null;
+  }}
+
+  function findSendBtn() {{
+    const sels = [
+      'button.send-button:not([disabled])',
+      'button[aria-label*="发送"]:not([disabled])',
+      'button[aria-label*="Send"]:not([disabled])',
+      'button[aria-label*="提交"]:not([disabled])',
+      'button[aria-label*="Submit"]:not([disabled])',
+      'button[mattooltip*="发送"]:not([disabled])',
+      'button[mattooltip*="Send"]:not([disabled])'
+    ];
+    for (const s of sels) {{
+      const btn = document.querySelector(s);
+      if (btn && btn.getAttribute('aria-disabled') !== 'true') return btn;
+    }}
+    return null;
+  }}
+
   let tries = 0;
+  let filled = false;
   const iv = setInterval(() => {{
     tries++;
-    const el = document.querySelector('rich-textarea [contenteditable="true"], div.ql-editor[contenteditable="true"], textarea');
-    if (el) {{
-      clearInterval(iv);
+    const host = (location.hostname || '').toLowerCase();
+    if (!host.includes('gemini.google.com')) {{
+      if (tries > 50) clearInterval(iv);
+      return;
+    }}
+    const el = findEditor();
+    if (el && !filled) {{
+      filled = true;
+      try {{
+        if (window.sessionStorage) sessionStorage.setItem(nonce, '1');
+      }} catch (e) {{}}
       el.focus();
       if (el.tagName === 'TEXTAREA') {{
-        el.value = txt;
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
+        if (setter) setter.call(el, txt); else el.value = txt;
+        el.dispatchEvent(new Event('input', {{ bubbles: true }}));
       }} else {{
-        el.textContent = txt;
+        try {{
+          const sel = window.getSelection();
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          sel.removeAllRanges();
+          sel.addRange(range);
+          document.execCommand('delete', false, null);
+          document.execCommand('insertText', false, txt);
+        }} catch (e) {{}}
+        if ((el.innerText || '').trim().length < Math.min(2, txt.length)) {{
+          el.classList.remove('ql-blank');
+          el.textContent = txt;
+        }}
+        el.dispatchEvent(new InputEvent('input', {{ bubbles: true, inputType: 'insertText', data: txt }}));
+        el.dispatchEvent(new Event('change', {{ bubbles: true }}));
       }}
-      el.dispatchEvent(new Event('input', {{ bubbles: true }}));
-    }} else if (tries > 24) {{
+
+      if (autoSend) {{
+        let sendTries = 0;
+        const sendIv = setInterval(() => {{
+          sendTries++;
+          const btn = findSendBtn();
+          if (btn) {{
+            clearInterval(sendIv);
+            btn.click();
+          }} else if (sendTries >= 10) {{
+            clearInterval(sendIv);
+            el.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }}));
+          }}
+        }}, 180);
+      }}
+      clearInterval(iv);
+    }} else if (tries > 50) {{
       clearInterval(iv);
     }}
   }}, 350);
 }})();"#,
-        encoded = encoded
+        nonce = nonce_json,
+        encoded = encoded,
+        auto_send = if auto_send { "true" } else { "false" }
     )
 }
 
@@ -4403,6 +4535,38 @@ fn spawn_google_child_window(
     cascade_index: usize,
     files: Vec<String>,
 ) -> Option<ManagedNativeWin> {
+    spawn_google_child_window_with_init(
+        target,
+        event_proxy,
+        google_ctx,
+        id,
+        kind,
+        account_id,
+        account_label,
+        title,
+        url,
+        size,
+        cascade_index,
+        files,
+        None,
+    )
+}
+
+fn spawn_google_child_window_with_init(
+    target: &EventLoopWindowTarget<AppEvent>,
+    event_proxy: EventLoopProxy<AppEvent>,
+    google_ctx: &mut WebContext,
+    id: String,
+    kind: &str,
+    account_id: &str,
+    account_label: &str,
+    title: &str,
+    url: &str,
+    size: (f64, f64),
+    cascade_index: usize,
+    files: Vec<String>,
+    extra_init_script: Option<&str>,
+) -> Option<ManagedNativeWin> {
     let win_icon = WindowIcon::from_rgba(APP_ICON_RGBA.to_vec(), 32, 32).ok();
     let offset = (cascade_index % 6) as f64;
     let window = WindowBuilder::new()
@@ -4420,9 +4584,13 @@ fn spawn_google_child_window(
     let nw_acct_id = account_id.to_string();
     let nw_acct_label = account_label.to_string();
     let nw_proxy = event_proxy;
-    let webview = WebViewBuilder::with_web_context(google_ctx)
+    let mut builder = WebViewBuilder::with_web_context(google_ctx)
         .with_background_color((18, 19, 22, 255))
-        .with_initialization_script(GOOGLE_ACCOUNT_DETECT_JS)
+        .with_initialization_script(GOOGLE_ACCOUNT_DETECT_JS);
+    if let Some(extra_js) = extra_init_script {
+        builder = builder.with_initialization_script(extra_js);
+    }
+    let webview = builder
         .with_ipc_handler(move |req| {
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(req.body()) {
                 if v.get("type").and_then(|t| t.as_str()) == Some("google_account") {
@@ -4784,7 +4952,7 @@ fn main() {
                         WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
                             for w in children.values() {
                                 if w.visible && (w.kind == "gemini" || w.kind == "translate") {
-                                    position_sidecar_outside_right(&window, &w.window);
+                                    position_sidecar_outside_right(&window, &w.window, false);
                                 }
                             }
                         }
@@ -4867,7 +5035,7 @@ fn main() {
                             g.window.set_visible(false);
                             g.visible = false;
                         } else {
-                            position_sidecar_outside_right(&window, &g.window);
+                            position_sidecar_outside_right(&window, &g.window, true);
                             g.window.set_visible(true);
                             g.window.set_minimized(false);
                             if let Some(pin) = always_on_top {
@@ -4877,9 +5045,9 @@ fn main() {
                             g.window.set_focus();
                             g.visible = true;
                             if let Some(ref p) = prompt {
-                                let _ = g
-                                    .webview
-                                    .evaluate_script(&build_gemini_prompt_injection_js(p, create_task));
+                                let _ = g.webview.evaluate_script(
+                                    &build_gemini_prompt_injection_js(p, create_task, true),
+                                );
                             }
                         }
                         sync_windows_snapshot(&rt, &ctrl_loop, &children);
@@ -4894,7 +5062,10 @@ fn main() {
                 } else {
                     format!("Gemini 侧窗 · {}", acc_label)
                 };
-                if let Some(mut g) = spawn_google_child_window(
+                let init_prompt_js = prompt
+                    .as_ref()
+                    .map(|p| build_gemini_prompt_injection_js(p, create_task, true));
+                if let Some(mut g) = spawn_google_child_window_with_init(
                     target,
                     child_ipc_proxy.clone(),
                     ctx,
@@ -4907,16 +5078,12 @@ fn main() {
                     (420.0, 650.0),
                     0,
                     Vec::new(),
+                    init_prompt_js.as_deref(),
                 ) {
-                    position_sidecar_outside_right(&window, &g.window);
+                    position_sidecar_outside_right(&window, &g.window, true);
                     if let Some(pin) = always_on_top {
                         g.always_on_top = pin;
                         g.window.set_always_on_top(pin);
-                    }
-                    if let Some(ref p) = prompt {
-                        let _ = g
-                            .webview
-                            .evaluate_script(&build_gemini_prompt_injection_js(p, create_task));
                     }
                     let wid = g.window.id();
                     gemini_wins.insert(acc_id, wid);
@@ -5011,7 +5178,7 @@ fn main() {
                             t.window.set_visible(false);
                             t.visible = false;
                         } else {
-                            position_sidecar_outside_right(&window, &t.window);
+                            position_sidecar_outside_right(&window, &t.window, true);
                             t.window.set_visible(true);
                             t.window.set_minimized(false);
                             if let Some(pin) = always_on_top {
@@ -5053,7 +5220,7 @@ fn main() {
                     0,
                     Vec::new(),
                 ) {
-                    position_sidecar_outside_right(&window, &win.window);
+                    position_sidecar_outside_right(&window, &win.window, true);
                     if let Some(pin) = always_on_top {
                         win.always_on_top = pin;
                         win.window.set_always_on_top(pin);
@@ -5279,7 +5446,7 @@ fn main() {
                             }
                             if let Some(w) = children.get_mut(&wid) {
                                 if is_docked {
-                                    position_sidecar_outside_right(&window, &w.window);
+                                    position_sidecar_outside_right(&window, &w.window, true);
                                 }
                                 w.window.set_visible(true);
                                 w.window.set_minimized(false);
@@ -5306,7 +5473,7 @@ fn main() {
                                     w.visible = false;
                                 } else {
                                     if is_docked {
-                                        position_sidecar_outside_right(&window, &w.window);
+                                        position_sidecar_outside_right(&window, &w.window, true);
                                     }
                                     w.window.set_visible(true);
                                     w.window.set_minimized(false);
@@ -5778,6 +5945,7 @@ fn run_headless_smoke(exe: PathBuf) -> Result<()> {
         // 4. End-to-end Floating Helper internal control verification (single + compound commands!)
         for cmd_text in [
             "帮我把字放大并切到浅色主题",
+            "帮我把字体调小",
             "帮我打开翻译窗翻译 Hello",
             "帮我打开格式转换",
             "帮我打开文档总结",
