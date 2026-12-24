@@ -78,6 +78,10 @@ pub fn pick_files_dialog(title: &str) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
+pub fn pick_folder_with_title(title: &str) -> Option<PathBuf> {
+    rfd::FileDialog::new().set_title(title).pick_folder()
+}
+
 /// Validate chosen installation directory (creatable, writable, enough free space).
 pub fn validate_install_dir(path: &Path) -> Result<f64> {
     if path.as_os_str().is_empty() {
@@ -714,6 +718,19 @@ $s3.Save();"#,
             .spawn();
     }
 
+    /// Open a folder in Windows Explorer, or open the parent folder with the exact file highlighted (`/select,`).
+    pub fn reveal_path_in_explorer(path: &Path) {
+        if path.is_file() {
+            let clean = path.display().to_string().replace('"', "");
+            let _ = Command::new("explorer.exe")
+                .raw_arg(format!("/select,\"{}\"", clean))
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn();
+        } else {
+            open_folder_in_explorer(path);
+        }
+    }
+
     pub fn open_url_in_browser(url: &str) {
         let _ = Command::new("explorer.exe")
             .arg(url)
@@ -1077,6 +1094,14 @@ mod platform_impl {
 
     pub fn open_folder_in_explorer(path: &Path) {
         let _ = Command::new("open").arg(path).spawn();
+    }
+
+    pub fn reveal_path_in_explorer(path: &Path) {
+        if path.is_file() {
+            let _ = Command::new("open").arg("-R").arg(path).spawn();
+        } else {
+            open_folder_in_explorer(path);
+        }
     }
 
     pub fn open_url_in_browser(url: &str) {

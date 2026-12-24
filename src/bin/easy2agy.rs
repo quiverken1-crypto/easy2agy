@@ -27,7 +27,11 @@ use easy2agy::mihomo::{
     fetch_and_save_subscription, test_subscription_url, MihomoManager, MihomoRuntimeStatus,
     ProgressState, SubscriptionFetchResult,
 };
-use easy2agy::tools::{safe_organize_folder, stage_files_for_workspace, StagedFilesResult};
+use easy2agy::tools::{
+    describe_picked_files, execute_organize_folder, list_directory_contents,
+    preview_organize_folder, scan_workspace_catalog, stage_files_for_workspace, CatalogLocation,
+    DirectoryListing, OrganizePreview, OrganizeResult, PickedFileInfo, StagedFilesResult,
+};
 use easy2agy::uninstall::{
     execute_safe_uninstall, inspect_uninstall_plan, UninstallOutcome, UninstallPlan,
 };
@@ -38,8 +42,9 @@ use easy2agy::updater::{
 use easy2agy::win_sys::{
     copy_text_to_clipboard, detect_running_processes, enable_system_proxy, install_panic_hook,
     is_login_autostart_enabled, open_folder_in_explorer, open_url_in_browser, pick_files_dialog,
-    recover_stale_proxy_if_needed, restore_system_proxy, set_login_autostart, show_info_messagebox,
-    webview_data_dir_in, SingleInstanceGuard,
+    pick_folder_with_title, recover_stale_proxy_if_needed, restore_system_proxy,
+    reveal_path_in_explorer, set_login_autostart, show_info_messagebox, webview_data_dir_in,
+    SingleInstanceGuard,
 };
 use easy2agy::{attach_parent_console_if_cli, bundle, APP_ICON_RGBA, APP_VERSION};
 use rand::Rng;
@@ -131,8 +136,10 @@ enum AppEvent {
         theme: Option<String>,
         scale: Option<String>,
         spotlight_id: Option<String>,
+        open_tool: Option<String>,
         show_main: bool,
     },
+    NativeDragState(bool),
     NativeFilesDropped(Vec<PathBuf>),
     SwitchFast,
     UpdateSub,
@@ -1600,6 +1607,7 @@ async fn handle_agent_ui_control(
         theme: req.theme,
         scale: req.scale,
         spotlight_id: req.spotlight_id,
+        open_tool: None,
         show_main: req.show_main,
     });
     Ok(ok_json(true, Some("前端界面指令已执行".into())))
@@ -1709,6 +1717,7 @@ async fn handle_agent_assist(
             theme: None,
             scale: Some("large".into()),
             spotlight_id: Some("btnScale".into()),
+            open_tool: None,
             show_main: true,
         });
         return Ok(ok_json(
@@ -1727,6 +1736,7 @@ async fn handle_agent_assist(
             theme: Some("light".into()),
             scale: None,
             spotlight_id: None,
+            open_tool: None,
             show_main: true,
         });
         return Ok(ok_json(
@@ -1745,6 +1755,7 @@ async fn handle_agent_assist(
             theme: Some("dark".into()),
             scale: None,
             spotlight_id: None,
+            open_tool: None,
             show_main: true,
         });
         return Ok(ok_json(
@@ -1763,12 +1774,32 @@ async fn handle_agent_assist(
             theme: None,
             scale: None,
             spotlight_id: Some("nav-monitor".into()),
+            open_tool: None,
             show_main: true,
         });
         return Ok(ok_json(
             AssistRes {
                 reply: "已带您切到「监视窗」，所有已打开的窗口都在小方块里一目了然。".into(),
                 trace: "AGY -> ui/control { navigate:\"monitor\" }".into(),
+                need_agy_setup: false,
+                open_agy_desktop: false,
+            },
+            None,
+        ));
+    }
+    if raw.contains("文档管理") || raw.contains("会话管理") || raw.contains("找文件") || raw.contains("项目文件夹") || raw.contains("会话文件夹") {
+        c.emit(AppEvent::UiControl {
+            navigate: Some("tools".into()),
+            theme: None,
+            scale: None,
+            spotlight_id: None,
+            open_tool: Some("doc_manager".into()),
+            show_main: true,
+        });
+        return Ok(ok_json(
+            AssistRes {
+                reply: "已为您打开「会话与文档管理」，可查看所有工作区、项目与会话资料位置，双击即可在资源管理器中打开。".into(),
+                trace: "AGY -> ui/control { open_tool:\"doc_manager\" }".into(),
                 need_agy_setup: false,
                 open_agy_desktop: false,
             },
@@ -1920,21 +1951,26 @@ async fn handle_agent_assist(
         ));
     }
 
-    // 5. Desktop Organizer
+    // 5. Desktop Organizer (Always open preview first so family sees what will move!)
     if raw.contains("整理桌面") || raw.contains("整理下载") {
-        let kind = if raw.contains("下载") { "downloads" } else { "desktop" };
-        if let Ok(Ok(res)) = tokio::task::spawn_blocking(move || safe_organize_folder(kind)).await {
-            c.logger.ok("TOOL", &res.summary);
-            return Ok(ok_json(
-                AssistRes {
-                    reply: res.summary,
-                    trace: format!("AGY -> tools/organize {{ target:\"{}\" }}", kind),
-                    need_agy_setup: false,
-                    open_agy_desktop: false,
-                },
-                None,
-            ));
-        }
+        let tool = if raw.contains("下载") { "organize_downloads" } else { "organize_desktop" };
+        c.emit(AppEvent::UiControl {
+            navigate: Some("tools".into()),
+            theme: None,
+            scale: None,
+            spotlight_id: None,
+            open_tool: Some(tool.into()),
+            show_main: true,
+        });
+        return Ok(ok_json(
+            AssistRes {
+                reply: "已为您打开整理预览窗口，您可以先确认待归类的文件清单，再点「确认整理」。".into(),
+                trace: format!("AGY -> ui/control {{ open_tool:\"{}\" }}", tool),
+                need_agy_setup: false,
+                open_agy_desktop: false,
+            },
+            None,
+        ));
     }
 
     // 6. GitHub Update Check
@@ -1946,6 +1982,7 @@ async fn handle_agent_assist(
                     theme: None,
                     scale: None,
                     spotlight_id: None,
+                    open_tool: None,
                     show_main: true,
                 });
                 return Ok(ok_json(
@@ -2101,7 +2138,249 @@ async fn handle_agent_assist(
     ))
 }
 
-// ==================== TOOLS & FILE DROP ====================
+// ==================== TOOLS, UPLOAD DROPZONE & DOCUMENT MANAGER ====================
+
+#[derive(Deserialize, Default)]
+struct OrganizePreviewReq {
+    source: Option<String>,
+}
+
+async fn handle_organize_preview(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+    body: Option<Json<OrganizePreviewReq>>,
+) -> Result<Json<ApiResp<OrganizePreview>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    let kind = body
+        .and_then(|b| b.0.source)
+        .unwrap_or_else(|| "desktop".to_string());
+    match tokio::task::spawn_blocking(move || preview_organize_folder(&kind)).await {
+        Ok(Ok(prev)) => Ok(ok_json(prev, None)),
+        Ok(Err(e)) => Ok(err_json(e.to_string())),
+        Err(e) => Ok(err_json(e.to_string())),
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct OrganizeExecReq {
+    source: Option<String>,
+    categories: Option<Vec<String>>,
+}
+
+async fn handle_organize_exec(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+    body: Option<Json<OrganizeExecReq>>,
+) -> Result<Json<ApiResp<OrganizeResult>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    let req = body.map(|b| b.0).unwrap_or_default();
+    let kind = req.source.unwrap_or_else(|| "desktop".to_string());
+    let cats = req.categories;
+    match tokio::task::spawn_blocking(move || execute_organize_folder(&kind, cats.as_deref())).await {
+        Ok(Ok(res)) => {
+            c.logger.ok("TOOL", &res.summary);
+            Ok(ok_json(res.clone(), Some(res.summary)))
+        }
+        Ok(Err(e)) => Ok(err_json(e.to_string())),
+        Err(e) => Ok(err_json(e.to_string())),
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct PickOnlyReq {
+    title: Option<String>,
+    #[serde(default)]
+    pick_folder: bool,
+}
+
+async fn handle_pick_files_only(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+    body: Option<Json<PickOnlyReq>>,
+) -> Result<Json<ApiResp<Vec<PickedFileInfo>>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    let req = body.map(|b| b.0).unwrap_or_default();
+    let title = req
+        .title
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| {
+            if req.pick_folder {
+                "选择要上传的文件夹".to_string()
+            } else {
+                "选择要上传处理的文件（可多选）".to_string()
+            }
+        });
+    let pick_folder = req.pick_folder;
+    let items = tokio::task::spawn_blocking(move || {
+        let paths = if pick_folder {
+            pick_folder_with_title(&title).into_iter().collect()
+        } else {
+            pick_files_dialog(&title)
+        };
+        describe_picked_files(&paths)
+    })
+    .await
+    .unwrap_or_default();
+    Ok(ok_json(items, None))
+}
+
+#[derive(Deserialize)]
+struct ToolRunWithFilesReq {
+    tool: String,
+    #[serde(default)]
+    paths: Vec<String>,
+    instruction: Option<String>,
+    title: Option<String>,
+}
+
+async fn handle_tool_run_with_files(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+    Json(req): Json<ToolRunWithFilesReq>,
+) -> Result<Json<ApiResp<serde_json::Value>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    let path_bufs: Vec<PathBuf> = req
+        .paths
+        .iter()
+        .map(|s| PathBuf::from(s.trim()))
+        .filter(|p| !p.as_os_str().is_empty() && p.exists())
+        .collect();
+
+    let ws_name = c.preset.read().await.family_workspace_name.clone();
+    let ws = ensure_family_workspace(&c.install_dir, &ws_name);
+
+    match req.tool.as_str() {
+        "study_notebook" => {
+            let _ = c.ensure_proxy_running().await;
+            let (acc_id, acc_win_label) = {
+                let st = c.local_state.read().await;
+                let acc = st.active_account();
+                (acc.id.clone(), c.format_account_for_window(&st, &acc))
+            };
+            let nb_title = req
+                .title
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("学习笔记本")
+                .to_string();
+
+            let mut files = Vec::new();
+            let mut staged_dir = None;
+            if !path_bufs.is_empty() {
+                if let Ok(staged) = stage_files_for_workspace(&ws, &path_bufs, Some(&nb_title)) {
+                    files = staged.files;
+                    open_folder_in_explorer(Path::new(&staged.staged_dir));
+                    staged_dir = Some(staged.staged_dir);
+                }
+            }
+            c.emit(AppEvent::SpawnNotebook {
+                title: Some(nb_title.clone()),
+                files: files.clone(),
+                account_id: Some(acc_id),
+                account_label: Some(acc_win_label),
+            });
+            let msg = if files.is_empty() {
+                format!("已新开独立 NotebookLM 窗体（{}）", nb_title)
+            } else {
+                format!(
+                    "已新开 NotebookLM（{}）并备好 {} 份资料，直接拖进右侧窗口即可开始学习",
+                    nb_title,
+                    files.len()
+                )
+            };
+            c.logger.ok("TOOL", &msg);
+            Ok(ok_json(
+                serde_json::json!({ "files": files, "staged_dir": staged_dir }),
+                Some(msg),
+            ))
+        }
+        "doc_summary" | "format_convert" | "workspace_upload" => {
+            if path_bufs.is_empty() {
+                return Ok(err_json("请先拖入或选择至少 1 份文件"));
+            }
+            let default_instr = match req.tool.as_str() {
+                "doc_summary" => "请用通俗易懂的简体中文帮我提炼这些文档的核心要点与行动清单。",
+                "format_convert" => "请帮我把这些文件按需求转换格式或压缩整理好（本地无广告处理）。",
+                _ => "请帮我查看并协助处理这些放入工作区的文件。",
+            };
+            let final_instr = req
+                .instruction
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(default_instr);
+            match stage_files_for_workspace(&ws, &path_bufs, Some(final_instr)) {
+                Ok(staged) => {
+                    c.logger.ok("TOOL", &staged.summary);
+                    c.emit(AppEvent::LaunchAgy);
+                    Ok(ok_json(
+                        serde_json::to_value(&staged).unwrap_or_default(),
+                        Some(format!("{}，正在打开 Antigravity 处理", staged.summary)),
+                    ))
+                }
+                Err(e) => Ok(err_json(e.to_string())),
+            }
+        }
+        _ => Ok(err_json("不支持的上传工具类型")),
+    }
+}
+
+async fn handle_explorer_catalog(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+) -> Result<Json<ApiResp<Vec<CatalogLocation>>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    let install_dir = c.install_dir.clone();
+    let ws_name = c.preset.read().await.family_workspace_name.clone();
+    let items = tokio::task::spawn_blocking(move || scan_workspace_catalog(&install_dir, &ws_name))
+        .await
+        .unwrap_or_default();
+    Ok(ok_json(items, None))
+}
+
+#[derive(Deserialize)]
+struct ExplorerListReq {
+    path: String,
+    #[serde(default)]
+    show_hidden: bool,
+}
+
+async fn handle_explorer_list(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+    Json(req): Json<ExplorerListReq>,
+) -> Result<Json<ApiResp<DirectoryListing>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    let target = PathBuf::from(req.path.trim());
+    if target.as_os_str().is_empty() {
+        return Ok(err_json("目录路径不能为空"));
+    }
+    let show_hidden = req.show_hidden;
+    let listing = tokio::task::spawn_blocking(move || list_directory_contents(&target, show_hidden))
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(ok_json(listing, None))
+}
+
+#[derive(Deserialize)]
+struct ExplorerRevealReq {
+    path: String,
+}
+
+async fn handle_explorer_reveal(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+    Json(req): Json<ExplorerRevealReq>,
+) -> Result<Json<ApiResp<bool>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    let p = PathBuf::from(req.path.trim());
+    if p.as_os_str().is_empty() || !p.exists() {
+        return Ok(err_json("目标路径不存在或已被移动"));
+    }
+    reveal_path_in_explorer(&p);
+    Ok(ok_json(true, Some("已在系统资源管理器中打开".into())))
+}
 
 #[derive(Deserialize)]
 struct ToolRunReq {
@@ -2117,7 +2396,7 @@ async fn handle_tool_run(
     match req.tool.as_str() {
         "organize_desktop" | "organize_downloads" => {
             let kind = if req.tool == "organize_downloads" { "downloads" } else { "desktop" };
-            match tokio::task::spawn_blocking(move || safe_organize_folder(kind)).await {
+            match tokio::task::spawn_blocking(move || execute_organize_folder(kind, None)).await {
                 Ok(Ok(res)) => {
                     c.logger.ok("TOOL", &res.summary);
                     if res.moved_count > 0 {
@@ -2994,10 +3273,20 @@ fn main() {
         .with_background_color((18, 19, 22, 255))
         .with_url(&url)
         .with_drag_drop_handler(move |ev| {
-            if let DragDropEvent::Drop { paths, .. } = ev {
-                if !paths.is_empty() {
-                    let _ = drop_proxy.send_event(AppEvent::NativeFilesDropped(paths));
+            match ev {
+                DragDropEvent::Enter { .. } => {
+                    let _ = drop_proxy.send_event(AppEvent::NativeDragState(true));
                 }
+                DragDropEvent::Leave => {
+                    let _ = drop_proxy.send_event(AppEvent::NativeDragState(false));
+                }
+                DragDropEvent::Drop { paths, .. } => {
+                    let _ = drop_proxy.send_event(AppEvent::NativeDragState(false));
+                    if !paths.is_empty() {
+                        let _ = drop_proxy.send_event(AppEvent::NativeFilesDropped(paths));
+                    }
+                }
+                _ => {}
             }
             true
         })
@@ -3496,6 +3785,7 @@ fn main() {
                 theme,
                 scale,
                 spotlight_id,
+                open_tool,
                 show_main,
             }) => {
                 if show_main && webview_opt.is_some() {
@@ -3509,6 +3799,7 @@ fn main() {
                         "theme": theme,
                         "scale": scale,
                         "spotlight_id": spotlight_id,
+                        "open_tool": open_tool,
                     });
                     let js = format!(
                         "window.__agyUiControl && window.__agyUiControl({});",
@@ -3518,24 +3809,24 @@ fn main() {
                 }
             }
 
+            Event::UserEvent(AppEvent::NativeDragState(hovering)) => {
+                if let Some(ref wv) = webview_opt {
+                    let _ = wv.evaluate_script(&format!(
+                        "window.__onNativeDragHover && window.__onNativeDragHover({});",
+                        if hovering { "true" } else { "false" }
+                    ));
+                }
+            }
+
             Event::UserEvent(AppEvent::NativeFilesDropped(paths)) => {
-                let ws_name = rt.block_on(async {
-                    ctrl_loop.preset.read().await.family_workspace_name.clone()
-                });
-                let ws = ensure_family_workspace(&ctrl_loop.install_dir, &ws_name);
-                match stage_files_for_workspace(&ws, &paths, Some("家人拖入主界面的文件，请协助处理")) {
-                    Ok(res) => {
-                        ctrl_loop.logger.ok("AGY", &res.summary);
-                        if let Some(ref wv) = webview_opt {
-                            let payload = serde_json::to_string(&res).unwrap_or_else(|_| "{}".into());
-                            let _ = wv.evaluate_script(&format!(
-                                "window.__onNativeDrop && window.__onNativeDrop({});",
-                                payload
-                            ));
-                        }
-                    }
-                    Err(e) => {
-                        ctrl_loop.logger.warn("AGY", format!("接收拖入文件失败：{}", e));
+                let described = describe_picked_files(&paths);
+                if !described.is_empty() {
+                    if let Some(ref wv) = webview_opt {
+                        let payload = serde_json::to_string(&described).unwrap_or_else(|_| "[]".into());
+                        let _ = wv.evaluate_script(&format!(
+                            "window.__onNativeFilesDropped && window.__onNativeFilesDropped({});",
+                            payload
+                        ));
                     }
                 }
             }
@@ -3619,7 +3910,14 @@ async fn start_daily_server(c: Arc<DailyController>) -> Result<u16> {
         .route("/api/auth/remote-submit", post(handle_remote_submit))
         .route("/api/auth/remote-cancel", post(handle_remote_cancel))
         .route("/api/tools/run", post(handle_tool_run))
+        .route("/api/tools/organize-preview", post(handle_organize_preview))
+        .route("/api/tools/organize-exec", post(handle_organize_exec))
+        .route("/api/tools/run-with-files", post(handle_tool_run_with_files))
+        .route("/api/files/pick-only", post(handle_pick_files_only))
         .route("/api/files/pick-stage", post(handle_pick_and_stage_files))
+        .route("/api/explorer/catalog", get(handle_explorer_catalog))
+        .route("/api/explorer/list", post(handle_explorer_list))
+        .route("/api/explorer/reveal", post(handle_explorer_reveal))
         .route("/api/diagnostics/run", post(handle_diag_run))
         .route("/api/diagnostics/fix", post(handle_diag_fix))
         .route("/api/logs", get(handle_logs_get))
@@ -3747,6 +4045,8 @@ fn run_headless_smoke(exe: PathBuf) -> Result<()> {
             .route("/api/agent/ui/control", post(handle_agent_ui_control))
             .route("/api/agent/quota", post(handle_agent_quota))
             .route("/api/update/status", get(handle_update_status))
+            .route("/api/explorer/catalog", get(handle_explorer_catalog))
+            .route("/api/tools/organize-preview", post(handle_organize_preview))
             .with_state(ctrl.clone());
         tokio::spawn(async move {
             let _ = axum::serve(listener, app).await;
@@ -3805,13 +4105,37 @@ fn run_headless_smoke(exe: PathBuf) -> Result<()> {
             bail!("Quota endpoint failed");
         }
 
+        let cat: serde_json::Value = client
+            .get(format!("http://127.0.0.1:{}/api/explorer/catalog", port))
+            .header("X-Easy2AGY-Token", &ctrl.token)
+            .send()
+            .await?
+            .json()
+            .await?;
+        if cat["ok"].as_bool() != Some(true) {
+            bail!("Explorer catalog endpoint failed");
+        }
+
+        let org_prev: serde_json::Value = client
+            .post(format!("http://127.0.0.1:{}/api/tools/organize-preview", port))
+            .header("X-Easy2AGY-Token", &ctrl.token)
+            .json(&serde_json::json!({"source": "desktop"}))
+            .send()
+            .await?
+            .json()
+            .await?;
+        if org_prev["ok"].as_bool() != Some(true) {
+            bail!("Organize preview endpoint failed");
+        }
+
         println!(
-            "APP_SMOKE_OK version={} port={} agy_installed={} logs={} windows={}",
+            "APP_SMOKE_OK version={} port={} agy_installed={} logs={} windows={} catalog={}",
             body["data"]["app_version"],
             port,
             body["data"]["antigravity"]["installed"],
             logs["data"].as_array().map(|a| a.len()).unwrap_or(0),
             wins["data"].as_array().map(|a| a.len()).unwrap_or(0),
+            cat["data"].as_array().map(|a| a.len()).unwrap_or(0),
         );
         Ok(())
     })

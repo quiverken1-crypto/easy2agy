@@ -315,6 +315,7 @@ button { font-family: inherit; }
   cursor: pointer; text-align: left; color: var(--fg); transition: all .15s;
 }
 .tool-tile:hover { background: var(--surface-2); border-color: var(--border-strong); transform: translateY(-2px); }
+.tool-tile.featured { border-color: rgba(76,142,255,0.34); background: linear-gradient(180deg, rgba(76,142,255,0.06) 0%, var(--surface) 100%); }
 .tool-ico {
   width: 38px; height: 38px; border-radius: 11px;
   background: var(--pill); border: 1px solid var(--border); color: var(--fg);
@@ -322,6 +323,153 @@ button { font-family: inherit; }
 }
 .tool-name { font-size: 0.94rem; font-weight: 640; white-space: nowrap; }
 .tool-cap { font-size: 0.77rem; color: var(--fg-2); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; width: 100%; }
+
+/* ===== In-Page Tool Modals (Organize Preview/Report & Upload Dropzone) ===== */
+.modal-backdrop {
+  position: fixed; inset: 0; left: 204px; z-index: 40;
+  background: rgba(8, 10, 14, 0.62); backdrop-filter: blur(8px);
+  display: none; align-items: center; justify-content: center; padding: 20px;
+}
+[data-theme="light"] .modal-backdrop { background: rgba(15, 23, 42, 0.32); }
+.modal-backdrop.open { display: flex; }
+.tool-modal {
+  width: min(560px, 100%); max-height: min(84vh, 640px);
+  background: var(--surface); border: 1px solid var(--border-strong);
+  border-radius: 18px; box-shadow: 0 22px 60px rgba(0,0,0,0.48);
+  display: flex; flex-direction: column; overflow: hidden;
+}
+[data-theme="light"] .tool-modal { box-shadow: 0 18px 46px rgba(15,23,42,0.16); }
+.tm-head {
+  padding: 14px 18px; border-bottom: 1px solid var(--border);
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-shrink: 0;
+}
+.tm-title { font-size: 0.98rem; font-weight: 660; white-space: nowrap; }
+.tm-body {
+  padding: 16px 18px; overflow-y: auto; flex: 1;
+  display: flex; flex-direction: column; gap: 12px;
+}
+.tm-body::-webkit-scrollbar { width: 5px; }
+.tm-body::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 99px; }
+.tm-foot {
+  padding: 12px 18px; border-top: 1px solid var(--border);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0;
+  background: var(--surface-2);
+}
+
+.org-summary {
+  padding: 10px 13px; border-radius: 12px;
+  background: var(--accent-soft); border: 1px solid rgba(76,142,255,0.26);
+  font-size: 0.8rem; color: var(--fg); line-height: 1.45;
+}
+.org-summary.ok { background: var(--ok-soft); border-color: rgba(52,211,153,0.32); }
+.org-group {
+  border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: var(--input);
+}
+.org-group-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 9px 12px; background: var(--surface-2); border-bottom: 1px solid var(--border);
+}
+.org-check-label { display: flex; align-items: center; gap: 8px; font-size: 0.83rem; font-weight: 620; cursor: pointer; white-space: nowrap; }
+.org-check-label input { accent-color: var(--accent); width: 15px; height: 15px; cursor: pointer; }
+.org-file-list { display: flex; flex-direction: column; }
+.org-file-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 6.5px 12px; border-bottom: 1px solid var(--border); font-size: 0.77rem;
+  cursor: default; transition: background .12s;
+}
+.org-file-row:last-child { border-bottom: none; }
+.org-file-row.clickable { cursor: pointer; }
+.org-file-row.clickable:hover { background: var(--pill); }
+.org-file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
+.org-file-meta { color: var(--fg-3); font-variant-numeric: tabular-nums; white-space: nowrap; flex-shrink: 0; font-size: 0.72rem; }
+
+/* Upload Dropzone inside Modal */
+.upload-dropzone {
+  border: 1.5px dashed var(--border-strong); border-radius: 14px;
+  background: var(--input); padding: 24px 16px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  text-align: center; transition: all .15s;
+}
+.upload-dropzone.drag-over {
+  border-color: var(--accent); background: var(--accent-soft);
+  box-shadow: 0 0 0 3px rgba(76,142,255,0.18);
+}
+.upload-dz-title { font-size: 0.88rem; font-weight: 620; color: var(--fg); }
+.upload-dz-sub { font-size: 0.75rem; color: var(--fg-2); }
+.upload-list {
+  border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: var(--input);
+  max-height: 180px; overflow-y: auto;
+}
+.upload-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 7.5px 11px; border-bottom: 1px solid var(--border); font-size: 0.79rem;
+}
+.upload-item:last-child { border-bottom: none; }
+.upload-item-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.upload-item-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); font-weight: 540; }
+
+/* ===== Session & Document Manager (Inside 小工具) ===== */
+.doc-mgr { display: none; flex-direction: column; gap: 12px; height: calc(100vh - 96px); min-height: 440px; }
+.doc-mgr.open { display: flex; }
+.doc-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.doc-split {
+  flex: 1; min-height: 0;
+  display: grid; grid-template-columns: 248px minmax(0, 1fr); gap: 12px;
+}
+@media (max-width: 780px) {
+  .doc-split { grid-template-columns: 1fr; grid-template-rows: 200px minmax(0, 1fr); }
+}
+.doc-pane {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+  display: flex; flex-direction: column; overflow: hidden; min-height: 0;
+}
+.doc-pane-head {
+  padding: 9px 12px; border-bottom: 1px solid var(--border); background: var(--surface-2);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0;
+}
+.doc-list { flex: 1; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 3px; }
+.doc-list::-webkit-scrollbar { width: 5px; }
+.doc-list::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 99px; }
+
+.loc-item {
+  width: 100%; border: 1px solid transparent; border-radius: 10px;
+  background: transparent; color: var(--fg); padding: 8.5px 10px;
+  text-align: left; cursor: pointer; transition: all .12s;
+  display: flex; flex-direction: column; gap: 3px;
+}
+.loc-item:hover { background: var(--pill); border-color: var(--border); }
+.loc-item.active { background: var(--accent-soft); border-color: rgba(76,142,255,0.34); }
+.loc-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.loc-name { font-size: 0.82rem; font-weight: 620; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.loc-badge {
+  font-size: 0.66rem; font-weight: 600; padding: 1px 6px; border-radius: 999px;
+  background: var(--pill); color: var(--fg-2); white-space: nowrap; flex-shrink: 0;
+}
+.loc-item.active .loc-badge { background: rgba(76,142,255,0.2); color: var(--accent); }
+.loc-path { font-size: 0.7rem; color: var(--fg-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: ui-monospace, Consolas, monospace; }
+.loc-meta { font-size: 0.7rem; color: var(--fg-2); display: flex; justify-content: space-between; gap: 6px; white-space: nowrap; }
+
+.doc-path-text {
+  font-family: ui-monospace, Consolas, monospace; font-size: 0.74rem; color: var(--fg-2);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1;
+}
+.doc-hint-bar {
+  padding: 6px 12px; border-bottom: 1px solid var(--border);
+  font-size: 0.72rem; color: var(--fg-3); background: var(--input); flex-shrink: 0;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.doc-entry {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 7.5px 10px; border-radius: 9px; cursor: pointer; user-select: none;
+  transition: background .12s;
+}
+.doc-entry:hover { background: var(--pill); }
+.doc-entry-left { display: flex; align-items: center; gap: 9px; min-width: 0; flex: 1; }
+.doc-entry-ico { color: var(--fg-2); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.doc-entry-ico.folder { color: var(--accent); }
+.doc-entry-name { font-size: 0.81rem; color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.doc-entry-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.doc-entry-meta { font-size: 0.71rem; color: var(--fg-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 /* ===== VIEW 4: 线路 (Clean Soft-Guard + Region Code Pills) ===== */
 .auto-bar {
@@ -700,9 +848,9 @@ button { font-family: inherit; }
             <span id="btnLaunchLabel">打开 Antigravity</span>
           </button>
         </div>
-        <div class="drop-line" onclick="pickAndStageFiles()">
+        <div class="drop-line" id="homeDropLine" onclick="openUploadModal('workspace_upload')">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-          <span>拖入文件，或点击选择文件直接处理</span>
+          <span>拖入文件，或点击打开上传窗</span>
         </div>
       </div>
 
@@ -783,46 +931,100 @@ button { font-family: inherit; }
 
   <!-- ===== VIEW 3: 小工具 ===== -->
   <section class="view" id="view-tools">
-    <div class="sec-head"><div class="sec-title">小工具</div></div>
-    <div class="tool-grid">
-      <button class="tool-tile" onclick="runTool('organize_desktop')">
-        <div class="tool-ico">
-          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-        </div>
-        <div style="width:100%;"><div class="tool-name">整理桌面</div><div class="tool-cap">散落文件自动归类</div></div>
-      </button>
-      <button class="tool-tile" onclick="runTool('doc_summary')">
-        <div class="tool-ico">
-          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
-        </div>
-        <div style="width:100%;"><div class="tool-name">文档总结</div><div class="tool-cap">PDF / Word 提炼要点</div></div>
-      </button>
-      <button class="tool-tile" onclick="runTool('format_convert')">
-        <div class="tool-ico">
-          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
-        </div>
-        <div style="width:100%;"><div class="tool-name">格式转换</div><div class="tool-cap">图片文档本地处理</div></div>
-      </button>
-      <button class="tool-tile" onclick="runTool('study_notebook')">
-        <div class="tool-ico">
-          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-        </div>
-        <div style="width:100%;"><div class="tool-name">建学习笔记本</div><div class="tool-cap">选文件开 NotebookLM</div></div>
-      </button>
-      <button class="tool-tile" onclick="runTool('translate')">
-        <div class="tool-ico">
-          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8l6 6"/><path d="M4 14l6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="M22 22l-5-10-5 10"/><path d="M14 18h6"/></svg>
-        </div>
-        <div style="width:100%;"><div class="tool-name">谷歌翻译</div><div class="tool-cap">独立无广告翻译窗</div></div>
-      </button>
-      <button class="tool-tile" onclick="runTool('youtube')">
-        <div class="tool-ico">
-          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polygon points="10 8 16 12 10 16 10 8" fill="currentColor" stroke="none"/></svg>
-        </div>
-        <div style="width:100%;"><div class="tool-name">YouTube</div><div class="tool-cap">外网教程与视频</div></div>
-      </button>
+    <div id="toolHomeWrap">
+      <div class="sec-head"><div class="sec-title">小工具</div></div>
+      <div class="tool-grid">
+        <button class="tool-tile featured" onclick="openDocManager()">
+          <div class="tool-ico">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="16" x2="13" y2="16"/></svg>
+          </div>
+          <div style="width:100%;"><div class="tool-name">会话与文档</div><div class="tool-cap">项目与会话目录 · 双击直达</div></div>
+        </button>
+        <button class="tool-tile" onclick="openOrganizeModal('desktop')">
+          <div class="tool-ico">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+          </div>
+          <div style="width:100%;"><div class="tool-name">整理桌面</div><div class="tool-cap">先预览清单再安全归类</div></div>
+        </button>
+        <button class="tool-tile" onclick="openUploadModal('doc_summary')">
+          <div class="tool-ico">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+          </div>
+          <div style="width:100%;"><div class="tool-name">文档总结</div><div class="tool-cap">拖入或上传提炼要点</div></div>
+        </button>
+        <button class="tool-tile" onclick="openUploadModal('format_convert')">
+          <div class="tool-ico">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+          </div>
+          <div style="width:100%;"><div class="tool-name">格式转换</div><div class="tool-cap">图片文档本地无广告转换</div></div>
+        </button>
+        <button class="tool-tile" onclick="openUploadModal('study_notebook')">
+          <div class="tool-ico">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+          </div>
+          <div style="width:100%;"><div class="tool-name">建学习笔记本</div><div class="tool-cap">上传资料开 NotebookLM</div></div>
+        </button>
+        <button class="tool-tile" onclick="runTool('translate')">
+          <div class="tool-ico">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8l6 6"/><path d="M4 14l6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="M22 22l-5-10-5 10"/><path d="M14 18h6"/></svg>
+          </div>
+          <div style="width:100%;"><div class="tool-name">谷歌翻译</div><div class="tool-cap">独立无广告翻译窗</div></div>
+        </button>
+        <button class="tool-tile" onclick="runTool('youtube')">
+          <div class="tool-ico">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polygon points="10 8 16 12 10 16 10 8" fill="currentColor" stroke="none"/></svg>
+          </div>
+          <div style="width:100%;"><div class="tool-name">YouTube</div><div class="tool-cap">外网教程与视频</div></div>
+        </button>
+      </div>
+      <div class="inline-fb" id="toolFb" style="margin-top:16px;"></div>
     </div>
-    <div class="inline-fb" id="toolFb" style="margin-top:16px;"></div>
+
+    <!-- Session & Document Explorer (Full Canvas Inside 小工具) -->
+    <div class="doc-mgr" id="docMgr">
+      <div class="doc-toolbar">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <button class="btn btn-sm" onclick="closeDocManager()">← 返回</button>
+          <span class="sec-title" style="font-size:1.08rem;">会话与文档管理</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:7px;flex:1;max-width:340px;justify-content:flex-end;">
+          <input class="text-input" id="docSearchInput" placeholder="搜索项目、会话或文件名..." oninput="renderDocCatalog(); renderDocEntries();">
+          <button class="btn btn-sm" onclick="refreshDocManager()">刷新</button>
+        </div>
+      </div>
+
+      <div class="chip-row" style="margin-bottom:0;" id="docKindChips">
+        <button class="chip active" onclick="setDocKindFilter('all', this)">全部</button>
+        <button class="chip" onclick="setDocKindFilter('workspace', this)">工作区</button>
+        <button class="chip" onclick="setDocKindFilter('project', this)">项目</button>
+        <button class="chip" onclick="setDocKindFilter('conversation', this)">会话资料</button>
+        <button class="chip" onclick="setDocKindFilter('organized', this)">已整理</button>
+      </div>
+
+      <div class="doc-split">
+        <div class="doc-pane">
+          <div class="doc-pane-head">
+            <span style="font-size:0.78rem;font-weight:620;">项目与会话目录</span>
+            <span class="nav-count" id="docLocCount">0</span>
+          </div>
+          <div class="doc-list" id="docLocList"></div>
+        </div>
+
+        <div class="doc-pane">
+          <div class="doc-pane-head">
+            <span class="doc-path-text" id="docCurPath" title="">选择左侧目录查看内部资料</span>
+            <div style="display:flex;gap:5px;flex-shrink:0;">
+              <button class="btn btn-sm hidden" id="btnDocUp" onclick="docGoUp()">上一级</button>
+              <button class="btn btn-sm" id="btnDocCopy" onclick="docCopyCurrentPath()">复制路径</button>
+              <button class="btn btn-p btn-sm" id="btnDocOpenExp" onclick="docRevealCurrent()">打开位置</button>
+            </div>
+          </div>
+          <div class="doc-hint-bar">双击左侧目录或右侧任意文件，直接打开对应系统资源管理器位置</div>
+          <div class="doc-list" id="docEntryList"></div>
+        </div>
+      </div>
+      <div class="inline-fb" id="docFb" style="margin-top:0;"></div>
+    </div>
   </section>
 
   <!-- ===== VIEW 4: 线路 (Clean Soft-Guard) ===== -->
@@ -1031,6 +1233,69 @@ button { font-family: inherit; }
     </div>
   </div>
 
+  <!-- ===== MODAL 1: Desktop / Downloads Organize Preview & Report ===== -->
+  <div class="modal-backdrop" id="orgModal" onclick="if(event.target===this) closeOrganizeModal()">
+    <div class="tool-modal">
+      <div class="tm-head">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <span class="tm-title" id="orgModalTitle">整理预览</span>
+          <div style="display:flex;gap:5px;" id="orgSourceSwitch">
+            <button class="chip active" id="orgSrcDesktop" onclick="loadOrganizePreview('desktop')">桌面</button>
+            <button class="chip" id="orgSrcDownloads" onclick="loadOrganizePreview('downloads')">下载</button>
+          </div>
+        </div>
+        <button class="btn btn-sm" onclick="closeOrganizeModal()">关闭</button>
+      </div>
+      <div class="tm-body" id="orgModalBody"></div>
+      <div class="tm-foot" id="orgModalFoot"></div>
+    </div>
+  </div>
+
+  <!-- ===== MODAL 2: In-Page Upload Dropzone Modal ===== -->
+  <div class="modal-backdrop" id="uploadModal" onclick="if(event.target===this) closeUploadModal()">
+    <div class="tool-modal">
+      <div class="tm-head">
+        <span class="tm-title" id="uploadModalTitle">上传文件</span>
+        <button class="btn btn-sm" onclick="closeUploadModal()">关闭</button>
+      </div>
+      <div class="tm-body">
+        <div class="upload-dropzone" id="uploadDropzone">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <div class="upload-dz-title">直接把文件或文件夹拖到这里</div>
+          <div class="upload-dz-sub" id="uploadDzSub">支持多选，或点击下方按钮选择指定内容</div>
+          <div style="display:flex;gap:8px;margin-top:4px;">
+            <button class="btn btn-p btn-sm" onclick="pickUploadItems(false)">选择文件</button>
+            <button class="btn btn-sm" onclick="pickUploadItems(true)">选择文件夹</button>
+          </div>
+        </div>
+
+        <div id="uploadListWrap" class="hidden">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+            <span style="font-size:0.78rem;font-weight:600;color:var(--fg-2);" id="uploadCountLabel">已添加 0 项</span>
+            <button class="btn btn-sm" onclick="clearUploadItems()">清空</button>
+          </div>
+          <div class="upload-list" id="uploadList"></div>
+        </div>
+
+        <div id="uploadQuickRow" class="chip-row hidden" style="margin-bottom:0;"></div>
+
+        <div class="field" style="margin-bottom:0;">
+          <label id="uploadInputLabel">补充说明（可选）</label>
+          <input class="text-input" id="uploadNoteInput" placeholder="例如：提炼成 5 条重点 / 转成 PDF">
+        </div>
+
+        <div class="org-summary ok hidden" id="uploadDoneBox"></div>
+      </div>
+      <div class="tm-foot">
+        <button class="btn btn-sm" onclick="closeUploadModal()">取消</button>
+        <div style="display:flex;gap:7px;">
+          <button class="btn btn-sm hidden" id="btnUploadOpenStaged" onclick="revealUploadStaged()">打开目录</button>
+          <button class="btn btn-p btn-sm" id="btnUploadSubmit" onclick="submitUploadModal()">开始处理</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- ===== IN-APP FLOATING HELP ORB (Inside Easy2AGY Page!) ===== -->
   <div class="help-float-wrap" id="helpFloatWrap">
     <div class="help-panel" id="helpPanel">
@@ -1143,6 +1408,9 @@ function showFb(text, elId = 'inlineFb') {
 function switchView(v) {
   toggleMaint(false);
   cancelSoftAction();
+  if (v === 'tools' && docState && docState.open && document.getElementById('view-tools').classList.contains('active')) {
+    closeDocManager();
+  }
   document.querySelectorAll('.nav-btn[data-v]').forEach(b => b.classList.toggle('active', b.dataset.v === v));
   document.querySelectorAll('.view').forEach(s => s.classList.toggle('active', s.id === 'view-' + v));
   if (v === 'monitor') renderMonitor();
@@ -1157,12 +1425,25 @@ function toggleMaint(force) {
   if (maintOpen && adv && adv.open) loadLogs();
 }
 
-/* ===== Exposed Bridges for Native Floating Helper & AGY Control ===== */
+/* ===== Exposed Bridges for Native Floating Helper, Drag-Drop & AGY Control ===== */
 window.__agyUiControl = function(cmd) {
   if (!cmd) return;
   if (cmd.theme === 'dark' || cmd.theme === 'light') applyTheme(cmd.theme);
   if (cmd.scale === 'large' || cmd.scale === 'normal') applyScale(cmd.scale);
   if (cmd.navigate) switchView(cmd.navigate);
+  if (cmd.open_tool === 'doc_manager') {
+    switchView('tools');
+    openDocManager();
+  } else if (cmd.open_tool === 'organize_desktop') {
+    switchView('tools');
+    openOrganizeModal('desktop');
+  } else if (cmd.open_tool === 'organize_downloads') {
+    switchView('tools');
+    openOrganizeModal('downloads');
+  } else if (cmd.open_tool === 'doc_summary' || cmd.open_tool === 'format_convert' || cmd.open_tool === 'study_notebook') {
+    switchView('tools');
+    openUploadModal(cmd.open_tool);
+  }
   if (cmd.spotlight_id) {
     const el = document.getElementById(cmd.spotlight_id);
     if (el) {
@@ -1172,9 +1453,19 @@ window.__agyUiControl = function(cmd) {
   }
 };
 
-window.__onNativeDrop = function(staged) {
-  switchView('home');
-  showFb((staged && staged.summary) || '已接收拖入文件并放入工作区，点击上方按钮即可在 Antigravity 中处理');
+window.__onNativeDragHover = function(hovering) {
+  const dz = document.getElementById('uploadDropzone');
+  if (dz) dz.classList.toggle('drag-over', !!hovering);
+  const hl = document.getElementById('homeDropLine');
+  if (hl) hl.style.borderColor = hovering ? 'var(--accent)' : '';
+};
+
+window.__onNativeFilesDropped = function(items) {
+  if (!Array.isArray(items) || !items.length) return;
+  if (!uploadState.open) {
+    openUploadModal('workspace_upload');
+  }
+  appendUploadItems(items);
 };
 
 /* ===== Status Polling & Rendering ===== */
@@ -1900,6 +2191,455 @@ async function copyText(text) {
 }
 async function openFolder(path) {
   try { await api('/api/open-folder', 'POST', { path }); } catch (e) {}
+}
+async function revealPath(path, fbId) {
+  if (!path) return;
+  try {
+    await api('/api/explorer/reveal', 'POST', { path });
+    if (fbId) showFb('已在系统资源管理器中定位打开', fbId);
+  } catch (e) {
+    if (fbId) showFb(e.message, fbId);
+  }
+}
+
+/* ===== MODAL 1: Organize Desktop / Downloads Preview & Report ===== */
+let orgState = { source: 'desktop', preview: null, report: null, selectedCats: new Set() };
+
+function openOrganizeModal(source = 'desktop') {
+  orgState = { source, preview: null, report: null, selectedCats: new Set() };
+  document.getElementById('orgModal').classList.add('open');
+  loadOrganizePreview(source);
+}
+function closeOrganizeModal() {
+  document.getElementById('orgModal').classList.remove('open');
+}
+async function loadOrganizePreview(source) {
+  orgState.source = source || 'desktop';
+  orgState.report = null;
+  document.getElementById('orgModalTitle').textContent = '整理预览';
+  document.getElementById('orgSourceSwitch').classList.remove('hidden');
+  document.getElementById('orgSrcDesktop').classList.toggle('active', orgState.source === 'desktop');
+  document.getElementById('orgSrcDownloads').classList.toggle('active', orgState.source === 'downloads');
+  const body = document.getElementById('orgModalBody');
+  const foot = document.getElementById('orgModalFoot');
+  body.innerHTML = `<div style="padding:20px;text-align:center;color:var(--fg-2);font-size:0.82rem;">正在扫描文件清单，不会移动任何文件...</div>`;
+  foot.innerHTML = `<button class="btn btn-sm" onclick="closeOrganizeModal()">取消</button><div></div>`;
+  try {
+    const j = await api('/api/tools/organize-preview', 'POST', { source: orgState.source });
+    orgState.preview = j.data;
+    orgState.selectedCats = new Set((j.data.groups || []).map(g => g.category));
+    renderOrganizePreview();
+  } catch (e) {
+    body.innerHTML = `<div class="org-summary" style="background:var(--err-soft);border-color:rgba(248,113,113,0.34);">${esc(e.message)}</div>`;
+  }
+}
+function toggleOrgCategory(cat, checked) {
+  if (checked) orgState.selectedCats.add(cat);
+  else orgState.selectedCats.delete(cat);
+  renderOrganizePreviewFoot();
+}
+function renderOrganizePreview() {
+  const p = orgState.preview;
+  const body = document.getElementById('orgModalBody');
+  if (!p) return;
+  let html = `<div class="org-summary">${esc(p.summary)}</div>`;
+  if (!p.groups || !p.groups.length) {
+    html += `<div style="padding:18px;text-align:center;color:var(--fg-2);font-size:0.82rem;border:1px solid var(--border);border-radius:12px;">当前位置干干净净，无需移动任何文件。</div>`;
+  } else {
+    html += `<div style="font-size:0.74rem;color:var(--fg-3);">目标目录：<span style="font-family:ui-monospace,Consolas,monospace;">${esc(p.target_dir)}</span></div>`;
+    html += p.groups.map(g => {
+      const checked = orgState.selectedCats.has(g.category);
+      const shown = g.files.slice(0, 8);
+      const more = g.files.length - shown.length;
+      return `
+        <div class="org-group">
+          <div class="org-group-head">
+            <label class="org-check-label">
+              <input type="checkbox" ${checked ? 'checked' : ''} onchange="toggleOrgCategory(${JSON.stringify(g.category).replace(/"/g,'&quot;')}, this.checked)">
+              <span>${esc(g.category)}</span>
+            </label>
+            <span class="nav-count">${g.count} 个文件</span>
+          </div>
+          <div class="org-file-list">
+            ${shown.map(f => `
+              <div class="org-file-row">
+                <span class="org-file-name" title="${esc(f.src_path)}">${esc(f.name)}</span>
+                <span class="org-file-meta">${esc(f.size_label)}</span>
+              </div>`).join('')}
+            ${more > 0 ? `<div class="org-file-row"><span style="color:var(--fg-3);">以及其余 ${more} 个同类文件...</span><span></span></div>` : ''}
+          </div>
+        </div>`;
+    }).join('');
+  }
+  body.innerHTML = html;
+  renderOrganizePreviewFoot();
+}
+function renderOrganizePreviewFoot() {
+  const p = orgState.preview;
+  const foot = document.getElementById('orgModalFoot');
+  if (!p) return;
+  let selCount = 0;
+  (p.groups || []).forEach(g => { if (orgState.selectedCats.has(g.category)) selCount += g.count; });
+  foot.innerHTML = `
+    <div style="display:flex;gap:7px;">
+      <button class="btn btn-sm" onclick="closeOrganizeModal()">取消</button>
+      <button class="btn btn-sm" onclick="revealPath(${JSON.stringify(p.scanned_dir).replace(/"/g,'&quot;')})">打开原目录</button>
+    </div>
+    ${p.total_to_move > 0
+      ? `<button class="btn btn-p btn-sm" id="btnExecOrg" ${selCount === 0 ? 'disabled' : ''} onclick="confirmOrganizeExec()">确认整理（${selCount} 个）</button>`
+      : `<button class="btn btn-p btn-sm" onclick="closeOrganizeModal()">知道了</button>`}`;
+}
+async function confirmOrganizeExec() {
+  const btn = document.getElementById('btnExecOrg');
+  if (btn) { btn.disabled = true; btn.textContent = '整理中...'; }
+  try {
+    const cats = Array.from(orgState.selectedCats);
+    const j = await api('/api/tools/organize-exec', 'POST', { source: orgState.source, categories: cats });
+    orgState.report = j.data;
+    renderOrganizeReport();
+    showFb(j.data.summary, 'toolFb');
+  } catch (e) {
+    if (btn) { btn.disabled = false; btn.textContent = '重试整理'; }
+    showFb(e.message, 'toolFb');
+  }
+}
+function renderOrganizeReport() {
+  const r = orgState.report;
+  if (!r) return;
+  document.getElementById('orgModalTitle').textContent = '整理情况汇报';
+  document.getElementById('orgSourceSwitch').classList.add('hidden');
+  const body = document.getElementById('orgModalBody');
+  const foot = document.getElementById('orgModalFoot');
+  let html = `<div class="org-summary ok">${esc(r.summary)}</div>`;
+  html += `<div style="font-size:0.74rem;color:var(--fg-3);">双击任意分类或文件可直接打开对应资源管理器位置</div>`;
+  if (r.groups && r.groups.length) {
+    html += r.groups.map(g => `
+      <div class="org-group">
+        <div class="org-group-head" ondblclick="revealPath(${JSON.stringify(g.dest_dir).replace(/"/g,'&quot;')})" style="cursor:pointer;">
+          <span style="font-size:0.83rem;font-weight:620;">${esc(g.category)}（已归类 ${g.count} 个）</span>
+          <button class="btn btn-sm" onclick="revealPath(${JSON.stringify(g.dest_dir).replace(/"/g,'&quot;')})">打开目录</button>
+        </div>
+        <div class="org-file-list">
+          ${g.files.slice(0, 12).map(f => `
+            <div class="org-file-row clickable" title="双击在资源管理器中定位" ondblclick="revealPath(${JSON.stringify(f.dest_path).replace(/"/g,'&quot;')})">
+              <span class="org-file-name">${esc(f.name)}</span>
+              <span class="org-file-meta">${esc(f.size_label)}</span>
+            </div>`).join('')}
+          ${g.files.length > 12 ? `<div class="org-file-row"><span style="color:var(--fg-3);">以及其余 ${g.files.length - 12} 个文件...</span><span></span></div>` : ''}
+        </div>
+      </div>`).join('');
+  }
+  body.innerHTML = html;
+  foot.innerHTML = `
+    <button class="btn btn-sm" onclick="closeOrganizeModal()">完成</button>
+    <button class="btn btn-p btn-sm" onclick="revealPath(${JSON.stringify(r.target_dir).replace(/"/g,'&quot;')})">打开整理文件夹</button>`;
+}
+
+/* ===== MODAL 2: In-Page Upload Dropzone Modal ===== */
+const UPLOAD_TOOL_META = {
+  doc_summary: {
+    title: '文档总结 · 上传资料',
+    sub: '支持拖入或选择 PDF、Word、TXT 等文档，交给 Antigravity 提炼要点',
+    inputLabel: '总结要求（可选）',
+    placeholder: '例如：用大白话提炼 5 条重点与待办事项',
+    submitText: '开始总结',
+    quicks: ['提炼核心要点', '整理成待办清单', '用通俗大白话解读']
+  },
+  format_convert: {
+    title: '格式转换 · 上传文件',
+    sub: '支持拖入或选择图片、PDF、Word、表格等，本地无广告转换处理',
+    inputLabel: '目标格式或要求（可选）',
+    placeholder: '例如：全部转成 PDF / 图片压缩并转为 JPG',
+    submitText: '开始转换',
+    quicks: ['全部转成 PDF', '转成 Word 文档', '图片压小转 JPG']
+  },
+  study_notebook: {
+    title: '建学习笔记本 · 上传资料',
+    sub: '可拖入或选择多份学习资料，也可直接开启空白 NotebookLM 窗体',
+    inputLabel: '笔记本名称（可选）',
+    placeholder: '例如：英语复习 / 体检报告整理（留空自动命名）',
+    submitText: '导入并打开 NotebookLM',
+    quicks: []
+  },
+  workspace_upload: {
+    title: '上传文件交给 Antigravity',
+    sub: '拖入或选择文件/文件夹，自动转入家庭工作区并打开 Antigravity 处理',
+    inputLabel: '想让 AI 帮你做什么（可选）',
+    placeholder: '例如：帮我整理这份表格 / 总结这份文档要点',
+    submitText: '交给 Antigravity 处理',
+    quicks: ['帮我总结要点', '帮我检查与排版', '帮我转换格式']
+  }
+};
+
+let uploadState = { open: false, tool: 'workspace_upload', items: [], lastStagedDir: null };
+
+function openUploadModal(tool = 'workspace_upload') {
+  const meta = UPLOAD_TOOL_META[tool] || UPLOAD_TOOL_META.workspace_upload;
+  uploadState = { open: true, tool, items: [], lastStagedDir: null };
+  document.getElementById('uploadModalTitle').textContent = meta.title;
+  document.getElementById('uploadDzSub').textContent = meta.sub;
+  document.getElementById('uploadInputLabel').textContent = meta.inputLabel;
+  const noteInp = document.getElementById('uploadNoteInput');
+  noteInp.value = '';
+  noteInp.placeholder = meta.placeholder;
+  document.getElementById('uploadDoneBox').classList.add('hidden');
+  document.getElementById('btnUploadOpenStaged').classList.add('hidden');
+
+  const qRow = document.getElementById('uploadQuickRow');
+  if (meta.quicks && meta.quicks.length) {
+    qRow.innerHTML = meta.quicks.map(q =>
+      `<button class="chip" onclick="document.getElementById('uploadNoteInput').value=${JSON.stringify(q).replace(/"/g,'&quot;')}">${esc(q)}</button>`
+    ).join('');
+    qRow.classList.remove('hidden');
+  } else {
+    qRow.classList.add('hidden');
+  }
+
+  renderUploadList();
+  document.getElementById('uploadModal').classList.add('open');
+}
+function closeUploadModal() {
+  uploadState.open = false;
+  document.getElementById('uploadModal').classList.remove('open');
+}
+function appendUploadItems(newItems) {
+  const existing = new Set(uploadState.items.map(x => x.path.toLowerCase()));
+  for (const it of newItems) {
+    if (it && it.path && !existing.has(it.path.toLowerCase())) {
+      uploadState.items.push(it);
+      existing.add(it.path.toLowerCase());
+    }
+  }
+  renderUploadList();
+}
+function removeUploadItem(idx) {
+  uploadState.items.splice(idx, 1);
+  renderUploadList();
+}
+function clearUploadItems() {
+  uploadState.items = [];
+  renderUploadList();
+}
+async function pickUploadItems(pickFolder) {
+  try {
+    const j = await api('/api/files/pick-only', 'POST', { pick_folder: !!pickFolder });
+    if (j.data && j.data.length) appendUploadItems(j.data);
+  } catch (e) {}
+}
+function renderUploadList() {
+  const wrap = document.getElementById('uploadListWrap');
+  const list = document.getElementById('uploadList');
+  const cnt = uploadState.items.length;
+  wrap.classList.toggle('hidden', cnt === 0);
+  document.getElementById('uploadCountLabel').textContent = `已添加 ${cnt} 项`;
+  list.innerHTML = uploadState.items.map((it, idx) => `
+    <div class="upload-item">
+      <div class="upload-item-left">
+        <span class="doc-entry-ico${it.is_dir ? ' folder' : ''}">${entryIconSvg(it.is_dir ? 'folder' : 'file')}</span>
+        <span class="upload-item-name" title="${esc(it.path)}">${esc(it.name)}</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+        <span class="org-file-meta">${esc(it.size_label)}</span>
+        <button class="acct-del" title="移除" onclick="removeUploadItem(${idx})">${SVG_X}</button>
+      </div>
+    </div>`).join('');
+
+  const meta = UPLOAD_TOOL_META[uploadState.tool] || UPLOAD_TOOL_META.workspace_upload;
+  const subBtn = document.getElementById('btnUploadSubmit');
+  if (uploadState.tool === 'study_notebook') {
+    subBtn.disabled = false;
+    subBtn.textContent = cnt > 0 ? `带入 ${cnt} 份资料打开笔记本` : '直接打开空白笔记本';
+  } else {
+    subBtn.disabled = cnt === 0;
+    subBtn.textContent = cnt > 0 ? `${meta.submitText}（${cnt} 项）` : meta.submitText;
+  }
+}
+async function submitUploadModal() {
+  const btn = document.getElementById('btnUploadSubmit');
+  btn.disabled = true;
+  btn.textContent = '处理中...';
+  const note = document.getElementById('uploadNoteInput').value.trim();
+  const payload = {
+    tool: uploadState.tool,
+    paths: uploadState.items.map(x => x.path),
+    instruction: uploadState.tool === 'study_notebook' ? null : (note || null),
+    title: uploadState.tool === 'study_notebook' ? (note || null) : null
+  };
+  try {
+    const j = await api('/api/tools/run-with-files', 'POST', payload);
+    const done = document.getElementById('uploadDoneBox');
+    done.textContent = j.message || '已放入工作区并启动处理';
+    done.classList.remove('hidden');
+    if (j.data && j.data.staged_dir) {
+      uploadState.lastStagedDir = j.data.staged_dir;
+      document.getElementById('btnUploadOpenStaged').classList.remove('hidden');
+    }
+    showFb(j.message || '已开始处理', document.getElementById('view-home').classList.contains('active') ? 'inlineFb' : 'toolFb');
+    setTimeout(pollStatus, 300);
+  } catch (e) {
+    const done = document.getElementById('uploadDoneBox');
+    done.textContent = e.message;
+    done.classList.remove('hidden');
+  } finally {
+    renderUploadList();
+  }
+}
+function revealUploadStaged() {
+  if (uploadState.lastStagedDir) revealPath(uploadState.lastStagedDir);
+}
+
+/* ===== Session & Document Manager (Built-In Explorer Inside 小工具) ===== */
+let docState = {
+  open: false,
+  kindFilter: 'all',
+  catalog: [],
+  selectedLocId: null,
+  currentPath: null,
+  parentPath: null,
+  entries: []
+};
+
+function entryIconSvg(kind) {
+  if (kind === 'folder') {
+    return `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>`;
+  }
+  if (kind === 'image') {
+    return `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>`;
+  }
+  if (kind === 'sheet') {
+    return `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>`;
+  }
+  return `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>`;
+}
+
+function openDocManager() {
+  docState.open = true;
+  document.getElementById('toolHomeWrap').classList.add('hidden');
+  document.getElementById('docMgr').classList.add('open');
+  refreshDocManager();
+}
+function closeDocManager() {
+  docState.open = false;
+  document.getElementById('docMgr').classList.remove('open');
+  document.getElementById('toolHomeWrap').classList.remove('hidden');
+}
+function setDocKindFilter(kind, btn) {
+  docState.kindFilter = kind;
+  document.querySelectorAll('#docKindChips .chip').forEach(c => c.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+  renderDocCatalog();
+}
+async function refreshDocManager() {
+  try {
+    const j = await api('/api/explorer/catalog');
+    docState.catalog = j.data || [];
+    renderDocCatalog();
+    if (docState.currentPath) {
+      await loadDocDirectory(docState.currentPath);
+    } else if (docState.catalog.length) {
+      const firstValid = docState.catalog.find(x => x.exists) || docState.catalog[0];
+      if (firstValid) selectDocLocation(firstValid.id);
+    }
+  } catch (e) {
+    showFb(e.message, 'docFb');
+  }
+}
+function renderDocCatalog() {
+  const q = (document.getElementById('docSearchInput').value || '').trim().toLowerCase();
+  const filtered = docState.catalog.filter(loc => {
+    if (docState.kindFilter !== 'all' && loc.kind !== docState.kindFilter) return false;
+    if (q && !loc.name.toLowerCase().includes(q) && !loc.path.toLowerCase().includes(q)) return false;
+    return true;
+  });
+  document.getElementById('docLocCount').textContent = filtered.length;
+  const host = document.getElementById('docLocList');
+  if (!filtered.length) {
+    host.innerHTML = `<div style="padding:18px;text-align:center;color:var(--fg-3);font-size:0.78rem;">暂无匹配的项目或会话目录</div>`;
+    return;
+  }
+  host.innerHTML = filtered.map(loc => {
+    const active = docState.selectedLocId === loc.id;
+    const pJson = JSON.stringify(loc.path).replace(/"/g, '&quot;');
+    return `
+      <button class="loc-item${active ? ' active' : ''}" title="单击浏览资料 · 双击直接打开资源管理器&#10;${esc(loc.path)}" onclick="selectDocLocation('${esc(loc.id)}')" ondblclick="revealPath(${pJson}, 'docFb')">
+        <div class="loc-top">
+          <span class="loc-name">${esc(loc.name)}</span>
+          <span class="loc-badge">${esc(loc.kind_label)}</span>
+        </div>
+        <div class="loc-meta">
+          <span>${loc.exists ? `${loc.file_count} 项` : '目录不存在'}</span>
+          <span>${esc(loc.modified_label || '')}</span>
+        </div>
+        <div class="loc-path">${esc(loc.path)}</div>
+      </button>`;
+  }).join('');
+}
+function selectDocLocation(id) {
+  const loc = docState.catalog.find(x => x.id === id);
+  if (!loc) return;
+  docState.selectedLocId = id;
+  renderDocCatalog();
+  loadDocDirectory(loc.path);
+}
+async function loadDocDirectory(path) {
+  docState.currentPath = path;
+  const pathEl = document.getElementById('docCurPath');
+  pathEl.textContent = path;
+  pathEl.title = path;
+  const host = document.getElementById('docEntryList');
+  host.innerHTML = `<div style="padding:18px;text-align:center;color:var(--fg-3);font-size:0.78rem;">正在读取目录资料...</div>`;
+  try {
+    const j = await api('/api/explorer/list', 'POST', { path, show_hidden: false });
+    const d = j.data;
+    docState.parentPath = d.parent_path || null;
+    docState.entries = d.items || [];
+    const curLoc = docState.catalog.find(x => x.id === docState.selectedLocId);
+    const isAtRoot = curLoc && curLoc.path.toLowerCase() === path.toLowerCase();
+    document.getElementById('btnDocUp').classList.toggle('hidden', !docState.parentPath || isAtRoot);
+    renderDocEntries();
+  } catch (e) {
+    host.innerHTML = `<div style="padding:18px;text-align:center;color:var(--err);font-size:0.78rem;">${esc(e.message)}</div>`;
+  }
+}
+function renderDocEntries() {
+  const q = (document.getElementById('docSearchInput').value || '').trim().toLowerCase();
+  const host = document.getElementById('docEntryList');
+  const items = docState.entries.filter(it => !q || it.display_name.toLowerCase().includes(q) || it.name.toLowerCase().includes(q));
+  if (!items.length) {
+    host.innerHTML = `<div style="padding:22px;text-align:center;color:var(--fg-3);font-size:0.79rem;">该目录暂时没有文件资料（双击左侧或点右上角「打开位置」可查看完整文件夹）</div>`;
+    return;
+  }
+  host.innerHTML = items.map(it => {
+    const pJson = JSON.stringify(it.path).replace(/"/g, '&quot;');
+    const actionBtn = it.is_dir
+      ? `<button class="btn btn-sm" style="padding:3px 8px;font-size:0.71rem;" onclick="event.stopPropagation(); loadDocDirectory(${pJson})">进入</button>`
+      : `<button class="btn btn-sm" style="padding:3px 8px;font-size:0.71rem;" onclick="event.stopPropagation(); revealPath(${pJson}, 'docFb')">定位</button>`;
+    return `
+      <div class="doc-entry" title="双击直接打开对应资源管理器位置&#10;${esc(it.path)}" ondblclick="revealPath(${pJson}, 'docFb')">
+        <div class="doc-entry-left">
+          <span class="doc-entry-ico${it.is_dir ? ' folder' : ''}">${entryIconSvg(it.file_kind)}</span>
+          <span class="doc-entry-name">${esc(it.display_name)}</span>
+        </div>
+        <div class="doc-entry-right">
+          <span class="doc-entry-meta">${esc(it.size_label)}</span>
+          <span class="doc-entry-meta">${esc(it.modified_label)}</span>
+          ${actionBtn}
+        </div>
+      </div>`;
+  }).join('');
+}
+function docGoUp() {
+  if (docState.parentPath) loadDocDirectory(docState.parentPath);
+}
+function docRevealCurrent() {
+  if (docState.currentPath) revealPath(docState.currentPath, 'docFb');
+}
+async function docCopyCurrentPath() {
+  if (!docState.currentPath) return;
+  try {
+    await api('/api/clipboard/copy', 'POST', { text: docState.currentPath });
+    showFb('已复制文件夹路径', 'docFb');
+  } catch (e) {}
 }
 async function openUninstall() {
   try { await api('/api/app/open-uninstall', 'POST'); } catch (e) {}
