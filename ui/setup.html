@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>安装 Antigravity AI 助手</title>
+<style>
+:root, [data-theme="dark"] {
+  --bg: #131416;
+  --card: #1C1E22;
+  --card-2: #22252B;
+  --input-bg: #141619;
+  --border: rgba(255, 255, 255, 0.085);
+  --border-strong: rgba(255, 255, 255, 0.15);
+  --fg: #ECEEF2;
+  --fg-2: #9CA3AF;
+  --primary: #FFFFFF;
+  --primary-fg: #131416;
+  --primary-hover: #E5E7EB;
+  --accent: #4C8EFF;
+  --accent-soft: rgba(76, 142, 255, 0.14);
+  --ok: #34D399;
+  --ok-soft: rgba(52, 211, 153, 0.13);
+  --err: #F87171;
+  --err-soft: rgba(248, 113, 113, 0.13);
+  --shadow: 0 16px 44px rgba(0, 0, 0, 0.48);
+  --glow: radial-gradient(80% 54% at 50% -12%, rgba(49,134,255,0.20) 0%, rgba(0,185,92,0.07) 40%, rgba(252,65,61,0.03) 68%, transparent 100%);
+}
+[data-theme="light"] {
+  --bg: #FFFFFF;
+  --card: #FFFFFF;
+  --card-2: #F6F7F9;
+  --input-bg: #F6F7F9;
+  --border: rgba(15, 23, 42, 0.09);
+  --border-strong: rgba(15, 23, 42, 0.16);
+  --fg: #181A1F;
+  --fg-2: #5B6270;
+  --primary: #181A1F;
+  --primary-fg: #FFFFFF;
+  --primary-hover: #2C303A;
+  --accent: #1A73E8;
+  --accent-soft: rgba(26, 115, 232, 0.10);
+  --ok: #0F9D58;
+  --ok-soft: rgba(15, 157, 88, 0.10);
+  --err: #D93025;
+  --err-soft: rgba(217, 48, 37, 0.10);
+  --shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
+  --glow: radial-gradient(80% 54% at 50% -12%, rgba(49,134,255,0.12) 0%, rgba(0,185,92,0.05) 40%, transparent 100%);
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  min-height: 100vh;
+  background: var(--bg);
+  background-image: var(--glow);
+  color: var(--fg);
+  font-family: 'Inter', 'Segoe UI Variable Display', 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif;
+  font-size: 13.5px;
+  line-height: 1.5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 20px;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+.top-bar {
+  position: fixed; top: 14px; right: 16px;
+}
+.theme-pill {
+  padding: 5px 11px; border-radius: 999px; border: 1px solid var(--border);
+  background: var(--card); color: var(--fg-2); font-size: 12px; cursor: pointer;
+}
+.wrap { width: 100%; max-width: 540px; }
+.header { text-align: center; margin-bottom: 20px; }
+.logo { width: 46px; height: 46px; margin-bottom: 10px; filter: drop-shadow(0 6px 16px rgba(49,134,255,0.28)); }
+.title { font-size: 23px; font-weight: 650; letter-spacing: -0.025em; }
+.sub { font-size: 13px; color: var(--fg-2); margin-top: 5px; }
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--border-strong);
+  border-radius: 20px;
+  box-shadow: var(--shadow);
+  padding: 22px;
+}
+.section-label { font-size: 12px; font-weight: 600; color: var(--fg-2); margin-bottom: 8px; }
+.drive-list { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 12px; }
+.drive-chip {
+  padding: 6px 11px; border-radius: 999px; border: 1px solid var(--border);
+  background: var(--card-2); color: var(--fg-2); font-size: 12px; cursor: pointer; transition: all .14s;
+}
+.drive-chip:hover { color: var(--fg); border-color: var(--border-strong); }
+.drive-chip.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+
+.path-row { display: flex; gap: 8px; }
+.text-input {
+  flex: 1; padding: 9.5px 12px; border-radius: 11px;
+  border: 1px solid var(--border-strong); background: var(--input-bg);
+  color: var(--fg); font-size: 13px; outline: none; user-select: text;
+}
+.text-input:focus { border-color: var(--accent); }
+.btn {
+  padding: 9.5px 14px; border-radius: 11px; border: 1px solid var(--border-strong);
+  background: var(--card-2); color: var(--fg); font-size: 13px; font-weight: 550; cursor: pointer;
+}
+.btn:hover { border-color: var(--accent); }
+.btn-primary {
+  width: 100%; padding: 13px; border-radius: 13px; border: none;
+  background: var(--primary); color: var(--primary-fg);
+  font-size: 14.5px; font-weight: 650; cursor: pointer; margin-top: 16px;
+  transition: background .15s, transform .12s;
+}
+.btn-primary:hover { background: var(--primary-hover); }
+.btn-primary:active { transform: scale(0.99); }
+.btn-primary:disabled { opacity: 0.55; cursor: not-allowed; }
+
+.iso-note {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  background: var(--ok-soft);
+  border: 1px solid rgba(52, 211, 153, 0.24);
+  font-size: 12px;
+  color: var(--ok);
+}
+.upgrade-note {
+  margin-bottom: 14px;
+  padding: 11px 13px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  border: 1px solid rgba(76, 142, 255, 0.30);
+  font-size: 12.5px;
+  color: var(--fg);
+  line-height: 1.5;
+}
+.upgrade-note strong { color: var(--accent); display: block; margin-bottom: 2px; }
+.iso-path {
+  font-family: ui-monospace, monospace;
+  color: var(--fg);
+  margin-top: 3px;
+  word-break: break-all;
+}
+.badges {
+  display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px;
+}
+.badge {
+  font-size: 11.5px; padding: 4px 10px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--card-2); color: var(--fg-2);
+}
+.badge.ok { color: var(--ok); border-color: rgba(52,211,153,0.28); background: var(--ok-soft); }
+
+.err-box {
+  margin-top: 12px; padding: 10px 12px; border-radius: 11px;
+  background: var(--err-soft); border: 1px solid rgba(248,113,113,0.30);
+  color: var(--err); font-size: 12.5px;
+}
+.prog-wrap { margin-top: 16px; }
+.prog-head { display: flex; justify-content: space-between; font-size: 13px; font-weight: 600; margin-bottom: 8px; }
+.prog-track { height: 7px; border-radius: 99px; background: var(--card-2); overflow: hidden; }
+.prog-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #FC413D, #FFE432, #00B95C, #3186FF); transition: width .25s ease; }
+.prog-detail { font-size: 12px; color: var(--fg-2); margin-top: 7px; }
+.hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="top-bar"><button class="theme-pill" id="themeBtn" onclick="toggleTheme()">浅色模式</button></div>
+
+<div class="wrap">
+  <div class="header">
+    <svg class="logo" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="ag-su-1" x1="5" y1="26" x2="27" y2="7" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#FC413D"/><stop offset="34%" stop-color="#FFE432"/>
+          <stop offset="66%" stop-color="#00B95C"/><stop offset="100%" stop-color="#3186FF"/>
+        </linearGradient>
+        <radialGradient id="ag-su-2" cx="25" cy="24" r="14" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#3186FF" stop-opacity="0.95"/><stop offset="55%" stop-color="#3186FF" stop-opacity="0.35"/><stop offset="100%" stop-color="#3186FF" stop-opacity="0"/>
+        </radialGradient>
+      </defs>
+      <path d="M5.4 25.4 C4.5 24.4 5.0 22.3 6.2 19.6 L11.5 8.9 C13.2 5.4 18.8 5.4 20.5 8.9 L25.8 19.6 C27.0 22.3 27.5 24.4 26.6 25.4 C25.6 26.5 23.4 25.9 21.8 23.9 L19.1 20.2 C17.5 18.0 14.5 18.0 12.9 20.2 L10.2 23.9 C8.6 25.9 6.4 26.5 5.4 25.4 Z" fill="url(#ag-su-1)"/>
+      <path d="M5.4 25.4 C4.5 24.4 5.0 22.3 6.2 19.6 L11.5 8.9 C13.2 5.4 18.8 5.4 20.5 8.9 L25.8 19.6 C27.0 22.3 27.5 24.4 26.6 25.4 C25.6 26.5 23.4 25.9 21.8 23.9 L19.1 20.2 C17.5 18.0 14.5 18.0 12.9 20.2 L10.2 23.9 C8.6 25.9 6.4 26.5 5.4 25.4 Z" fill="url(#ag-su-2)"/>
+    </svg>
+    <div class="title" id="setupTitle">安装 Antigravity AI 助手</div>
+    <div class="sub" id="setupSub">选好存放位置，一键自动装好加速内核、规则分流与 Google Antigravity</div>
+  </div>
+
+  <!-- Step 1: Pick folder -->
+  <div class="card" id="stepConfig">
+    <div class="upgrade-note hidden" id="upgradeBanner">
+      <strong>检测到本机已安装旧版，将自动覆盖升级并保留配置</strong>
+      <span>本次升级会自动退出旧版进程、替换最新程序，并完整保留您的订阅、分流规则、Google 登录态与「我的AI工作区」文件。</span>
+    </div>
+
+    <div class="section-label">选择安装位置（系统将自动创建独立子目录，绝不弄乱现有文件夹）</div>
+    <div class="drive-list" id="driveList"></div>
+
+    <div class="path-row">
+      <input class="text-input" id="dirInput" placeholder="请选择文件夹..." oninput="updateIsoPreview()">
+      <button class="btn" onclick="pickFolder()">选择文件夹...</button>
+    </div>
+
+    <div class="iso-note">
+      <div>实际隔离安装目录（卸载时也仅清理此目录内部）：</div>
+      <div class="iso-path" id="isoPreview">--</div>
+    </div>
+
+    <div id="manualSubWrap" class="hidden" style="margin-top:14px;">
+      <div class="section-label">Clash 订阅链接（此安装包未预设订阅，请填入）</div>
+      <input class="text-input" id="subInput" style="width:100%;" placeholder="粘贴 https://... 订阅地址">
+    </div>
+
+    <div class="badges" id="capBadges"></div>
+    <div class="err-box hidden" id="errBox"></div>
+
+    <button class="btn-primary" id="btnStartInstall" onclick="startInstall()">一键开始安装</button>
+  </div>
+
+  <!-- Step 2: Installing -->
+  <div class="card hidden" id="stepProgress">
+    <div style="font-size:16px;font-weight:650;margin-bottom:4px;">正在为您全自动配置，请稍候...</div>
+    <div class="sub" style="text-align:left;">无需任何手动干预，完成后会自动创建桌面图标与安全卸载项。</div>
+    <div class="prog-wrap">
+      <div class="prog-head">
+        <span id="pStage">准备中...</span>
+        <span id="pPct">5%</span>
+      </div>
+      <div class="prog-track"><div class="prog-fill" id="pFill" style="width:5%"></div></div>
+      <div class="prog-detail" id="pDetail"></div>
+    </div>
+  </div>
+
+  <!-- Step 3: Done -->
+  <div class="card hidden" id="stepDone" style="text-align:center;">
+    <div style="display:flex;justify-content:center;margin-bottom:10px;">
+      <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="var(--ok)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="8.5 12.5 11 15 16 9.5"/></svg>
+    </div>
+    <div style="font-size:18px;font-weight:650;" id="doneTitle">全部安装完成</div>
+    <div class="sub" id="donePath" style="margin-top:6px;"></div>
+    <div class="sub" id="doneHint" style="margin-top:8px;">桌面已创建快捷方式。以后每次想用 Antigravity 或 Gemini，双击桌面图标即可。</div>
+    <button class="btn-primary" onclick="launchInstalled()">立即启动 Antigravity AI 助手</button>
+  </div>
+</div>
+
+<script>
+const TOKEN = "__EASY2AGY_TOKEN__";
+let installedDir = '';
+let pollTimer = null;
+
+function applyTheme(t) {
+  document.documentElement.setAttribute('data-theme', t);
+  localStorage.setItem('easy2agy_theme', t);
+  document.getElementById('themeBtn').textContent = t === 'dark' ? '浅色模式' : '深色模式';
+}
+function toggleTheme() {
+  applyTheme((document.documentElement.getAttribute('data-theme') || 'dark') === 'dark' ? 'light' : 'dark');
+}
+applyTheme(localStorage.getItem('easy2agy_theme') || 'dark');
+
+async function api(path, method = 'GET', body = null) {
+  const opts = { method, headers: { 'X-Easy2AGY-Token': TOKEN } };
+  if (body !== null) {
+    opts.headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify(body);
+  }
+  const r = await fetch(path, opts);
+  const j = await r.json();
+  if (!j.ok) throw new Error(j.message || '操作失败');
+  return j.data;
+}
+
+function normalizeIso(p) {
+  const s = (p || '').trim().replace(/[\\/]+$/, '');
+  if (!s) return '--';
+  const sep = s.includes('/') && !s.includes('\\') ? '/' : '\\';
+  const parts = s.split(/[\\/]/);
+  const last = (parts[parts.length - 1] || '').toLowerCase();
+  if (last === 'easy2agy_app') return s;
+  return s + sep + 'Easy2AGY_App';
+}
+let isUpgradeMode = false;
+let checkDirTimer = null;
+
+function applyUpgradeUi(flag) {
+  isUpgradeMode = !!flag;
+  document.getElementById('upgradeBanner').classList.toggle('hidden', !isUpgradeMode);
+  document.getElementById('btnStartInstall').textContent = isUpgradeMode
+    ? '一键覆盖升级（保留配置）'
+    : '一键开始安装';
+}
+
+function updateIsoPreview() {
+  const val = document.getElementById('dirInput').value;
+  document.getElementById('isoPreview').textContent = normalizeIso(val);
+  clearTimeout(checkDirTimer);
+  checkDirTimer = setTimeout(async () => {
+    try {
+      const r = await api('/api/setup/check-dir', 'POST', { path: val });
+      applyUpgradeUi(r.is_existing_install);
+    } catch (e) {}
+  }, 180);
+}
+
+async function bootstrap() {
+  try {
+    const d = await api('/api/setup/bootstrap');
+    const verSuffix = d.app_version ? ' v' + d.app_version : '';
+    document.getElementById('setupTitle').textContent = (d.existing_install_dir ? '更新 ' : '安装 ') + (d.app_title || 'Antigravity AI 助手') + verSuffix;
+    if (d.greeting) document.getElementById('setupSub').textContent = d.greeting;
+    if (!d.has_preset && !d.existing_install_dir) document.getElementById('manualSubWrap').classList.remove('hidden');
+
+    const badges = [];
+    if (d.has_preset) badges.push('<span class="badge ok">已内置家人专属订阅</span>');
+    if (d.has_embedded_mihomo) badges.push('<span class="badge ok">已内嵌离线加速内核</span>');
+    if (d.existing_install_dir) badges.push('<span class="badge ok">检测到旧版 · 覆盖升级保留配置</span>');
+    badges.push('<span class="badge">自动隔离目录 · 安全可卸载</span>');
+    document.getElementById('capBadges').innerHTML = badges.join('');
+
+    const list = document.getElementById('driveList');
+    const drives = d.drives || [];
+    list.innerHTML = drives.map((dr, i) => `
+      <button class="drive-chip${!d.existing_install_dir && dr.recommended ? ' active' : ''}" data-path="${dr.suggested_path.replace(/"/g, '&quot;')}" onclick="pickDrive(this)">
+        ${dr.letter} · 剩余 ${dr.free_gb.toFixed(0)} GB${dr.recommended ? '（推荐）' : ''}
+      </button>`).join('');
+
+    if (d.existing_install_dir) {
+      document.getElementById('dirInput').value = d.existing_install_dir;
+      document.getElementById('isoPreview').textContent = normalizeIso(d.existing_install_dir);
+      applyUpgradeUi(true);
+    } else {
+      const rec = drives.find(x => x.recommended) || drives[0];
+      if (rec) {
+        document.getElementById('dirInput').value = rec.suggested_path;
+        updateIsoPreview();
+      }
+    }
+  } catch (e) { showErr(e.message); }
+}
+
+function pickDrive(btn) {
+  document.querySelectorAll('.drive-chip').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  document.getElementById('dirInput').value = btn.dataset.path;
+  updateIsoPreview();
+}
+
+async function pickFolder() {
+  try {
+    const res = await api('/api/setup/pick-folder', 'POST', { path: document.getElementById('dirInput').value });
+    document.getElementById('dirInput').value = res.final_path;
+    document.querySelectorAll('.drive-chip').forEach(b => b.classList.remove('active'));
+    updateIsoPreview();
+    hideErr();
+  } catch (e) { if (!e.message.includes('未选择')) showErr(e.message); }
+}
+
+function showErr(msg) {
+  const el = document.getElementById('errBox');
+  el.textContent = msg;
+  el.classList.remove('hidden');
+}
+function hideErr() { document.getElementById('errBox').classList.add('hidden'); }
+
+async function pollProgress() {
+  try {
+    const p = await api('/api/setup/progress');
+    if (p && p.stage) {
+      document.getElementById('pStage').textContent = p.stage;
+      document.getElementById('pPct').textContent = (p.percent || 0) + '%';
+      document.getElementById('pFill').style.width = (p.percent || 0) + '%';
+      document.getElementById('pDetail').textContent = p.detail || '';
+    }
+  } catch (e) {}
+}
+
+async function startInstall() {
+  const picked = document.getElementById('dirInput').value.trim();
+  const sub = document.getElementById('subInput').value.trim();
+  if (!picked) { showErr('请先选择一个安装文件夹'); return; }
+  hideErr();
+  document.getElementById('stepConfig').classList.add('hidden');
+  document.getElementById('stepProgress').classList.remove('hidden');
+  pollTimer = setInterval(pollProgress, 450);
+
+  try {
+    const res = await api('/api/setup/install', 'POST', {
+      picked_dir: picked,
+      subscription_url: sub || null
+    });
+    clearInterval(pollTimer);
+    installedDir = res.install_dir;
+    document.getElementById('stepProgress').classList.add('hidden');
+    document.getElementById('stepDone').classList.remove('hidden');
+    document.getElementById('doneTitle').textContent = res.upgraded ? '覆盖升级完成（原有配置已保留）' : '全部安装完成';
+    document.getElementById('donePath').textContent = '安装位置：' + installedDir;
+    document.getElementById('doneHint').textContent = res.upgraded
+      ? '您的订阅、路由、登录态与「我的AI工作区」文件已完整保留，立即启动即可体验新版。'
+      : '桌面已创建快捷方式。以后每次想用 Antigravity 或 Gemini，双击桌面图标即可。';
+  } catch (e) {
+    clearInterval(pollTimer);
+    document.getElementById('stepProgress').classList.add('hidden');
+    document.getElementById('stepConfig').classList.remove('hidden');
+    showErr(e.message);
+  }
+}
+
+async function launchInstalled() {
+  try { await api('/api/setup/launch-installed', 'POST', { install_dir: installedDir }); }
+  catch (e) { showErr(e.message); }
+}
+
+bootstrap();
+</script>
+</body>
+</html>

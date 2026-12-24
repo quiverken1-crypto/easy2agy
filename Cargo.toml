@@ -1,0 +1,76 @@
+[package]
+name = "easy2agy"
+version = "3.0.0-beta.3"
+edition = "2021"
+description = "Easy2AGY v3 Beta - Google Antigravity + Gemini + NotebookLM + Clash 家庭全自动 AI 工作台"
+
+[lib]
+name = "easy2agy"
+path = "src/lib.rs"
+
+[[bin]]
+name = "Easy2AGY"
+path = "src/bin/easy2agy.rs"
+
+[[bin]]
+name = "Easy2AGY-Setup"
+path = "src/bin/setup.rs"
+
+[[bin]]
+name = "Easy2AGY-Packer"
+path = "src/bin/packer.rs"
+
+[dependencies]
+# Async runtime & HTTP server/client
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "fs", "io-util"] }
+axum = { version = "0.7", features = ["json"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "gzip", "deflate"] }
+futures-util = "0.3"
+
+# Serialization & config
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+base64 = "0.22"
+regex = "1"
+chrono = { version = "0.4", features = ["serde"] }
+rand = "0.8"
+anyhow = "1"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+url = "2"
+sha2 = "0.10"
+
+# Native GUI, WebView2/WKWebView, Folder Picker, Tray
+tao = "0.30"
+wry = "0.47"
+tray-icon = "0.19"
+rfd = "0.15"
+dirs = "5"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.52"
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Networking_WinInet",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_SystemInformation",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Shell",
+] }
+
+[target.'cfg(windows)'.build-dependencies]
+winres = "0.1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

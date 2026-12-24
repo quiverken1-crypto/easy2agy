@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Easy2AGY 家人专属安装包生成器</title>
+<style>
+:root, [data-theme="dark"] {
+  --bg: #131416; --card: #1C1E22; --card-2: #22252B; --input-bg: #141619;
+  --border: rgba(255,255,255,0.085); --border-strong: rgba(255,255,255,0.15);
+  --fg: #ECEEF2; --fg-2: #9CA3AF;
+  --primary: #FFFFFF; --primary-fg: #131416; --primary-hover: #E5E7EB;
+  --accent: #4C8EFF; --accent-soft: rgba(76,142,255,0.14);
+  --ok: #34D399; --ok-soft: rgba(52,211,153,0.13);
+  --warn: #FBBF24; --warn-soft: rgba(251,191,36,0.13);
+  --err: #F87171; --err-soft: rgba(248,113,113,0.13);
+  --glow: radial-gradient(76% 42% at 50% -10%, rgba(49,134,255,0.17) 0%, rgba(0,185,92,0.05) 40%, transparent 100%);
+}
+[data-theme="light"] {
+  --bg: #F6F7F9; --card: #FFFFFF; --card-2: #F1F3F6; --input-bg: #F6F7F9;
+  --border: rgba(15,23,42,0.09); --border-strong: rgba(15,23,42,0.16);
+  --fg: #181A1F; --fg-2: #5B6270;
+  --primary: #181A1F; --primary-fg: #FFFFFF; --primary-hover: #2C303A;
+  --accent: #1A73E8; --accent-soft: rgba(26,115,232,0.10);
+  --ok: #0F9D58; --ok-soft: rgba(15,157,88,0.10);
+  --warn: #B45309; --warn-soft: rgba(245,158,11,0.13);
+  --err: #D93025; --err-soft: rgba(217,48,37,0.10);
+  --glow: none;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  background: var(--bg); background-image: var(--glow); color: var(--fg);
+  font-family: 'Inter', 'Segoe UI Variable Display', 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif;
+  font-size: 13.5px; line-height: 1.5; padding: 22px 26px 32px;
+  -webkit-font-smoothing: antialiased;
+}
+.container { max-width: 700px; margin: 0 auto; }
+.header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; }
+.brand { display: flex; align-items: center; gap: 11px; }
+.title { font-size: 19px; font-weight: 650; letter-spacing: -0.02em; }
+.sub { font-size: 12.5px; color: var(--fg-2); }
+
+.card {
+  background: var(--card); border: 1px solid var(--border);
+  border-radius: 16px; padding: 18px 20px; margin-bottom: 14px;
+}
+.card-title { font-size: 14px; font-weight: 650; margin-bottom: 10px; }
+.field { margin-bottom: 12px; }
+.field:last-child { margin-bottom: 0; }
+.field label { display: block; font-size: 12px; font-weight: 600; color: var(--fg-2); margin-bottom: 5px; }
+.input-row { display: flex; gap: 8px; }
+.text-input, select {
+  width: 100%; padding: 9px 12px; border-radius: 10px;
+  border: 1px solid var(--border-strong); background: var(--input-bg);
+  color: var(--fg); font-size: 13px; outline: none;
+}
+.text-input:focus, select:focus { border-color: var(--accent); }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+.btn {
+  padding: 8.5px 14px; border-radius: 10px; border: 1px solid var(--border-strong);
+  background: var(--card-2); color: var(--fg); font-size: 12.5px; font-weight: 600;
+  cursor: pointer; white-space: nowrap;
+}
+.btn:hover { border-color: var(--accent); }
+.btn-primary {
+  width: 100%; padding: 13px; border-radius: 13px; border: none;
+  background: var(--primary); color: var(--primary-fg);
+  font-size: 14.5px; font-weight: 650; cursor: pointer;
+}
+.btn-primary:hover { background: var(--primary-hover); }
+.btn-primary:disabled { opacity: 0.55; cursor: not-allowed; }
+
+.pill-list { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 7px; }
+.chip {
+  padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border);
+  background: var(--card-2); color: var(--fg-2); font-size: 11.5px; cursor: pointer;
+}
+.chip:hover { color: var(--fg); border-color: var(--accent); }
+.status-box {
+  margin-top: 10px; padding: 10px 12px; border-radius: 10px; font-size: 12.5px;
+  border: 1px solid var(--border); background: var(--card-2);
+}
+.status-box.ok { background: var(--ok-soft); border-color: rgba(52,211,153,0.30); color: var(--ok); }
+.status-box.err { background: var(--err-soft); border-color: rgba(248,113,113,0.30); color: var(--err); }
+.status-box.warn { background: var(--warn-soft); border-color: rgba(251,191,36,0.30); color: var(--warn); }
+.check-row { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; margin-bottom: 10px; }
+.prog-track { height: 6px; border-radius: 99px; background: var(--card-2); overflow: hidden; margin-top: 8px; }
+.prog-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #FC413D, #FFE432, #00B95C, #3186FF); transition: width .25s; }
+.hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="header">
+    <div class="brand">
+      <svg width="32" height="32" viewBox="0 0 32 32" fill="none">
+        <defs>
+          <linearGradient id="ag-pk" x1="5" y1="26" x2="27" y2="7" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#FC413D"/><stop offset="34%" stop-color="#FFE432"/>
+            <stop offset="66%" stop-color="#00B95C"/><stop offset="100%" stop-color="#3186FF"/>
+          </linearGradient>
+        </defs>
+        <path d="M5.4 25.4 C4.5 24.4 5.0 22.3 6.2 19.6 L11.5 8.9 C13.2 5.4 18.8 5.4 20.5 8.9 L25.8 19.6 C27.0 22.3 27.5 24.4 26.6 25.4 C25.6 26.5 23.4 25.9 21.8 23.9 L19.1 20.2 C17.5 18.0 14.5 18.0 12.9 20.2 L10.2 23.9 C8.6 25.9 6.4 26.5 5.4 25.4 Z" fill="url(#ag-pk)"/>
+      </svg>
+      <div>
+        <div class="title">制作家人专属安装包</div>
+        <div class="sub">把您的 Clash 订阅与离线内核封装进单个安装 EXE，家人双击选文件夹即可装好</div>
+      </div>
+    </div>
+    <button class="btn" id="themeBtn" onclick="toggleTheme()">浅色模式</button>
+  </div>
+
+  <div class="status-box warn hidden" id="kitWarn"></div>
+
+  <div class="card">
+    <div class="card-title">1. Clash 订阅与分流预设</div>
+    <div class="field">
+      <label>主 Clash 订阅链接（必填，加密内嵌在安装包里）</label>
+      <div class="input-row">
+        <input class="text-input" id="subUrl" placeholder="粘贴您的机场 Clash 订阅链接 https://...">
+        <button class="btn" id="btnTest" onclick="testSub()">在线测试</button>
+      </div>
+      <div class="status-box hidden" id="testBox"></div>
+    </div>
+
+    <div class="grid2">
+      <div class="field">
+        <label>备用订阅链接（可选）</label>
+        <input class="text-input" id="backupSub" placeholder="主订阅失效时自动切换">
+      </div>
+      <div class="field">
+        <label>默认分流规则</label>
+        <select id="routingMode">
+          <option value="rule_social" selected>规则代理 · AI + 外网社媒（推荐）</option>
+          <option value="smart_ai_only">专注 AI 分流（仅 Antigravity/Gemini）</option>
+          <option value="global_overseas">全局海外代理</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="grid2">
+      <div class="field">
+        <label>GitHub 同步更新仓库（推荐，以后发 Release 自动推送给家人）</label>
+        <input class="text-input" id="githubRepo" value="quiverken1-crypto/easy2agy" placeholder="例如 quiverken1-crypto/easy2agy">
+      </div>
+      <div class="field">
+        <label>远程订阅配置 JSON 地址（可选，以后换订阅不用重发 EXE）</label>
+        <input class="text-input" id="remoteCfg" placeholder="例如 GitHub Raw / R2 JSON 地址">
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-title">2. 家人端显示与离线加速内核</div>
+    <div class="grid2">
+      <div class="field">
+        <label>助手标题</label>
+        <input class="text-input" id="appTitle" value="Antigravity AI 助手">
+      </div>
+      <div class="field">
+        <label>首页欢迎语</label>
+        <input class="text-input" id="greeting" value="一键连好高速线路，随时打开 Antigravity 桌面端或网页版 Gemini。">
+      </div>
+    </div>
+
+    <label class="check-row">
+      <input type="checkbox" id="embedMihomo" checked onchange="toggleMihomoRow()">
+      <span><b>内嵌离线 Mihomo 加速内核（强烈推荐）</b> — 家人电脑即使不能直连 GitHub 也能 100% 安装成功</span>
+    </label>
+
+    <div class="field" id="mihomoRow">
+      <label>本地 Mihomo 内核文件（留空则打包时自动下载官方最新版；也可点选本机已检测到的内核）</label>
+      <div class="input-row">
+        <input class="text-input" id="mihomoPath" placeholder="留空自动下载官方 Mihomo，或选择本机 verge-mihomo.exe">
+        <button class="btn" onclick="pickMihomo()">浏览...</button>
+      </div>
+      <div class="pill-list" id="detectedMihomo"></div>
+    </div>
+
+    <div class="field">
+      <label>输出单文件安装包路径</label>
+      <div class="input-row">
+        <input class="text-input" id="outPath">
+        <button class="btn" onclick="pickOutput()">另存为...</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="status-box hidden" id="progBox">
+    <div style="display:flex;justify-content:space-between;font-weight:600;"><span id="pStage">正在打包...</span><span id="pPct">0%</span></div>
+    <div class="prog-track"><div class="prog-fill" id="pFill"></div></div>
+    <div style="font-size:12px;color:var(--fg-2);margin-top:5px;" id="pDetail"></div>
+  </div>
+
+  <div class="status-box hidden" id="resultBox"></div>
+
+  <button class="btn-primary" id="btnBuild" onclick="buildInstaller()">一键生成家人专属安装 EXE</button>
+</div>
+
+<script>
+const TOKEN = "__EASY2AGY_TOKEN__";
+let pollT = null;
+
+function applyTheme(t) {
+  document.documentElement.setAttribute('data-theme', t);
+  localStorage.setItem('easy2agy_theme', t);
+  document.getElementById('themeBtn').textContent = t === 'dark' ? '浅色模式' : '深色模式';
+}
+function toggleTheme() {
+  applyTheme((document.documentElement.getAttribute('data-theme') || 'dark') === 'dark' ? 'light' : 'dark');
+}
+applyTheme(localStorage.getItem('easy2agy_theme') || 'dark');
+
+async function api(path, method = 'GET', body = null) {
+  const opts = { method, headers: { 'X-Easy2AGY-Token': TOKEN } };
+  if (body !== null) {
+    opts.headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify(body);
+  }
+  const r = await fetch(path, opts);
+  const j = await r.json();
+  if (!j.ok) throw new Error(j.message || '操作失败');
+  return j;
+}
+
+function toggleMihomoRow() {
+  document.getElementById('mihomoRow').classList.toggle('hidden', !document.getElementById('embedMihomo').checked);
+}
+
+async function init() {
+  try {
+    const j = await api('/api/packer/bootstrap');
+    const d = j.data;
+    document.getElementById('outPath').value = d.default_output || '';
+    if (!d.setup_exe_ok || !d.app_exe_ok) {
+      const w = document.getElementById('kitWarn');
+      w.textContent = '提示：同目录下缺少 Easy2AGY-Setup.exe 或 Easy2AGY.exe，请先双击「构建全部程序.bat」编译后再打包。';
+      w.classList.remove('hidden');
+    }
+    const list = d.local_mihomo || [];
+    const host = document.getElementById('detectedMihomo');
+    host.innerHTML = list.map(p => `<button class="chip" onclick="document.getElementById('mihomoPath').value=${JSON.stringify(p).replace(/"/g,'&quot;')}">使用本机内核：${p}</button>`).join('');
+    if (list.length > 0 && !document.getElementById('mihomoPath').value) {
+      document.getElementById('mihomoPath').value = list[0];
+    }
+  } catch (e) {}
+}
+
+async function testSub() {
+  const url = document.getElementById('subUrl').value.trim();
+  const box = document.getElementById('testBox');
+  if (!url) { box.className = 'status-box err'; box.textContent = '请先粘贴 Clash 订阅链接'; return; }
+  const btn = document.getElementById('btnTest');
+  btn.disabled = true;
+  box.className = 'status-box';
+  box.textContent = '正在拉取并解析订阅节点...';
+  try {
+    const j = await api('/api/packer/test-sub', 'POST', { url });
+    box.className = 'status-box ok';
+    box.textContent = j.message || '验证通过！';
+  } catch (e) {
+    box.className = 'status-box err';
+    box.textContent = '验证失败：' + e.message;
+  } finally { btn.disabled = false; }
+}
+
+async function pickMihomo() {
+  try {
+    const j = await api('/api/packer/pick-mihomo', 'POST');
+    document.getElementById('mihomoPath').value = j.data;
+  } catch (e) {}
+}
+
+async function pickOutput() {
+  try {
+    const j = await api('/api/packer/pick-output', 'POST', { default_name: '安装_Antigravity助手.exe' });
+    document.getElementById('outPath').value = j.data;
+  } catch (e) {}
+}
+
+async function pollProg() {
+  try {
+    const j = await api('/api/packer/progress');
+    const p = j.data;
+    if (p && p.active) {
+      document.getElementById('progBox').classList.remove('hidden');
+      document.getElementById('pStage').textContent = p.stage || '打包中...';
+      document.getElementById('pPct').textContent = (p.percent || 0) + '%';
+      document.getElementById('pFill').style.width = (p.percent || 0) + '%';
+      document.getElementById('pDetail').textContent = p.detail || '';
+    }
+  } catch (e) {}
+}
+
+async function buildInstaller() {
+  const sub = document.getElementById('subUrl').value.trim();
+  const resBox = document.getElementById('resultBox');
+  if (!sub) {
+    resBox.className = 'status-box err';
+    resBox.textContent = '请先填入您的主 Clash 订阅链接';
+    return;
+  }
+  const btn = document.getElementById('btnBuild');
+  btn.disabled = true;
+  btn.textContent = '正在合成单文件安装包...';
+  resBox.className = 'status-box hidden';
+  pollT = setInterval(pollProg, 400);
+  try {
+    const j = await api('/api/packer/build', 'POST', {
+      app_title: document.getElementById('appTitle').value.trim(),
+      greeting: document.getElementById('greeting').value.trim(),
+      subscription_url: sub,
+      backup_subscription_url: document.getElementById('backupSub').value.trim() || null,
+      remote_config_url: document.getElementById('remoteCfg').value.trim() || null,
+      github_repo: document.getElementById('githubRepo').value.trim() || null,
+      routing_mode: document.getElementById('routingMode').value,
+      embed_mihomo: document.getElementById('embedMihomo').checked,
+      mihomo_source_path: document.getElementById('mihomoPath').value.trim() || null,
+      output_path: document.getElementById('outPath').value.trim() || null
+    });
+    clearInterval(pollT);
+    document.getElementById('progBox').classList.add('hidden');
+    resBox.className = 'status-box ok';
+    resBox.textContent = (j.message || '生成成功') + ' · 输出路径：' + j.data.output_path;
+  } catch (e) {
+    clearInterval(pollT);
+    document.getElementById('progBox').classList.add('hidden');
+    resBox.className = 'status-box err';
+    resBox.textContent = e.message;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '一键生成家人专属安装 EXE';
+  }
+}
+
+init();
+</script>
+</body>
+</html>

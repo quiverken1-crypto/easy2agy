@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>安全卸载 Antigravity AI 助手</title>
+<style>
+:root, [data-theme="dark"] {
+  --bg: #131416; --card: #1C1E22; --card-2: #22252B;
+  --border: rgba(255,255,255,0.085); --border-strong: rgba(255,255,255,0.15);
+  --fg: #ECEEF2; --fg-2: #9CA3AF;
+  --ok: #34D399; --ok-soft: rgba(52,211,153,0.13);
+  --warn: #FBBF24; --warn-soft: rgba(251,191,36,0.13);
+  --err: #F87171; --err-soft: rgba(248,113,113,0.14);
+  --shadow: 0 16px 40px rgba(0,0,0,0.45);
+}
+[data-theme="light"] {
+  --bg: #FFFFFF; --card: #FFFFFF; --card-2: #F6F7F9;
+  --border: rgba(15,23,42,0.09); --border-strong: rgba(15,23,42,0.16);
+  --fg: #181A1F; --fg-2: #5B6270;
+  --ok: #0F9D58; --ok-soft: rgba(15,157,88,0.10);
+  --warn: #B45309; --warn-soft: rgba(245,158,11,0.13);
+  --err: #D93025; --err-soft: rgba(217,48,37,0.10);
+  --shadow: 0 10px 28px rgba(15,23,42,0.08);
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  min-height: 100vh; background: var(--bg); color: var(--fg);
+  font-family: 'Inter', 'Segoe UI Variable Display', 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif;
+  font-size: 13.5px; line-height: 1.5;
+  display: flex; align-items: center; justify-content: center; padding: 20px;
+}
+.card {
+  width: 100%; max-width: 500px;
+  background: var(--card); border: 1px solid var(--border-strong);
+  border-radius: 18px; box-shadow: var(--shadow); padding: 22px;
+}
+.head { display: flex; align-items: center; gap: 11px; margin-bottom: 14px; }
+.title { font-size: 18px; font-weight: 650; }
+.sub { font-size: 12.5px; color: var(--fg-2); margin-top: 2px; }
+.path-pill {
+  font-family: ui-monospace, monospace; font-size: 12px;
+  padding: 8px 11px; border-radius: 10px;
+  background: var(--card-2); border: 1px solid var(--border);
+  word-break: break-all; margin-bottom: 12px;
+}
+.safe-tag {
+  display: inline-block; font-size: 11.5px; font-weight: 600;
+  padding: 3px 9px; border-radius: 999px; margin-bottom: 10px;
+  background: var(--ok-soft); color: var(--ok);
+}
+.warn-box {
+  padding: 10px 12px; border-radius: 10px; margin-bottom: 12px;
+  background: var(--warn-soft); color: var(--warn); font-size: 12px;
+}
+ul.items { padding-left: 18px; margin-bottom: 14px; color: var(--fg-2); font-size: 12.5px; }
+ul.items li { margin-bottom: 4px; }
+.opt {
+  display: flex; align-items: flex-start; gap: 9px;
+  padding: 10px 12px; border-radius: 11px;
+  background: var(--card-2); border: 1px solid var(--border);
+  margin-bottom: 8px; cursor: pointer; font-size: 12.5px;
+}
+.opt input { margin-top: 3px; }
+.actions { display: flex; gap: 9px; margin-top: 16px; }
+.btn {
+  flex: 1; padding: 10.5px 14px; border-radius: 11px;
+  border: 1px solid var(--border-strong); background: var(--card-2);
+  color: var(--fg); font-size: 13.5px; font-weight: 600; cursor: pointer;
+}
+.btn-danger { background: var(--err); color: #fff; border-color: transparent; }
+.btn-danger:disabled { opacity: 0.55; cursor: not-allowed; }
+.hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="card" id="stepConfirm">
+  <div class="head">
+    <svg width="28" height="28" viewBox="0 0 32 32" fill="none">
+      <defs>
+        <linearGradient id="ag-u" x1="5" y1="26" x2="27" y2="7" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#FC413D"/><stop offset="34%" stop-color="#FFE432"/>
+          <stop offset="66%" stop-color="#00B95C"/><stop offset="100%" stop-color="#3186FF"/>
+        </linearGradient>
+      </defs>
+      <path d="M5.4 25.4 C4.5 24.4 5.0 22.3 6.2 19.6 L11.5 8.9 C13.2 5.4 18.8 5.4 20.5 8.9 L25.8 19.6 C27.0 22.3 27.5 24.4 26.6 25.4 C25.6 26.5 23.4 25.9 21.8 23.9 L19.1 20.2 C17.5 18.0 14.5 18.0 12.9 20.2 L10.2 23.9 C8.6 25.9 6.4 26.5 5.4 25.4 Z" fill="url(#ag-u)"/>
+    </svg>
+    <div>
+      <div class="title">安全卸载 Antigravity AI 助手</div>
+      <div class="sub">严格白名单清理，自动恢复正常网络，绝不误删个人文件</div>
+    </div>
+  </div>
+
+  <div class="safe-tag" id="verifyBadge">正在校验隔离目录...</div>
+  <div class="path-pill" id="installDirText">--</div>
+  <div class="warn-box hidden" id="extWarn"></div>
+
+  <ul class="items" id="removeList"></ul>
+
+  <label class="opt">
+    <input type="checkbox" id="chkAgy" checked>
+    <span><b>同时卸载 Antigravity 客户端</b><br><span style="color:var(--fg-2);">移除本隔离目录内的 Antigravity 程序</span></span>
+  </label>
+  <label class="opt">
+    <input type="checkbox" id="chkWs">
+    <span><b>同时删除「我的AI工作区」</b><br><span style="color:var(--fg-2);" id="wsNote">默认不勾选，为您保留工作区里的文档与图片</span></span>
+  </label>
+
+  <div class="warn-box hidden" id="errBox" style="background:var(--err-soft);color:var(--err);"></div>
+
+  <div class="actions">
+    <button class="btn" onclick="closeWin()">暂不卸载</button>
+    <button class="btn btn-danger" id="btnExec" onclick="execUninstall()">确认安全卸载</button>
+  </div>
+</div>
+
+<div class="card hidden" id="stepResult">
+  <div class="title" style="margin-bottom:8px;">✓ 卸载已完成</div>
+  <div class="sub" id="resSummary" style="margin-bottom:14px;color:var(--fg);"></div>
+  <ul class="items" id="resRemoved"></ul>
+  <div class="warn-box hidden" id="resPreserved" style="background:var(--ok-soft);color:var(--ok);"></div>
+  <div class="actions">
+    <button class="btn" onclick="closeWin()" style="background:var(--fg);color:var(--bg);border-color:transparent;">关闭窗口</button>
+  </div>
+</div>
+
+<script>
+const TOKEN = "__EASY2AGY_TOKEN__";
+document.documentElement.setAttribute('data-theme', localStorage.getItem('easy2agy_theme') || 'dark');
+
+async function api(path, method = 'GET', body = null) {
+  const opts = { method, headers: { 'X-Easy2AGY-Token': TOKEN } };
+  if (body !== null) {
+    opts.headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify(body);
+  }
+  const r = await fetch(path, opts);
+  const j = await r.json();
+  if (!j.ok) throw new Error(j.message || '操作失败');
+  return j.data;
+}
+
+async function loadPlan() {
+  try {
+    const p = await api('/api/uninstall/plan');
+    document.getElementById('installDirText').textContent = p.install_dir;
+    document.getElementById('verifyBadge').textContent = p.is_verified_managed_dir
+      ? '✓ 已校验专属隔离目录（三重防误删保护已启用）'
+      : '安全白名单模式（仅移除本助手已知文件）';
+    document.getElementById('removeList').innerHTML = (p.will_remove_items || []).map(x => `<li>${x}</li>`).join('');
+    if (p.workspace_exists) {
+      document.getElementById('wsNote').textContent = `当前工作区含 ${p.workspace_file_count} 项文件，默认保留不删除`;
+    }
+    if (p.has_external_user_files) {
+      const w = document.getElementById('extWarn');
+      w.textContent = '检测到目录内存在其他个人文件（' + p.external_entries.join('、') + '），卸载时将自动完整保留！';
+      w.classList.remove('hidden');
+    }
+  } catch (e) {
+    const err = document.getElementById('errBox');
+    err.textContent = e.message;
+    err.classList.remove('hidden');
+  }
+}
+
+async function execUninstall() {
+  const btn = document.getElementById('btnExec');
+  btn.disabled = true;
+  btn.textContent = '正在安全清理...';
+  try {
+    const out = await api('/api/uninstall/execute', 'POST', {
+      remove_antigravity: document.getElementById('chkAgy').checked,
+      delete_workspace: document.getElementById('chkWs').checked
+    });
+    document.getElementById('stepConfirm').classList.add('hidden');
+    document.getElementById('stepResult').classList.remove('hidden');
+    document.getElementById('resSummary').textContent = out.summary;
+    document.getElementById('resRemoved').innerHTML = (out.removed_items || []).map(x => `<li>${x}</li>`).join('');
+    if (out.preserved_items && out.preserved_items.length) {
+      const p = document.getElementById('resPreserved');
+      p.textContent = '已为您保留：' + out.preserved_items.join('；');
+      p.classList.remove('hidden');
+    }
+  } catch (e) {
+    const err = document.getElementById('errBox');
+    err.textContent = e.message;
+    err.classList.remove('hidden');
+    btn.disabled = false;
+    btn.textContent = '确认安全卸载';
+  }
+}
+
+async function closeWin() {
+  try { await api('/api/uninstall/close', 'POST'); } catch (e) { window.close(); }
+}
+
+loadPlan();
+</script>
+</body>
+</html>

@@ -1,0 +1,677 @@
+use crate::mihomo::{set_progress, stream_download_to_file, ProgressState};
+#[cfg(target_os = "windows")]
+use crate::win_sys::CREATE_NO_WINDOW;
+use anyhow::{anyhow, bail, Context, Result};
+use regex::Regex;
+use serde::Serialize;
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::RwLock;
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct AntigravityLocalInfo {
+    pub installed: bool,
+    pub exe_path: Option<String>,
+    pub version: Option<String>,
+    pub needs_proxy_upgrade: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct AgyQuotaStatus {
+    pub limit_reached: bool,
+    pub message: Option<String>,
+    pub reset_hint: Option<String>,
+    pub detected_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AntigravityReleaseInfo {
+    pub version: String,
+    pub download_url: String,
+    pub arch: String,
+}
+
+/// Locate installed Google Antigravity App on Windows (x64/ARM64) or macOS (arm64/x64).
+pub fn detect_local_antigravity(
+    preferred_dir: Option<&Path>,
+    install_dir: Option<&Path>,
+) -> AntigravityLocalInfo {
+    #[cfg(target_os = "windows")]
+    {
+        let mut candidates: Vec<PathBuf> = Vec::new();
+        if let Some(d) = preferred_dir {
+            candidates.push(d.join("Antigravity.exe"));
+        }
+        if let Some(root) = install_dir {
+            candidates.push(root.join("antigravity").join("Antigravity.exe"));
+        }
+        if let Some(local) = dirs::data_local_dir() {
+            candidates.push(local.join("Programs").join("antigravity").join("Antigravity.exe"));
+        }
+
+        let (reg_path, reg_ver) = find_antigravity_in_registry();
+        if let Some(rp) = reg_path {
+            candidates.push(rp);
+        }
+
+        for exe in candidates {
+            if exe.exists() {
+                let version = read_exe_file_version(&exe).or_else(|| reg_ver.clone());
+                let needs_proxy_upgrade = version
+                    .as_deref()
+                    .map(|v| compare_semver(v, "2.39.0") < 0)
+                    .unwrap_or(false);
+                return AntigravityLocalInfo {
+                    installed: true,
+                    exe_path: Some(exe.display().to_string()),
+                    version,
+                    needs_proxy_upgrade,
+                };
+            }
+        }
+        AntigravityLocalInfo::default()
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let mut candidates: Vec<PathBuf> = Vec::new();
+        if let Some(d) = preferred_dir {
+            candidates.push(d.join("Antigravity.app"));
+        }
+        if let Some(root) = install_dir {
+            candidates.push(root.join("antigravity").join("Antigravity.app"));
+        }
+        if let Some(home) = dirs::home_dir() {
+            candidates.push(home.join("Applications").join("Antigravity.app"));
+        }
+        candidates.push(PathBuf::from("/Applications/Antigravity.app"));
+
+        for app in candidates {
+            if app.exists() {
+                let version = read_macos_app_version(&app);
+                let needs_proxy_upgrade = version
+                    .as_deref()
+                    .map(|v| compare_semver(v, "2.39.0") < 0)
+                    .unwrap_or(false);
+                return AntigravityLocalInfo {
+                    installed: true,
+                    exe_path: Some(app.display().to_string()),
+                    version,
+                    needs_proxy_upgrade,
+                };
+            }
+        }
+        AntigravityLocalInfo::default()
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn find_antigravity_in_registry() -> (Option<PathBuf>, Option<String>) {
+    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ};
+    use winreg::RegKey;
+    let subkey = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
+    for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+        let hive = RegKey::predef(root);
+        let Ok(uninst) = hive.open_subkey_with_flags(subkey, KEY_READ) else {
+            continue;
+        };
+        for name in uninst.enum_keys().flatten() {
+            let Ok(k) = uninst.open_subkey_with_flags(&name, KEY_READ) else {
+                continue;
+            };
+            let display: String = k.get_value("DisplayName").unwrap_or_default();
+            let dl = display.to_ascii_lowercase();
+            if dl.starts_with("antigravity") && !dl.contains("tools") {
+                let ver: Option<String> = k.get_value("DisplayVersion").ok();
+                let mut found_exe: Option<PathBuf> = None;
+                if let Ok(loc) = k.get_value::<String, _>("InstallLocation") {
+                    let p = PathBuf::from(loc.trim()).join("Antigravity.exe");
+                    if p.exists() {
+                        found_exe = Some(p);
+                    }
+                }
+                if found_exe.is_none() {
+                    if let Ok(ustr) = k.get_value::<String, _>("UninstallString") {
+                        let cleaned = ustr
+                            .trim()
+                            .trim_start_matches('"')
+                            .split('"')
+                            .next()
+                            .unwrap_or("")
+                            .trim();
+                        if let Some(dir) = Path::new(cleaned).parent() {
+                            let p = dir.join("Antigravity.exe");
+                            if p.exists() {
+                                found_exe = Some(p);
+                            }
+                        }
+                    }
+                }
+                if found_exe.is_some() || ver.is_some() {
+                    return (found_exe, ver);
+                }
+            }
+        }
+    }
+    (None, None)
+}
+
+#[cfg(target_os = "windows")]
+fn read_exe_file_version(exe: &Path) -> Option<String> {
+    let escaped = exe.display().to_string().replace('\'', "''");
+    let out = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            &format!("(Get-Item '{}').VersionInfo.FileVersion", escaped),
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    let ver = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if ver.is_empty() { None } else { Some(ver) }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn read_macos_app_version(app_bundle: &Path) -> Option<String> {
+    let plist = app_bundle.join("Contents").join("Info.plist");
+    let out = Command::new("defaults")
+        .args(["read", &plist.display().to_string(), "CFBundleShortVersionString"])
+        .output()
+        .ok()?;
+    let ver = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if ver.is_empty() { None } else { Some(ver) }
+}
+
+/// Compare two dotted version strings like `"2.42.0"` vs `"2.39.0"`.
+pub fn compare_semver(a: &str, b: &str) -> i32 {
+    let pa: Vec<u32> = a
+        .trim_start_matches('v')
+        .split('.')
+        .take(3)
+        .map(|s| s.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().unwrap_or(0))
+        .collect();
+    let pb: Vec<u32> = b
+        .trim_start_matches('v')
+        .split('.')
+        .take(3)
+        .map(|s| s.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().unwrap_or(0))
+        .collect();
+    for i in 0..3 {
+        let va = *pa.get(i).unwrap_or(&0);
+        let vb = *pb.get(i).unwrap_or(&0);
+        if va < vb {
+            return -1;
+        }
+        if va > vb {
+            return 1;
+        }
+    }
+    0
+}
+
+/// Fetch the latest official Antigravity installer URL for Windows (x64/ARM64) or macOS (arm64/x64).
+pub async fn fetch_latest_official_release(proxy_port: Option<u16>) -> Result<AntigravityReleaseInfo> {
+    let is_arm = cfg!(target_arch = "aarch64");
+    let is_mac = cfg!(target_os = "macos");
+
+    let mut builder = reqwest::Client::builder()
+        .user_agent("Easy2AGY/2.1")
+        .timeout(Duration::from_secs(20));
+    if let Some(p) = proxy_port {
+        builder = builder.proxy(reqwest::Proxy::all(format!("http://127.0.0.1:{}", p))?);
+    }
+    let client = builder.build()?;
+
+    let pages = [
+        "https://antigravity.google/download",
+        "https://antigravity.google/docs/getting-started.md",
+    ];
+    let (pattern, arch_label) = match (is_mac, is_arm) {
+        (true, true) => (
+            r#"https://storage\.googleapis\.com/antigravity-public/antigravity-hub/([0-9]+\.[0-9]+\.[0-9]+)[^"'\s<>)]*/darwin-arm/Antigravity\.dmg"#,
+            "macos-arm64",
+        ),
+        (true, false) => (
+            r#"https://storage\.googleapis\.com/antigravity-public/antigravity-hub/([0-9]+\.[0-9]+\.[0-9]+)[^"'\s<>)]*/darwin-x64/Antigravity\.dmg"#,
+            "macos-x64",
+        ),
+        (false, true) => (
+            r#"https://storage\.googleapis\.com/antigravity-public/antigravity-hub/([0-9]+\.[0-9]+\.[0-9]+)[^"'\s<>)]*/windows-arm/Antigravity-arm64\.exe"#,
+            "windows-arm64",
+        ),
+        (false, false) => (
+            r#"https://storage\.googleapis\.com/antigravity-public/antigravity-hub/([0-9]+\.[0-9]+\.[0-9]+)[^"'\s<>)]*/windows-x64/Antigravity-x64\.exe"#,
+            "windows-x64",
+        ),
+    };
+    let re = Regex::new(pattern).unwrap();
+
+    let mut last_err = anyhow!("无法访问官方下载页");
+    for page in pages {
+        match client.get(page).send().await {
+            Ok(resp) if resp.status().is_success() => {
+                let text = resp.text().await.unwrap_or_default();
+                if let Some(caps) = re.captures(&text) {
+                    return Ok(AntigravityReleaseInfo {
+                        version: caps[1].to_string(),
+                        download_url: caps[0].to_string(),
+                        arch: arch_label.to_string(),
+                    });
+                }
+            }
+            Ok(resp) => last_err = anyhow!("官方页面返回 HTTP {}", resp.status()),
+            Err(e) => last_err = anyhow!("连接官方服务器失败: {}", e),
+        }
+    }
+
+    Err(anyhow!(
+        "获取 Antigravity 官方最新版本失败（请先确保加速线路已连接）: {}",
+        last_err
+    ))
+}
+
+/// Download and install official Antigravity App into `<install_dir>/antigravity`.
+pub async fn download_and_install_antigravity(
+    install_dir: &Path,
+    current_exe: &Path,
+    proxy_port: u16,
+    progress: Arc<RwLock<ProgressState>>,
+) -> Result<AntigravityLocalInfo> {
+    let target_dir = install_dir.join("antigravity");
+    let cache_dir = install_dir.join("cache");
+    std::fs::create_dir_all(&cache_dir)?;
+
+    let ext = if cfg!(target_os = "macos") { "dmg" } else { "exe" };
+    let mut installer_path: Option<PathBuf> = None;
+
+    if let Some(exe_dir) = current_exe.parent() {
+        for name in [
+            "Antigravity-x64.exe",
+            "Antigravity-arm64.exe",
+            "Antigravity.dmg",
+            "AntigravitySetup.exe",
+        ] {
+            let p = exe_dir.join(name);
+            if p.exists() && std::fs::metadata(&p).map(|m| m.len() > 20 * 1024 * 1024).unwrap_or(false) {
+                installer_path = Some(p);
+                break;
+            }
+        }
+    }
+
+    if installer_path.is_none() {
+        set_progress(&progress, true, "正在检查 Antigravity 官方最新版", "连接 Google 官方发布源...", 5).await;
+        let release = fetch_latest_official_release(Some(proxy_port)).await?;
+        let cached = cache_dir.join(format!("Antigravity-{}-{}.{}", release.arch, release.version, ext));
+
+        if cached.exists() && std::fs::metadata(&cached).map(|m| m.len() > 20 * 1024 * 1024).unwrap_or(false) {
+            set_progress(&progress, true, "发现已缓存的安装包", &format!("直接使用 Antigravity v{}", release.version), 75).await;
+            installer_path = Some(cached);
+        } else {
+            let part = cached.with_extension(format!("{}.part", ext));
+            let client = reqwest::Client::builder()
+                .user_agent("Easy2AGY/2.1")
+                .proxy(reqwest::Proxy::all(format!("http://127.0.0.1:{}", proxy_port))?)
+                .timeout(Duration::from_secs(600))
+                .build()?;
+
+            set_progress(
+                &progress,
+                true,
+                &format!("正在下载 Antigravity v{}", release.version),
+                "正在通过高速线路从 Google 官方下载...",
+                10,
+            )
+            .await;
+
+            stream_download_to_file(
+                &client,
+                &release.download_url,
+                &part,
+                &progress,
+                &format!("正在下载 Antigravity v{}", release.version),
+                10,
+                80,
+            )
+            .await
+            .context("下载 Antigravity 官方安装包失败，请切换一条线路后重试")?;
+
+            if cached.exists() {
+                let _ = std::fs::remove_file(&cached);
+            }
+            std::fs::rename(&part, &cached)?;
+            installer_path = Some(cached);
+        }
+    }
+
+    let installer = installer_path.unwrap();
+    set_progress(
+        &progress,
+        true,
+        "正在自动安装 Antigravity",
+        &format!("安装位置：{}（约需 15~40 秒，请稍候）", target_dir.display()),
+        86,
+    )
+    .await;
+
+    #[cfg(target_os = "windows")]
+    {
+        let dir_esc = target_dir.display().to_string().replace('\'', "''");
+        let stop_ps = format!(
+            r#"$r = '{dir}'; Get-CimInstance Win32_Process -Filter "Name='Antigravity.exe'" | Where-Object {{ $_.ExecutablePath -and $_.ExecutablePath.StartsWith($r, [System.StringComparison]::OrdinalIgnoreCase) }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}"#,
+            dir = dir_esc
+        );
+        let _ = Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &stop_ps])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+        tokio::time::sleep(Duration::from_millis(600)).await;
+
+        let raw_args = format!("/S /D={}", target_dir.display());
+        let status = tokio::task::spawn_blocking(move || {
+            Command::new(&installer)
+                .raw_arg(&raw_args)
+                .creation_flags(CREATE_NO_WINDOW)
+                .status()
+        })
+        .await??;
+
+        if !status.success() {
+            bail!(
+                "Antigravity 安装程序返回异常退出码（{:?}），可能被杀毒软件拦截或磁盘空间不足。",
+                status.code()
+            );
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        std::fs::create_dir_all(&target_dir)?;
+        let mount_point = cache_dir.join(format!("dmg_mnt_{}", rand::random::<u32>()));
+        std::fs::create_dir_all(&mount_point)?;
+        let inst_c = installer.clone();
+        let mp_c = mount_point.clone();
+        let td_c = target_dir.clone();
+        tokio::task::spawn_blocking(move || -> Result<()> {
+            let attach = Command::new("hdiutil")
+                .args([
+                    "attach",
+                    &inst_c.display().to_string(),
+                    "-nobrowse",
+                    "-quiet",
+                    "-mountpoint",
+                    &mp_c.display().to_string(),
+                ])
+                .status()?;
+            if !attach.success() {
+                bail!("挂载 Antigravity.dmg 失败");
+            }
+            let src_app = mp_c.join("Antigravity.app");
+            let dst_app = td_c.join("Antigravity.app");
+            if dst_app.exists() {
+                let _ = std::fs::remove_dir_all(&dst_app);
+            }
+            let cp = Command::new("ditto")
+                .args([&src_app.display().to_string(), &dst_app.display().to_string()])
+                .status()?;
+            let _ = Command::new("hdiutil")
+                .args(["detach", &mp_c.display().to_string(), "-quiet"])
+                .status();
+            let _ = std::fs::remove_dir_all(&mp_c);
+            if !cp.success() {
+                bail!("复制 Antigravity.app 失败");
+            }
+            Ok(())
+        })
+        .await??;
+    }
+
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    let info = detect_local_antigravity(Some(&target_dir), Some(install_dir));
+    if !info.installed {
+        bail!("安装程序已结束，但未找到 Antigravity 客户端，请检查安全软件拦截或重试。");
+    }
+
+    set_progress(
+        &progress,
+        false,
+        "Antigravity 安装完成",
+        &format!("已就绪（版本 {}）", info.version.as_deref().unwrap_or("最新")),
+        100,
+    )
+    .await;
+    Ok(info)
+}
+
+pub fn ensure_family_workspace(install_dir: &Path, folder_name: &str) -> PathBuf {
+    let clean: String = folder_name
+        .chars()
+        .filter(|c| !matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+        .collect();
+    let name = if clean.trim().is_empty() {
+        "我的AI工作区"
+    } else {
+        clean.trim()
+    };
+    let ws = install_dir.join(name);
+    let _ = std::fs::create_dir_all(&ws);
+    let _ = std::fs::create_dir_all(ws.join("待处理文件"));
+
+    let guide = ws.join("首次使用小贴士.txt");
+    if !guide.exists() {
+        let content = "欢迎使用 Google Antigravity AI 助手！\r\n\r\n1. 每次使用只需点击桌面的「Antigravity AI 助手」，网络加速会自动保持在线。\r\n2. 第一次打开时请用自己的 Google 家庭组账号登录，之后会自动记住。\r\n3. 把文件拖进助手主界面，会自动复制到本工作区的「待处理文件」供 AI 处理。\r\n4. 右下角「帮我操作」悬浮窗可直接语音或文字吩咐 AI 帮你操作。\r\n";
+        let _ = std::fs::write(guide, content);
+    }
+
+    // Non-invasive external workspace instructions for Antigravity (survives official AGY updates!)
+    let agents_md = ws.join("AGENTS.md");
+    let bridge_path = install_dir.join("data").join("bridge.json");
+    let agents_content = format!(
+        r#"# Easy2AGY 家庭工作区协同指引
+
+你正在帮助一位非技术背景的家庭成员使用 Google Antigravity 与 Easy2AGY 助手。请始终遵守：
+
+1. **简洁亲切中文**：用通俗、耐心的简体中文沟通，避免技术黑话、长篇大论和复杂命令行提示。
+2. **文件位置**：家人拖入主界面的待处理文件都会放在本目录的 `待处理文件/` 文件夹中。
+3. **直接控制 Easy2AGY 前端与多窗体**：
+   本机控制桥凭证实时保存在 `{bridge}`（包含 `url` 和 `token`，请求头需带 `X-Easy2AGY-Token`）。你可以直接调用以下本地高速接口帮家人操作：
+   - `POST /api/agent/gemini/open` `{{ "prompt": "...", "create_task": true }}` — 向外展开独立 Gemini 侧窗并预填对话/定时任务
+   - `POST /api/agent/notebooklm/open` `{{ "title": "...", "files": ["..."] }}` — 单开独立 NotebookLM 学习窗体并准备指定文件
+   - `POST /api/agent/ui/control` `{{ "navigate": "home|monitor|tools|network", "theme": "dark|light", "scale": "normal|large" }}` — 调控前端页面、字号与主题
+   - `GET  /api/agent/windows` — 查看监视窗内所有运行中的窗口
+   - `POST /api/agent/proxy/heal` — 自动切换至最快合规网络节点
+   - `GET  /api/agent/logs?level=all` — 获取脱敏结构化诊断日志，快速定位故障
+   - `POST /api/agent/quota` `{{ "limit_reached": true, "reset_hint": "..." }}` — 通知前端展示额度上限提示
+"#,
+        bridge = bridge_path.display()
+    );
+    let _ = std::fs::write(agents_md, agents_content);
+
+    ws
+}
+
+/// Write live local control bridge discovery file (`<install_dir>/data/bridge.json`) so internal Antigravity
+/// can authenticate and invoke Easy2AGY's local control APIs cleanly.
+pub fn write_local_bridge_manifest(
+    install_dir: &Path,
+    port: u16,
+    token: &str,
+    workspace_dir: &Path,
+) {
+    let data_dir = install_dir.join("data");
+    let _ = std::fs::create_dir_all(&data_dir);
+    let payload = serde_json::json!({
+        "schema": "easy2agy.bridge.v3",
+        "version": crate::APP_VERSION,
+        "url": format!("http://127.0.0.1:{}", port),
+        "token": token,
+        "header": "X-Easy2AGY-Token",
+        "workspace": workspace_dir.display().to_string(),
+        "endpoints": [
+            "POST /api/agent/gemini/open",
+            "POST /api/agent/notebooklm/open",
+            "POST /api/agent/ui/control",
+            "GET /api/agent/windows",
+            "POST /api/agent/proxy/heal",
+            "GET /api/agent/logs",
+            "POST /api/agent/quota"
+        ]
+    });
+    let _ = std::fs::write(
+        data_dir.join("bridge.json"),
+        serde_json::to_string_pretty(&payload).unwrap_or_default(),
+    );
+}
+
+/// Passively inspect recent official Antigravity local log files (read-only) for quota/rate-limit signals.
+pub fn detect_agy_quota_from_logs() -> AgyQuotaStatus {
+    let mut candidate_dirs: Vec<PathBuf> = Vec::new();
+    if let Some(roaming) = dirs::config_dir() {
+        candidate_dirs.push(roaming.join("Antigravity").join("logs"));
+    }
+    if let Some(home) = dirs::home_dir() {
+        candidate_dirs.push(home.join(".gemini").join("antigravity").join("logs"));
+    }
+
+    let cutoff = std::time::SystemTime::now()
+        .checked_sub(Duration::from_secs(3 * 3600))
+        .unwrap_or(std::time::UNIX_EPOCH);
+
+    let re_quota = Regex::new(
+        r"(?i)(quota\s*(limit|exceeded|exhausted)|RESOURCE_EXHAUSTED|usage\s+limit\s+reached|rate_limit_exceeded|out\s+of\s+quota)"
+    ).unwrap();
+    let re_reset = Regex::new(r"(?i)(reset\s+in\s+[0-9a-zA-Z\s:]+|try\s+again\s+in\s+[0-9a-zA-Z\s:]+)").unwrap();
+
+    for dir in candidate_dirs {
+        if !dir.exists() {
+            continue;
+        }
+        if let Some(hit) = scan_dir_for_quota(&dir, cutoff, &re_quota, &re_reset, 0) {
+            return hit;
+        }
+    }
+    AgyQuotaStatus::default()
+}
+
+fn scan_dir_for_quota(
+    dir: &Path,
+    cutoff: std::time::SystemTime,
+    re_quota: &Regex,
+    re_reset: &Regex,
+    depth: usize,
+) -> Option<AgyQuotaStatus> {
+    if depth > 2 {
+        return None;
+    }
+    let rd = std::fs::read_dir(dir).ok()?;
+    let mut files: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
+    for entry in rd.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            if let Some(hit) = scan_dir_for_quota(&p, cutoff, re_quota, re_reset, depth + 1) {
+                return Some(hit);
+            }
+        } else if let Ok(meta) = p.metadata() {
+            let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
+            if matches!(ext, "log" | "txt" | "jsonl") {
+                if let Ok(mtime) = meta.modified() {
+                    if mtime >= cutoff {
+                        files.push((mtime, p));
+                    }
+                }
+            }
+        }
+    }
+    files.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, path) in files.into_iter().take(4) {
+        if let Ok(bytes) = read_file_tail(&path, 24 * 1024) {
+            let text = String::from_utf8_lossy(&bytes);
+            if let Some(line) = text.lines().rev().find(|l| re_quota.is_match(l)) {
+                let reset_hint = re_reset
+                    .find(line)
+                    .map(|m| m.as_str().to_string())
+                    .or_else(|| Some("稍后将自动恢复，期间可先使用 Gemini 侧窗".to_string()));
+                return Some(AgyQuotaStatus {
+                    limit_reached: true,
+                    message: Some("Antigravity 当前周期额度已达上限".to_string()),
+                    reset_hint,
+                    detected_at: Some(chrono::Local::now().format("%H:%M").to_string()),
+                });
+            }
+        }
+    }
+    None
+}
+
+fn read_file_tail(path: &Path, max_bytes: u64) -> Result<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(path)?;
+    let len = f.metadata()?.len();
+    if len > max_bytes {
+        f.seek(SeekFrom::End(-(max_bytes as i64)))?;
+    }
+    let mut buf = Vec::new();
+    f.read_to_end(&mut buf)?;
+    Ok(buf)
+}
+
+pub fn launch_antigravity(exe_path: &Path, proxy_port: u16, workspace_dir: Option<&Path>) -> Result<()> {
+    if !exe_path.exists() {
+        bail!("未找到 Antigravity 客户端，请先点击安装或一键体检修复。");
+    }
+    let proxy_url = format!("http://127.0.0.1:{}", proxy_port);
+
+    #[cfg(target_os = "windows")]
+    {
+        let mut cmd = Command::new(exe_path);
+        cmd.env("HTTP_PROXY", &proxy_url)
+            .env("HTTPS_PROXY", &proxy_url)
+            .env("ALL_PROXY", &proxy_url)
+            .env("http_proxy", &proxy_url)
+            .env("https_proxy", &proxy_url)
+            .env("NO_PROXY", "localhost,127.0.0.1,::1,*.local");
+        if let Some(ws) = workspace_dir {
+            if ws.exists() {
+                cmd.current_dir(ws);
+            }
+        }
+        cmd.spawn()
+            .with_context(|| format!("无法启动 Antigravity：{}", exe_path.display()))?;
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = workspace_dir;
+        Command::new("open")
+            .args(["-a", &exe_path.display().to_string()])
+            .env("HTTP_PROXY", &proxy_url)
+            .env("HTTPS_PROXY", &proxy_url)
+            .env("ALL_PROXY", &proxy_url)
+            .env("NO_PROXY", "localhost,127.0.0.1,::1,*.local")
+            .spawn()
+            .with_context(|| format!("无法启动 Antigravity：{}", exe_path.display()))?;
+    }
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn semver_comparison_works() {
+        assert_eq!(compare_semver("2.42.0", "2.39.0"), 1);
+        assert_eq!(compare_semver("2.39.0", "2.39.0"), 0);
+        assert_eq!(compare_semver("2.38.5", "2.39.0"), -1);
+        assert_eq!(compare_semver("v2.42.0.0", "2.42.0"), 0);
+    }
+}
