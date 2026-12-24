@@ -18,14 +18,25 @@ use easy2agy::auth::{
     AuthStatusInfo, RemoteAuthManager, RemoteLoginState,
 };
 use easy2agy::config::{
-    account_webview_subdir, has_webview_session_cookies, normalize_github_repo, redact_url,
-    AccountProfile, InstallPointer, LocalState, PresetConfig, RemoteConfigUpdate, RoutingMode,
+    has_webview_session_cookies, normalize_github_repo, redact_url,
+    unified_google_webview_subdir, AccountProfile, InstallPointer, LocalState, PresetConfig,
+    RemoteConfigUpdate, RoutingMode,
+};
+use easy2agy::converter::{ensure_tool_dirs, ConverterJob, ConverterManager, ConverterStatus};
+use easy2agy::desktop_org::{
+    analyze_desktop, apply_desktop_plan, ensure_folder_icons, list_desktop_backups,
+    prepare_custom_icon, restore_desktop_backup, DesktopApplyResult, DesktopBackupSummary,
+    DesktopOrganizePlan, DesktopRestoreResult,
 };
 use easy2agy::diagnostics::{quick_probe_google, run_full_diagnostics, DiagnosticReport};
 use easy2agy::logger::{LogEntry, StructuredLogger};
 use easy2agy::mihomo::{
     fetch_and_save_subscription, test_subscription_url, MihomoManager, MihomoRuntimeStatus,
     ProgressState, SubscriptionFetchResult,
+};
+use easy2agy::outputs::{
+    build_output_config_view, ensure_output_dirs, resolve_output_dir, OutputConfigView, OutputKind,
+    SummaryJob, SummaryManager,
 };
 use easy2agy::tools::{
     describe_picked_files, execute_organize_folder, list_directory_contents,
@@ -72,7 +83,7 @@ struct ManagedNativeWin {
     webview: WebView,
     window: Window,
     id: String,
-    kind: String, // "gemini" | "notebooklm" | "translate" | "account_login"
+    kind: String, // "gemini" | "notebooklm" | "translate" | "browser" | "account_login"
     account_id: String,
     account_label: String,
     title: String,
@@ -115,13 +126,24 @@ enum AppEvent {
         account_label: Option<String>,
     },
     OpenTranslate {
+        text: Option<String>,
+        toggle: bool,
+        always_on_top: Option<bool>,
+        account_id: String,
+        account_label: String,
+    },
+    OpenBrowser {
+        url: String,
+        title: Option<String>,
         account_id: String,
         account_label: String,
     },
     OpenAccountLogin {
         account_id: String,
         account_label: String,
+        add_session: bool,
     },
+    RefreshAccountDetect,
     GoogleAccountDetected {
         account_id: String,
         email: String,
@@ -160,6 +182,8 @@ struct DailyController {
     app_update: Arc<RwLock<AppUpdateInfo>>,
     quota_status: Arc<RwLock<AgyQuotaStatus>>,
     remote_auth: Arc<RemoteAuthManager>,
+    converter: ConverterManager,
+    summary_mgr: Arc<SummaryManager>,
     logger: StructuredLogger,
     windows_snapshot: Arc<RwLock<Vec<ManagedWindowInfo>>>,
     event_cb: Arc<dyn Fn(AppEvent) + Send + Sync>,
@@ -210,6 +234,14 @@ impl DailyController {
             ..Default::default()
         };
 
+        let _ = ensure_output_dirs(&install_dir);
+        ensure_tool_dirs(&install_dir);
+        if let Err(e) = ensure_folder_icons(&install_dir) {
+            tracing::warn!("初始化内置文件夹图标失败: {}", e);
+        }
+        let converter = ConverterManager::new(install_dir.clone());
+        let summary_mgr = Arc::new(SummaryManager::new(install_dir.clone()));
+
         let ws = ensure_family_workspace(&install_dir, &preset.family_workspace_name);
         logger.ok(
             "CORE",
@@ -233,9 +265,20 @@ impl DailyController {
             app_update: Arc::new(RwLock::new(init_update)),
             quota_status: Arc::new(RwLock::new(detect_agy_quota_from_logs())),
             remote_auth: Arc::new(RemoteAuthManager::new()),
+            converter,
+            summary_mgr,
             logger,
             windows_snapshot: Arc::new(RwLock::new(Vec::new())),
             event_cb,
+        }
+    }
+
+    async fn active_proxy_port(&self) -> Option<u16> {
+        let mut m = self.mihomo.lock().await;
+        if m.is_running() {
+            Some(m.mixed_port)
+        } else {
+            None
         }
     }
 
@@ -1288,14 +1331,14 @@ async fn handle_account_add_login(
 ) -> Result<Json<ApiResp<DailyStatus>>, StatusCode> {
     check_auth(&headers, &c.token)?;
     let _ = c.ensure_proxy_running().await;
-    let (acc_id, acc_label) = {
+    let (acc_id, acc_label, cur_signed) = {
         let mut st = c.local_state.write().await;
         st.sanitize_accounts(Some(&c.install_dir));
         let cur = st.active_account();
         let cur_signed = cur.email.is_some() || has_webview_session_cookies(&c.install_dir, &cur.id);
         if !cur_signed {
             // Current slot isn't logged in yet — just sign in directly to it!
-            (cur.id.clone(), cur.display_label(false))
+            (cur.id.clone(), cur.display_label(false), false)
         } else {
             // Create a fresh persistent Google session slot; auto-pruned if closed without signing in.
             let new_id = format!("acct_{}", rand::random::<u32>() % 100000);
@@ -1308,17 +1351,32 @@ async fn handle_account_add_login(
             });
             st.active_account_id = new_id.clone();
             let _ = st.save();
-            (new_id, "登录其他账号".to_string())
+            (new_id, "登录其他账号".to_string(), true)
         }
     };
-    c.logger.info("ACCOUNT", format!("打开 Google 登录窗口（slot={}）", acc_id));
+    c.logger.info("ACCOUNT", format!("打开 Google 登录窗口（slot={}, add_session={}）", acc_id, cur_signed));
     c.emit(AppEvent::OpenAccountLogin {
         account_id: acc_id,
         account_label: acc_label,
+        add_session: cur_signed,
     });
     Ok(ok_json(
         c.snapshot().await,
         Some("已打开 Google 登录窗口，登录后自动识别账号并在全部窗体共用".into()),
+    ))
+}
+
+async fn handle_accounts_refresh(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+) -> Result<Json<ApiResp<Vec<AccountView>>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    c.emit(AppEvent::RefreshAccountDetect);
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    let state = c.local_state.read().await.clone();
+    Ok(ok_json(
+        c.build_account_views(&state),
+        Some("已刷新当前共用 Google 账号状态".into()),
     ))
 }
 
@@ -1369,7 +1427,7 @@ async fn handle_account_open_login(
     check_auth(&headers, &c.token)?;
     let _ = c.ensure_proxy_running().await;
     let target_id = body.and_then(|b| b.0.id);
-    let (acc_id, acc_label) = {
+    let (acc_id, acc_label, add_session) = {
         let st = c.local_state.read().await;
         let acc = if let Some(id) = target_id {
             st.accounts
@@ -1381,12 +1439,13 @@ async fn handle_account_open_login(
             st.active_account()
         };
         let signed = acc.email.is_some() || has_webview_session_cookies(&c.install_dir, &acc.id);
-        (acc.id.clone(), acc.display_label(signed))
+        (acc.id.clone(), acc.display_label(signed), signed)
     };
     c.logger.info("ACCOUNT", format!("打开 Google 登录窗口（{}）", acc_label));
     c.emit(AppEvent::OpenAccountLogin {
         account_id: acc_id,
         account_label: acc_label,
+        add_session,
     });
     Ok(ok_json(
         true,
@@ -1469,6 +1528,116 @@ async fn handle_agent_gemini_open(
         account_label: Some(acc_win_label),
     });
     Ok(ok_json(true, Some("Gemini 外展侧窗已响应".into())))
+}
+
+#[derive(Deserialize, Default)]
+struct TranslateOpenReq {
+    text: Option<String>,
+    #[serde(default)]
+    toggle: bool,
+    always_on_top: Option<bool>,
+    account_id: Option<String>,
+}
+
+async fn handle_agent_translate_open(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+    body: Option<Json<TranslateOpenReq>>,
+) -> Result<Json<ApiResp<bool>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    let _ = c.ensure_proxy_running().await;
+    let req = body.map(|b| b.0).unwrap_or_default();
+    let (acc_id, acc_win_label) = {
+        let st = c.local_state.read().await;
+        let acc = if let Some(ref id) = req.account_id {
+            st.accounts
+                .iter()
+                .find(|a| a.id == *id)
+                .cloned()
+                .unwrap_or_else(|| st.active_account())
+        } else {
+            st.active_account()
+        };
+        let win_lb = c.format_account_for_window(&st, &acc);
+        (acc.id, win_lb)
+    };
+    c.logger.agy(
+        "BRIDGE",
+        format!(
+            "切换贴靠谷歌翻译侧窗 (toggle={}, text_len={})",
+            req.toggle,
+            req.text.as_deref().map(|s| s.len()).unwrap_or(0)
+        ),
+    );
+    c.emit(AppEvent::OpenTranslate {
+        text: req.text,
+        toggle: req.toggle,
+        always_on_top: req.always_on_top,
+        account_id: acc_id,
+        account_label: acc_win_label,
+    });
+    Ok(ok_json(true, Some("谷歌翻译侧窗已响应".into())))
+}
+
+#[derive(Deserialize)]
+struct BrowserOpenReq {
+    url: String,
+    title: Option<String>,
+    account_id: Option<String>,
+}
+
+fn normalize_browser_url(raw: &str) -> Result<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        bail!("请输入要打开的网址");
+    }
+    let candidate = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        trimmed.to_string()
+    } else if trimmed.contains("://") {
+        bail!("仅支持打开 http 或 https 网页链接");
+    } else {
+        format!("https://{}", trimmed)
+    };
+    let parsed = url::Url::parse(&candidate).map_err(|_| anyhow::anyhow!("网址格式不正确"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        bail!("仅支持打开 http 或 https 网页链接");
+    }
+    Ok(parsed.to_string())
+}
+
+async fn handle_agent_browser_open(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+    Json(req): Json<BrowserOpenReq>,
+) -> Result<Json<ApiResp<bool>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    let url = match normalize_browser_url(&req.url) {
+        Ok(u) => u,
+        Err(e) => return Ok(err_json(e.to_string())),
+    };
+    let _ = c.ensure_proxy_running().await;
+    let (acc_id, acc_win_label) = {
+        let st = c.local_state.read().await;
+        let acc = if let Some(ref id) = req.account_id {
+            st.accounts
+                .iter()
+                .find(|a| a.id == *id)
+                .cloned()
+                .unwrap_or_else(|| st.active_account())
+        } else {
+            st.active_account()
+        };
+        let win_lb = c.format_account_for_window(&st, &acc);
+        (acc.id, win_lb)
+    };
+    c.logger.info("BROWSER", format!("在共用浏览器中打开：{}", url));
+    c.emit(AppEvent::OpenBrowser {
+        url,
+        title: req.title,
+        account_id: acc_id,
+        account_label: acc_win_label,
+    });
+    Ok(ok_json(true, Some("已在共用 Cookie 内置浏览器中打开".into())))
 }
 
 #[derive(Deserialize, Default)]
@@ -1789,7 +1958,7 @@ async fn handle_agent_assist(
     }
     if raw.contains("文档管理") || raw.contains("会话管理") || raw.contains("找文件") || raw.contains("项目文件夹") || raw.contains("会话文件夹") {
         c.emit(AppEvent::UiControl {
-            navigate: Some("tools".into()),
+            navigate: Some("docs".into()),
             theme: None,
             scale: None,
             spotlight_id: None,
@@ -1798,8 +1967,8 @@ async fn handle_agent_assist(
         });
         return Ok(ok_json(
             AssistRes {
-                reply: "已为您打开「会话与文档管理」，可查看所有工作区、项目与会话资料位置，双击即可在资源管理器中打开。".into(),
-                trace: "AGY -> ui/control { open_tool:\"doc_manager\" }".into(),
+                reply: "已为您打开「会话与文档管理」，可查看所有工作区、项目、产出与会话资料位置，双击即可在资源管理器中打开。".into(),
+                trace: "AGY -> ui/control { navigate:\"docs\", open_tool:\"doc_manager\" }".into(),
                 need_agy_setup: false,
                 open_agy_desktop: false,
             },
@@ -1810,7 +1979,7 @@ async fn handle_agent_assist(
     // 2. Account Switching / Login
     if raw.contains("切换账号") || raw.contains("换号") || raw.contains("换个号") || raw.contains("登录账号") {
         let mut switched_to: Option<String> = None;
-        let mut open_login_slot: Option<(String, String)> = None;
+        let mut open_login_slot: Option<(String, String, bool)> = None;
         {
             let mut st = c.local_state.write().await;
             st.sanitize_accounts(Some(&c.install_dir));
@@ -1826,7 +1995,7 @@ async fn handle_agent_assist(
                 let cur = st.active_account();
                 let cur_signed = cur.email.is_some() || has_webview_session_cookies(&c.install_dir, &cur.id);
                 if !cur_signed {
-                    open_login_slot = Some((cur.id.clone(), cur.display_label(false)));
+                    open_login_slot = Some((cur.id.clone(), cur.display_label(false), false));
                 } else {
                     let new_id = format!("acct_{}", rand::random::<u32>() % 100000);
                     st.accounts.push(AccountProfile {
@@ -1838,7 +2007,7 @@ async fn handle_agent_assist(
                     });
                     st.active_account_id = new_id.clone();
                     let _ = st.save();
-                    open_login_slot = Some((new_id, "登录其他账号".into()));
+                    open_login_slot = Some((new_id, "登录其他账号".into(), true));
                 }
             }
         }
@@ -1854,11 +2023,12 @@ async fn handle_agent_assist(
                 None,
             ));
         }
-        if let Some((aid, alabel)) = open_login_slot {
+        if let Some((aid, alabel, add_session)) = open_login_slot {
             let _ = c.ensure_proxy_running().await;
             c.emit(AppEvent::OpenAccountLogin {
                 account_id: aid,
                 account_label: alabel,
+                add_session,
             });
             return Ok(ok_json(
                 AssistRes {
@@ -2295,21 +2465,61 @@ async fn handle_tool_run_with_files(
                 Some(msg),
             ))
         }
-        "doc_summary" | "format_convert" | "workspace_upload" => {
+        "doc_summary" => {
+            if path_bufs.is_empty() {
+                return Ok(err_json("请先拖入或选择至少 1 份文档"));
+            }
+            let state = c.local_state.read().await.clone();
+            let proxy_port = match c.active_proxy_port().await {
+                Some(p) => Some(p),
+                None => c.ensure_proxy_running().await.ok(),
+            };
+            match c.summary_mgr.enqueue_summary(
+                state,
+                path_bufs,
+                req.instruction,
+                None,
+                proxy_port,
+                c.progress.clone(),
+            ) {
+                Ok(job) => {
+                    c.logger.ok("TOOL", format!("已提交静默文档总结任务 {}", job.job_id));
+                    Ok(ok_json(
+                        serde_json::to_value(&job).unwrap_or_default(),
+                        Some("已开始通过内部 AGY 静默总结文档...".into()),
+                    ))
+                }
+                Err(e) => Ok(err_json(e.to_string())),
+            }
+        }
+        "format_convert" => {
+            c.emit(AppEvent::UiControl {
+                navigate: Some("tools".into()),
+                theme: None,
+                scale: None,
+                spotlight_id: None,
+                open_tool: Some("format_convert".into()),
+                show_main: true,
+            });
+            Ok(ok_json(
+                serde_json::json!({
+                    "navigated": true,
+                    "open_tool": "format_convert",
+                    "paths": req.paths,
+                }),
+                Some("请在格式转换面板中选择目标格式后开始转换".into()),
+            ))
+        }
+        "workspace_upload" => {
             if path_bufs.is_empty() {
                 return Ok(err_json("请先拖入或选择至少 1 份文件"));
             }
-            let default_instr = match req.tool.as_str() {
-                "doc_summary" => "请用通俗易懂的简体中文帮我提炼这些文档的核心要点与行动清单。",
-                "format_convert" => "请帮我把这些文件按需求转换格式或压缩整理好（本地无广告处理）。",
-                _ => "请帮我查看并协助处理这些放入工作区的文件。",
-            };
             let final_instr = req
                 .instruction
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .unwrap_or(default_instr);
+                .unwrap_or("请帮我查看并协助处理这些放入工作区的文件。");
             match stage_files_for_workspace(&ws, &path_bufs, Some(final_instr)) {
                 Ok(staged) => {
                     c.logger.ok("TOOL", &staged.summary);
@@ -2408,36 +2618,51 @@ async fn handle_tool_run(
                 Err(e) => Ok(err_json(e.to_string())),
             }
         }
-        "doc_summary" | "format_convert" => {
-            let title = if req.tool == "doc_summary" {
-                "选择需要总结要点的文档（PDF / Word / TXT）"
-            } else {
-                "选择需要转换格式的图片或文档"
-            };
-            let picked = tokio::task::spawn_blocking(move || pick_files_dialog(title))
-                .await
-                .unwrap_or_default();
+        "doc_summary" => {
+            let picked = tokio::task::spawn_blocking(|| {
+                pick_files_dialog("选择需要总结要点的文档（PDF / Word / TXT / Markdown）")
+            })
+            .await
+            .unwrap_or_default();
             if picked.is_empty() {
                 return Ok(err_json("已取消选择文件"));
             }
-            let ws_name = c.preset.read().await.family_workspace_name.clone();
-            let ws = ensure_family_workspace(&c.install_dir, &ws_name);
-            let instr = if req.tool == "doc_summary" {
-                "请用通俗易懂的简体中文帮我提炼这些文档的核心要点与行动清单。"
-            } else {
-                "请帮我把这些文件按需求转换格式或压缩整理好（无广告本地处理）。"
+            let state = c.local_state.read().await.clone();
+            let proxy_port = match c.active_proxy_port().await {
+                Some(p) => Some(p),
+                None => c.ensure_proxy_running().await.ok(),
             };
-            match stage_files_for_workspace(&ws, &picked, Some(instr)) {
-                Ok(staged) => {
-                    c.logger.ok("TOOL", &staged.summary);
-                    c.emit(AppEvent::LaunchAgy);
+            match c.summary_mgr.enqueue_summary(
+                state,
+                picked,
+                None,
+                None,
+                proxy_port,
+                c.progress.clone(),
+            ) {
+                Ok(job) => {
+                    c.logger.ok("TOOL", format!("已启动静默文档总结任务 {}", job.job_id));
                     Ok(ok_json(
-                        serde_json::to_value(&staged).unwrap_or_default(),
-                        Some(format!("{}，正在打开 Antigravity 处理", staged.summary)),
+                        serde_json::to_value(&job).unwrap_or_default(),
+                        Some("已开始通过内部 AGY 静默总结文档".into()),
                     ))
                 }
                 Err(e) => Ok(err_json(e.to_string())),
             }
+        }
+        "format_convert" => {
+            c.emit(AppEvent::UiControl {
+                navigate: Some("tools".into()),
+                theme: None,
+                scale: None,
+                spotlight_id: None,
+                open_tool: Some("format_convert".into()),
+                show_main: true,
+            });
+            Ok(ok_json(
+                serde_json::json!({ "navigated": true, "open_tool": "format_convert" }),
+                Some("已打开格式转换面板".into()),
+            ))
         }
         "study_notebook" => {
             let _ = c.ensure_proxy_running().await;
@@ -2478,19 +2703,453 @@ async fn handle_tool_run(
                 (acc.id.clone(), c.format_account_for_window(&st, &acc))
             };
             c.emit(AppEvent::OpenTranslate {
+                text: None,
+                toggle: true,
+                always_on_top: None,
                 account_id: acc_id,
                 account_label: acc_win_label,
             });
-            c.logger.info("TOOL", "已打开独立谷歌翻译窗口");
-            Ok(ok_json(serde_json::json!({ "opened": true }), Some("已打开谷歌翻译".into())))
+            c.logger.info("TOOL", "已切换贴靠谷歌翻译侧窗");
+            Ok(ok_json(serde_json::json!({ "opened": true }), Some("已切换谷歌翻译侧窗".into())))
         }
         "youtube" => {
             let _ = c.ensure_proxy_running().await;
-            open_url_in_browser("https://www.youtube.com");
-            c.logger.info("TOOL", "已通过规则代理打开 YouTube");
-            Ok(ok_json(serde_json::json!({ "opened": true }), Some("已打开 YouTube".into())))
+            let (acc_id, acc_win_label) = {
+                let st = c.local_state.read().await;
+                let acc = st.active_account();
+                (acc.id.clone(), c.format_account_for_window(&st, &acc))
+            };
+            c.emit(AppEvent::OpenBrowser {
+                url: "https://www.youtube.com".to_string(),
+                title: Some("YouTube".to_string()),
+                account_id: acc_id,
+                account_label: acc_win_label,
+            });
+            c.logger.info("TOOL", "已在共用 Cookie 内置浏览器中打开 YouTube");
+            Ok(ok_json(
+                serde_json::json!({ "opened": true, "url": "https://www.youtube.com" }),
+                Some("已在共用浏览器中打开 YouTube".into()),
+            ))
         }
         _ => Ok(err_json("未知的小工具标识")),
+    }
+}
+
+// ==================== R2 FORMAT CONVERTER ROUTES ====================
+
+async fn handle_converter_status(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+) -> Result<Json<ApiResp<ConverterStatus>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    Ok(ok_json(c.converter.status(), None))
+}
+
+#[derive(Deserialize, Default)]
+struct PrepareToolsReq {
+    #[serde(default)]
+    tools: Vec<String>,
+}
+
+async fn handle_converter_prepare(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+    body: Option<Json<PrepareToolsReq>>,
+) -> Result<Json<ApiResp<ConverterStatus>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    let tools = body.map(|b| b.0.tools).unwrap_or_default();
+    let proxy_port = match c.active_proxy_port().await {
+        Some(p) => Some(p),
+        None => c.ensure_proxy_running().await.ok(),
+    };
+    let status = c
+        .converter
+        .prepare_tools_bg(tools, proxy_port, c.progress.clone());
+    c.logger.info("TOOL", "已启动转换引擎后台静默准备");
+    Ok(ok_json(status, Some("正在后台静默准备转换引擎...".into())))
+}
+
+#[derive(Deserialize)]
+struct ConvertReq {
+    paths: Vec<String>,
+    target_format: String,
+    output_dir: Option<String>,
+    quality: Option<String>,
+}
+
+async fn handle_converter_convert(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+    Json(req): Json<ConvertReq>,
+) -> Result<Json<ApiResp<ConverterJob>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    let path_bufs: Vec<PathBuf> = req
+        .paths
+        .iter()
+        .map(|s| PathBuf::from(s.trim()))
+        .filter(|p| !p.as_os_str().is_empty())
+        .collect();
+    let state = c.local_state.read().await.clone();
+    let override_dir = req
+        .output_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+    let out_dir = resolve_output_dir(
+        &c.install_dir,
+        &state,
+        OutputKind::Converted,
+        override_dir.as_deref(),
+    );
+    let proxy_port = match c.active_proxy_port().await {
+        Some(p) => Some(p),
+        None => c.ensure_proxy_running().await.ok(),
+    };
+    match c.converter.enqueue_convert(
+        path_bufs,
+        req.target_format,
+        out_dir,
+        req.quality,
+        proxy_port,
+        c.progress.clone(),
+    ) {
+        Ok(job) => {
+            c.logger.ok(
+                "TOOL",
+                format!("已创建格式转换任务 {} -> .{}", job.job_id, job.target_format),
+            );
+            Ok(ok_json(job, Some("已开始格式转换（缺失组件将自动静默准备）".into())))
+        }
+        Err(e) => Ok(err_json(e.to_string())),
+    }
+}
+
+#[derive(Deserialize)]
+struct JobIdQuery {
+    id: String,
+}
+
+async fn handle_converter_job(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+    Query(q): Query<JobIdQuery>,
+) -> Result<Json<ApiResp<ConverterJob>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    match c.converter.get_job(&q.id) {
+        Some(job) => Ok(ok_json(job, None)),
+        None => Ok(err_json("未找到对应的转换任务")),
+    }
+}
+
+async fn handle_converter_jobs(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+) -> Result<Json<ApiResp<Vec<ConverterJob>>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    Ok(ok_json(c.converter.list_jobs(), None))
+}
+
+// ==================== R3 AGY DESKTOP ORGANIZER ROUTES ====================
+
+#[derive(Deserialize, Default)]
+struct DesktopAnalyzeReq {
+    use_agy: Option<bool>,
+}
+
+async fn handle_desktop_analyze(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+    body: Option<Json<DesktopAnalyzeReq>>,
+) -> Result<Json<ApiResp<DesktopOrganizePlan>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    let use_agy = body.and_then(|b| b.0.use_agy).unwrap_or(true);
+    let proxy_port = c.active_proxy_port().await;
+    let install_dir = c.install_dir.clone();
+    match tokio::task::spawn_blocking(move || analyze_desktop(&install_dir, proxy_port, use_agy))
+        .await
+    {
+        Ok(plan) => {
+            c.logger.info(
+                "TOOL",
+                format!(
+                    "桌面整理分析完成 ({})：{} 个项目 -> {} 个文件夹",
+                    plan.analysis_source,
+                    plan.total_items_scanned,
+                    plan.folders.len()
+                ),
+            );
+            Ok(ok_json(plan, None))
+        }
+        Err(e) => Ok(err_json(format!("桌面分析异常：{}", e))),
+    }
+}
+
+#[derive(Deserialize)]
+struct DesktopApplyReq {
+    plan: DesktopOrganizePlan,
+}
+
+async fn handle_desktop_apply(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+    Json(mut req): Json<DesktopApplyReq>,
+) -> Result<Json<ApiResp<DesktopApplyResult>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    let Some(real_desktop) = dirs::desktop_dir() else {
+        return Ok(err_json("无效的桌面目录"));
+    };
+    let Ok(canon_real) = std::fs::canonicalize(&real_desktop) else {
+        return Ok(err_json("无效的桌面目录"));
+    };
+    let req_dir_str = req.plan.desktop_dir.trim();
+    if req_dir_str.is_empty() {
+        return Ok(err_json("无效的桌面目录"));
+    }
+    let Ok(canon_plan) = std::fs::canonicalize(req_dir_str) else {
+        return Ok(err_json("无效的桌面目录"));
+    };
+    if canon_plan != canon_real {
+        return Ok(err_json("无效的桌面目录"));
+    }
+    req.plan.desktop_dir = real_desktop.display().to_string();
+
+    let install_dir = c.install_dir.clone();
+    match tokio::task::spawn_blocking(move || apply_desktop_plan(&install_dir, req.plan)).await {
+        Ok(Ok(res)) => {
+            c.logger.ok("TOOL", &res.summary);
+            Ok(ok_json(res.clone(), Some(res.summary)))
+        }
+        Ok(Err(e)) => Ok(err_json(e.to_string())),
+        Err(e) => Ok(err_json(format!("执行桌面整理异常：{}", e))),
+    }
+}
+
+async fn handle_desktop_backups(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+) -> Result<Json<ApiResp<Vec<DesktopBackupSummary>>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    let install_dir = c.install_dir.clone();
+    let list = tokio::task::spawn_blocking(move || list_desktop_backups(&install_dir))
+        .await
+        .unwrap_or_default();
+    Ok(ok_json(list, None))
+}
+
+#[derive(Deserialize, Default)]
+struct DesktopRestoreReq {
+    backup_id: Option<String>,
+}
+
+async fn handle_desktop_restore(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+    body: Option<Json<DesktopRestoreReq>>,
+) -> Result<Json<ApiResp<DesktopRestoreResult>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    let backup_id = body.and_then(|b| b.0.backup_id);
+    let install_dir = c.install_dir.clone();
+    match tokio::task::spawn_blocking(move || {
+        restore_desktop_backup(&install_dir, backup_id.as_deref())
+    })
+    .await
+    {
+        Ok(Ok(res)) => {
+            c.logger.ok("TOOL", &res.summary);
+            Ok(ok_json(res.clone(), Some(res.summary)))
+        }
+        Ok(Err(e)) => Ok(err_json(e.to_string())),
+        Err(e) => Ok(err_json(format!("恢复桌面备份异常：{}", e))),
+    }
+}
+
+async fn handle_desktop_pick_icon(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+) -> Result<Json<ApiResp<String>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    let install_dir = c.install_dir.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        let mut dlg = rfd::FileDialog::new().set_title("选择自定义文件夹图标");
+        #[cfg(target_os = "windows")]
+        {
+            dlg = dlg.add_filter(
+                "图标与图片 (*.ico;*.png;*.exe;*.dll)",
+                &["ico", "png", "exe", "dll"],
+            );
+        }
+        #[cfg(target_os = "macos")]
+        {
+            dlg = dlg.add_filter("图标与图片 (*.icns;*.png)", &["icns", "png"]);
+        }
+        let Some(picked) = dlg.pick_file() else {
+            return Ok(None);
+        };
+        prepare_custom_icon(&install_dir, &picked).map(Some)
+    })
+    .await;
+
+    match res {
+        Ok(Ok(Some(path))) => Ok(ok_json(
+            path.display().to_string(),
+            Some("已选择并准备好自定义文件夹图标".into()),
+        )),
+        Ok(Ok(None)) => Ok(err_json("未选择图标文件")),
+        Ok(Err(e)) => Ok(err_json(e.to_string())),
+        Err(e) => Ok(err_json(format!("选择图标异常：{}", e))),
+    }
+}
+
+// ==================== R4 OUTPUT DIR & ASYNC SUMMARY ROUTES ====================
+
+async fn handle_outputs_config(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+) -> Result<Json<ApiResp<OutputConfigView>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    let st = c.local_state.read().await.clone();
+    Ok(ok_json(build_output_config_view(&c.install_dir, &st), None))
+}
+
+#[derive(Deserialize, Default)]
+struct SetOutputDirReq {
+    kind: Option<String>,
+    path: Option<String>,
+    #[serde(default)]
+    pick: bool,
+    #[serde(default)]
+    reset: bool,
+}
+
+async fn handle_outputs_set_dir(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+    Json(req): Json<SetOutputDirReq>,
+) -> Result<Json<ApiResp<OutputConfigView>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    let kind = req
+        .kind
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("global")
+        .to_ascii_lowercase();
+
+    if req.reset {
+        let mut st = c.local_state.write().await;
+        match kind.as_str() {
+            "projects" => st.custom_output_projects = None,
+            "summaries" => st.custom_output_summaries = None,
+            "converted" => st.custom_output_converted = None,
+            "all" => {
+                st.custom_output_dir = None;
+                st.custom_output_projects = None;
+                st.custom_output_summaries = None;
+                st.custom_output_converted = None;
+            }
+            _ => st.custom_output_dir = None,
+        }
+        let _ = st.save();
+        let view = build_output_config_view(&c.install_dir, &st);
+        c.logger.info("CORE", format!("已恢复默认产出保存目录 ({})", kind));
+        return Ok(ok_json(view, Some("已恢复安装目录内的默认保存文件夹".into())));
+    }
+
+    let chosen: Option<PathBuf> = if req.pick {
+        tokio::task::spawn_blocking(|| pick_folder_with_title("选择默认保存文件夹"))
+            .await
+            .ok()
+            .flatten()
+    } else {
+        req.path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+    };
+
+    let Some(dir) = chosen else {
+        return Ok(err_json("未选择文件夹"));
+    };
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        return Ok(err_json(format!("无法创建或使用该文件夹：{}", e)));
+    }
+
+    let mut st = c.local_state.write().await;
+    match kind.as_str() {
+        "projects" => st.custom_output_projects = Some(dir.clone()),
+        "summaries" => st.custom_output_summaries = Some(dir.clone()),
+        "converted" => st.custom_output_converted = Some(dir.clone()),
+        _ => st.custom_output_dir = Some(dir.clone()),
+    }
+    let _ = st.save();
+    let view = build_output_config_view(&c.install_dir, &st);
+    c.logger.ok(
+        "CORE",
+        format!("已设置默认保存目录 ({}) -> {}", kind, dir.display()),
+    );
+    Ok(ok_json(
+        view,
+        Some(format!("已更新默认保存路径：{}", dir.display())),
+    ))
+}
+
+#[derive(Deserialize)]
+struct SummaryRunReq {
+    paths: Vec<String>,
+    instruction: Option<String>,
+    output_dir: Option<String>,
+}
+
+async fn handle_summary_run(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+    Json(req): Json<SummaryRunReq>,
+) -> Result<Json<ApiResp<SummaryJob>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    let path_bufs: Vec<PathBuf> = req
+        .paths
+        .iter()
+        .map(|s| PathBuf::from(s.trim()))
+        .filter(|p| !p.as_os_str().is_empty())
+        .collect();
+    let override_dir = req
+        .output_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+    let state = c.local_state.read().await.clone();
+    let proxy_port = match c.active_proxy_port().await {
+        Some(p) => Some(p),
+        None => c.ensure_proxy_running().await.ok(),
+    };
+    match c.summary_mgr.enqueue_summary(
+        state,
+        path_bufs,
+        req.instruction,
+        override_dir,
+        proxy_port,
+        c.progress.clone(),
+    ) {
+        Ok(job) => {
+            c.logger.ok("TOOL", format!("已启动静默文档总结任务 {}", job.job_id));
+            Ok(ok_json(job, Some("已开始通过内部 AGY 静默总结文档...".into())))
+        }
+        Err(e) => Ok(err_json(e.to_string())),
+    }
+}
+
+async fn handle_summary_job(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+    Query(q): Query<JobIdQuery>,
+) -> Result<Json<ApiResp<SummaryJob>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    match c.summary_mgr.get_job(&q.id) {
+        Some(job) => Ok(ok_json(job, None)),
+        None => Ok(err_json("未找到对应的总结任务")),
     }
 }
 
@@ -2929,7 +3588,7 @@ fn sync_windows_snapshot(
     });
 }
 
-fn position_gemini_outside_right(main_win: &Window, gemini_win: &Window) {
+fn position_sidecar_outside_right(main_win: &Window, sidecar_win: &Window) {
     let Ok(pos) = main_win.outer_position() else { return; };
     let size = main_win.outer_size();
     let sf = main_win.scale_factor().max(1.0);
@@ -2955,9 +3614,45 @@ fn position_gemini_outside_right(main_win: &Window, gemini_win: &Window) {
         target_y = target_y.max(mpos.y + gap);
     }
 
-    gemini_win.set_outer_position(PhysicalPosition::new(target_x, target_y));
+    sidecar_win.set_outer_position(PhysicalPosition::new(target_x, target_y));
     let logical_h = (size.height as f64 / sf).clamp(520.0, 920.0);
-    gemini_win.set_inner_size(LogicalSize::new(420.0, logical_h));
+    sidecar_win.set_inner_size(LogicalSize::new(420.0, logical_h));
+}
+
+fn build_translate_url(text: Option<&str>) -> String {
+    if let Some(t) = text.map(str::trim).filter(|s| !s.is_empty()) {
+        let encoded: String = url::form_urlencoded::byte_serialize(t.as_bytes()).collect();
+        format!(
+            "https://translate.google.com/?sl=auto&tl=zh-CN&text={}&op=translate",
+            encoded
+        )
+    } else {
+        "https://translate.google.com/".to_string()
+    }
+}
+
+fn build_translate_populate_js(text: &str) -> String {
+    let target_url = build_translate_url(Some(text));
+    let url_json = serde_json::to_string(&target_url)
+        .unwrap_or_else(|_| "\"https://translate.google.com/\"".into());
+    let txt_json = serde_json::to_string(text).unwrap_or_else(|_| "\"\"".into());
+    format!(
+        r#"(function(){{
+  const txt = {txt};
+  const ta = document.querySelector('textarea[aria-label], textarea');
+  if (ta && (location.hostname || '').includes('translate.google.com')) {{
+    ta.focus();
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
+    if (setter) setter.call(ta, txt); else ta.value = txt;
+    ta.dispatchEvent(new Event('input', {{ bubbles: true }}));
+    ta.dispatchEvent(new Event('change', {{ bubbles: true }}));
+  }} else {{
+    window.location.href = {url};
+  }}
+}})();"#,
+        txt = txt_json,
+        url = url_json
+    )
 }
 
 fn build_gemini_prompt_injection_js(prompt: &str, create_task: bool) -> String {
@@ -2996,6 +3691,7 @@ const GOOGLE_ACCOUNT_DETECT_JS: &str = r#"(function(){
   if (window.__e2aAcctObserver) return;
   window.__e2aAcctObserver = true;
   let lastSent = '';
+  let listAcctsAttempted = false;
   const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
 
   function parseAria(text) {
@@ -3016,72 +3712,166 @@ const GOOGLE_ACCOUNT_DETECT_JS: &str = r#"(function(){
     return { email, name: name || null };
   }
 
-  function detect() {
-    const host = (location.hostname || '').toLowerCase();
-    if (!host.endsWith('google.com')) return;
-    let found = null;
-
-    // 1. Google One-Bar account button present on Gemini, NotebookLM, Translate, MyAccount, etc.
-    const selectors = [
-      'a[href*="SignOutOptions"]',
-      'a[aria-label*="Google"][aria-label*="@"]',
-      'button[aria-label*="Google"][aria-label*="@"]',
-      'a[title*="Google"][title*="@"]'
-    ];
-    for (const sel of selectors) {
-      const el = document.querySelector(sel);
-      if (el) {
-        const raw = el.getAttribute('aria-label') || el.getAttribute('title') || '';
-        found = parseAria(raw);
-        if (found) break;
-      }
-    }
-
-    // 2. Signed-in Google Account homepage (myaccount.google.com)
-    if (!found && host === 'myaccount.google.com') {
-      const el = document.querySelector('[data-email]');
-      if (el) {
-        const em = (el.getAttribute('data-email') || '').trim();
-        if (EMAIL_RE.test(em)) found = { email: em, name: null };
-      }
-      if (!found) {
-        const candidates = document.querySelectorAll('header [aria-label*="@"], [role="banner"] [aria-label*="@"]');
-        for (const c of candidates) {
-          found = parseAria(c.getAttribute('aria-label') || '');
-          if (found) break;
-        }
-      }
-    }
-
-    if (found && found.email && found.email !== lastSent && window.ipc && window.ipc.postMessage) {
+  function postAccount(found) {
+    if (!found || !found.email) return;
+    if (found.email === lastSent) return;
+    if (window.ipc && window.ipc.postMessage) {
       lastSent = found.email;
       try {
         window.ipc.postMessage(JSON.stringify({
           type: 'google_account',
           email: found.email,
-          name: found.name
+          name: found.name || null
         }));
       } catch (e) {}
     }
   }
 
+  function scanObjectForEmail(obj, depth) {
+    if (!obj || depth > 4) return null;
+    if (typeof obj === 'string') {
+      const m = obj.match(EMAIL_RE);
+      return m ? m[0].trim() : null;
+    }
+    if (Array.isArray(obj)) {
+      for (let i = 0; i < Math.min(obj.length, 40); i++) {
+        const res = scanObjectForEmail(obj[i], depth + 1);
+        if (res) return res;
+      }
+    } else if (typeof obj === 'object') {
+      for (const k of Object.keys(obj).slice(0, 40)) {
+        const res = scanObjectForEmail(obj[k], depth + 1);
+        if (res) return res;
+      }
+    }
+    return null;
+  }
+
+  function detect(force) {
+    const host = (location.hostname || '').toLowerCase();
+    const isGoogle = host === 'google.com' || host.endsWith('.google.com');
+    const isYoutube = host === 'youtube.com' || host.endsWith('.youtube.com');
+    if (!isGoogle && !isYoutube) return;
+
+    let found = null;
+
+    // 1. window.WIZ_global_data (Gemini, Translate, NotebookLM, Google Apps)
+    try {
+      const wiz = window.WIZ_global_data;
+      if (wiz && typeof wiz === 'object') {
+        for (const key of ['oPEP7c', 'Dbw5Ud']) {
+          const val = wiz[key];
+          if (typeof val === 'string' && EMAIL_RE.test(val)) {
+            found = { email: val.match(EMAIL_RE)[0].trim(), name: null };
+            break;
+          }
+        }
+        if (!found) {
+          for (const val of Object.values(wiz)) {
+            if (typeof val === 'string' && EMAIL_RE.test(val) && !val.includes('http') && !val.includes('/')) {
+              found = { email: val.match(EMAIL_RE)[0].trim(), name: null };
+              break;
+            }
+          }
+        }
+      }
+    } catch (e) {}
+
+    // 2. YouTube ytcfg / ytInitialData
+    if (!found && isYoutube) {
+      try {
+        if (window.ytcfg && typeof window.ytcfg.get === 'function') {
+          const uEmail = window.ytcfg.get('USER_EMAIL');
+          if (typeof uEmail === 'string' && EMAIL_RE.test(uEmail)) {
+            found = { email: uEmail.match(EMAIL_RE)[0].trim(), name: null };
+          }
+        }
+        if (!found && window.ytInitialData && window.ytInitialData.topbar) {
+          const em = scanObjectForEmail(window.ytInitialData.topbar, 0);
+          if (em) found = { email: em, name: null };
+        }
+      } catch (e) {}
+    }
+
+    // 3. Google One-Bar & DOM selectors (Gemini, NotebookLM, Translate, YouTube, MyAccount)
+    if (!found) {
+      const selectors = [
+        'a[href*="SignOutOptions"]',
+        'a[aria-label*="@"]',
+        'button[aria-label*="@"]',
+        'a[title*="@"]',
+        '[data-email]',
+        '[data-identifier]',
+        'yt-formatted-string#email'
+      ];
+      for (const sel of selectors) {
+        const nodes = document.querySelectorAll(sel);
+        for (const el of nodes) {
+          const direct = el.getAttribute('data-email') || el.getAttribute('data-identifier') || '';
+          if (EMAIL_RE.test(direct)) {
+            found = { email: direct.match(EMAIL_RE)[0].trim(), name: null };
+            break;
+          }
+          const raw = el.getAttribute('aria-label') || el.getAttribute('title') || el.textContent || '';
+          found = parseAria(raw);
+          if (found) break;
+        }
+        if (found) break;
+      }
+    }
+
+    if (found) {
+      postAccount(found);
+      return;
+    }
+
+    // 4. Same-origin ListAccounts on accounts.google.com or myaccount.google.com
+    if ((host === 'accounts.google.com' || host === 'myaccount.google.com') && (!listAcctsAttempted || force)) {
+      listAcctsAttempted = true;
+      const endpoint = host === 'accounts.google.com'
+        ? '/ListAccounts?gpsia=1&source=ogb&mo=1'
+        : 'https://accounts.google.com/ListAccounts?gpsia=1&source=ogb&mo=1';
+      fetch(endpoint, { credentials: 'include' })
+        .then(r => r.text())
+        .then(txt => {
+          const cleaned = txt.replace(/^\)\]\}'\s*/, '');
+          try {
+            const arr = JSON.parse(cleaned);
+            const em = scanObjectForEmail(arr, 0);
+            if (em) {
+              postAccount({ email: em, name: null });
+            }
+          } catch (e) {}
+        })
+        .catch(() => {});
+    }
+  }
+
+  window.__e2aDetectAccount = function(force) {
+    if (force) {
+      lastSent = '';
+      listAcctsAttempted = false;
+    }
+    detect(!!force);
+  };
+
   let ticks = 0;
   const iv = setInterval(() => {
-    detect();
+    detect(false);
     ticks++;
     if (ticks > 25) clearInterval(iv);
   }, 1500);
-  window.addEventListener('load', () => setTimeout(detect, 600));
-  window.addEventListener('focus', detect);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) detect(); });
+  window.addEventListener('load', () => setTimeout(() => detect(false), 600));
+  window.addEventListener('focus', () => detect(false));
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) detect(false); });
 })();"#;
 
 fn get_or_create_account_context<'a>(
     contexts: &'a mut HashMap<String, WebContext>,
     install_dir: &Path,
-    account_id: &str,
+    _account_id: &str,
 ) -> &'a mut WebContext {
-    let subdir = account_webview_subdir(account_id);
+    let subdir = unified_google_webview_subdir().to_string();
     if !contexts.contains_key(&subdir) {
         let dir = webview_data_dir_in(Some(install_dir), &subdir);
         contexts.insert(subdir.clone(), WebContext::new(Some(dir)));
@@ -3116,6 +3906,10 @@ fn spawn_google_child_window(
         .ok()?;
 
     let ipc_acct_id = account_id.to_string();
+    let ipc_proxy = event_proxy.clone();
+    let nw_acct_id = account_id.to_string();
+    let nw_acct_label = account_label.to_string();
+    let nw_proxy = event_proxy;
     let webview = WebViewBuilder::with_web_context(google_ctx)
         .with_background_color((18, 19, 22, 255))
         .with_initialization_script(GOOGLE_ACCOUNT_DETECT_JS)
@@ -3130,7 +3924,7 @@ fn spawn_google_child_window(
                                 .and_then(|n| n.as_str())
                                 .map(|s| s.trim().to_string())
                                 .filter(|s| !s.is_empty());
-                            let _ = event_proxy.send_event(AppEvent::GoogleAccountDetected {
+                            let _ = ipc_proxy.send_event(AppEvent::GoogleAccountDetected {
                                 account_id: ipc_acct_id.clone(),
                                 email,
                                 display_name: name,
@@ -3141,14 +3935,38 @@ fn spawn_google_child_window(
             }
         })
         .with_url(url)
-        .with_new_window_req_handler(|u| {
-            // Allow Google OAuth popups; open external target links cleanly in default browser
-            if u.contains("accounts.google.com") || u.contains("google.com") {
-                true
-            } else {
-                open_url_in_browser(&u);
-                false
+        .with_new_window_req_handler(move |u| {
+            let parsed_host = url::Url::parse(&u)
+                .ok()
+                .and_then(|p| p.host_str().map(|s| s.to_ascii_lowercase()));
+            if let Some(ref host) = parsed_host {
+                let is_auth_popup = host == "accounts.google.com"
+                    || host == "myaccount.google.com"
+                    || host == "ogs.google.com"
+                    || host == "consent.google.com"
+                    || host == "consent.youtube.com";
+                if is_auth_popup {
+                    return true;
+                }
+                let is_shared_domain = host == "google.com"
+                    || host.ends_with(".google.com")
+                    || host == "youtube.com"
+                    || host.ends_with(".youtube.com")
+                    || host == "youtu.be";
+                if is_shared_domain {
+                    let _ = nw_proxy.send_event(AppEvent::OpenBrowser {
+                        url: u,
+                        title: None,
+                        account_id: nw_acct_id.clone(),
+                        account_label: nw_acct_label.clone(),
+                    });
+                    return false;
+                }
             }
+            if u.starts_with("http://") || u.starts_with("https://") {
+                open_url_in_browser(&u);
+            }
+            false
         })
         .build(&window)
         .ok()?;
@@ -3312,6 +4130,7 @@ fn main() {
     let item_show = MenuItem::new("打开主界面", true, None);
     let item_launch = MenuItem::new("打开 Antigravity", true, None);
     let item_gemini = MenuItem::new("展开 / 收起 Gemini 侧窗", true, None);
+    let item_translate = MenuItem::new("展开 / 收起 谷歌翻译", true, None);
     let item_nlm = MenuItem::new("新开 NotebookLM 窗体", true, None);
     let item_switch = MenuItem::new("切换更快合规线路", true, None);
     let item_update = MenuItem::new("刷新订阅", true, None);
@@ -3320,6 +4139,7 @@ fn main() {
         &item_show,
         &item_launch,
         &item_gemini,
+        &item_translate,
         &item_nlm,
         &PredefinedMenuItem::separator(),
         &item_switch,
@@ -3331,6 +4151,7 @@ fn main() {
     let id_show = item_show.id().clone();
     let id_launch = item_launch.id().clone();
     let id_gemini = item_gemini.id().clone();
+    let id_translate = item_translate.id().clone();
     let id_nlm = item_nlm.id().clone();
     let id_switch = item_switch.id().clone();
     let id_update = item_update.id().clone();
@@ -3362,6 +4183,14 @@ fn main() {
                 account_id: None,
                 account_label: None,
             });
+        } else if ev.id == id_translate {
+            let _ = p_menu.send_event(AppEvent::OpenTranslate {
+                text: None,
+                toggle: true,
+                always_on_top: None,
+                account_id: String::new(),
+                account_label: String::new(),
+            });
         } else if ev.id == id_nlm {
             let _ = p_menu.send_event(AppEvent::SpawnNotebook {
                 title: None,
@@ -3392,7 +4221,9 @@ fn main() {
 
     let mut children: HashMap<WindowId, ManagedNativeWin> = HashMap::new();
     let mut gemini_wins: HashMap<String, WindowId> = HashMap::new();
+    let mut translate_wins: HashMap<String, WindowId> = HashMap::new();
     let mut nlm_counter: usize = 0;
+    let mut browser_counter: usize = 0;
 
     let ctrl_loop = ctrl.clone();
     let child_ipc_proxy = proxy.clone();
@@ -3410,29 +4241,41 @@ fn main() {
                             });
                             if min_tray && webview_opt.is_some() {
                                 window.set_visible(false);
+                                let mut hid_sidecar = false;
+                                for w in children.values_mut() {
+                                    if w.visible && (w.kind == "gemini" || w.kind == "translate") {
+                                        w.window.set_visible(false);
+                                        w.visible = false;
+                                        hid_sidecar = true;
+                                    }
+                                }
+                                if hid_sidecar {
+                                    sync_windows_snapshot(&rt, &ctrl_loop, &children);
+                                }
                             } else {
                                 children.clear();
                                 rt.block_on(ctrl_loop.cleanup_before_exit());
                                 *cf = ControlFlow::Exit;
                             }
                         }
-                        WindowEvent::Moved(_) => {
-                            for gid in gemini_wins.values() {
-                                if let Some(g) = children.get(gid) {
-                                    if g.visible {
-                                        position_gemini_outside_right(&window, &g.window);
-                                    }
+                        WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+                            for w in children.values() {
+                                if w.visible && (w.kind == "gemini" || w.kind == "translate") {
+                                    position_sidecar_outside_right(&window, &w.window);
                                 }
                             }
                         }
                         _ => {}
                     }
                 } else if let WindowEvent::CloseRequested = win_ev {
-                    let is_gemini = gemini_wins.values().any(|&id| id == window_id);
-                    if is_gemini {
-                        if let Some(g) = children.get_mut(&window_id) {
-                            g.window.set_visible(false);
-                            g.visible = false;
+                    let is_docked_sidecar = children
+                        .get(&window_id)
+                        .map(|w| w.kind == "gemini" || w.kind == "translate")
+                        .unwrap_or(false);
+                    if is_docked_sidecar {
+                        if let Some(w) = children.get_mut(&window_id) {
+                            w.window.set_visible(false);
+                            w.visible = false;
                         }
                         sync_windows_snapshot(&rt, &ctrl_loop, &children);
                     } else if let Some(removed) = children.remove(&window_id) {
@@ -3484,13 +4327,14 @@ fn main() {
                     }),
                 };
 
-                // Hide any other account's visible Gemini wing when switching accounts cleanly
-                for (other_acc, &other_wid) in &gemini_wins {
-                    if other_acc != &acc_id {
-                        if let Some(og) = children.get_mut(&other_wid) {
-                            og.window.set_visible(false);
-                            og.visible = false;
-                        }
+                // Hide any visible Translate sidecar and any other account's Gemini wing
+                for w in children.values_mut() {
+                    if w.visible
+                        && (w.kind == "translate"
+                            || (w.kind == "gemini" && w.account_id != acc_id))
+                    {
+                        w.window.set_visible(false);
+                        w.visible = false;
                     }
                 }
 
@@ -3500,7 +4344,7 @@ fn main() {
                             g.window.set_visible(false);
                             g.visible = false;
                         } else {
-                            position_gemini_outside_right(&window, &g.window);
+                            position_sidecar_outside_right(&window, &g.window);
                             g.window.set_visible(true);
                             g.window.set_minimized(false);
                             if let Some(pin) = always_on_top {
@@ -3541,7 +4385,7 @@ fn main() {
                     0,
                     Vec::new(),
                 ) {
-                    position_gemini_outside_right(&window, &g.window);
+                    position_sidecar_outside_right(&window, &g.window);
                     if let Some(pin) = always_on_top {
                         g.always_on_top = pin;
                         g.window.set_always_on_top(pin);
@@ -3609,56 +4453,166 @@ fn main() {
             }
 
             Event::UserEvent(AppEvent::OpenTranslate {
+                text,
+                toggle,
+                always_on_top,
                 account_id,
                 account_label,
             }) => {
-                let win_key = format!("translate-{}", account_id);
-                let existing = children
-                    .iter()
-                    .find(|(_, w)| w.id == win_key)
-                    .map(|(k, _)| *k);
-                if let Some(wid) = existing {
-                    if let Some(w) = children.get_mut(&wid) {
-                        w.window.set_visible(true);
-                        w.window.set_minimized(false);
-                        w.window.set_focus();
-                        w.visible = true;
+                let (acc_id, acc_label) = if !account_id.is_empty() {
+                    (account_id, account_label)
+                } else {
+                    rt.block_on(async {
+                        let st = ctrl_loop.local_state.read().await;
+                        let a = st.active_account();
+                        (a.id.clone(), ctrl_loop.format_account_for_window(&st, &a))
+                    })
+                };
+
+                // Mutual switching: hide any visible Gemini sidecar and other translate windows
+                for w in children.values_mut() {
+                    if w.visible
+                        && (w.kind == "gemini"
+                            || (w.kind == "translate" && w.account_id != acc_id))
+                    {
+                        w.window.set_visible(false);
+                        w.visible = false;
                     }
+                }
+
+                let text_opt = text.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+
+                if let Some(&tid) = translate_wins.get(&acc_id) {
+                    if let Some(t) = children.get_mut(&tid) {
+                        if toggle && t.visible && text_opt.is_none() {
+                            t.window.set_visible(false);
+                            t.visible = false;
+                        } else {
+                            position_sidecar_outside_right(&window, &t.window);
+                            t.window.set_visible(true);
+                            t.window.set_minimized(false);
+                            if let Some(pin) = always_on_top {
+                                t.always_on_top = pin;
+                                t.window.set_always_on_top(pin);
+                            }
+                            t.window.set_focus();
+                            t.visible = true;
+                            if let Some(ref txt) = text_opt {
+                                let _ = t
+                                    .webview
+                                    .evaluate_script(&build_translate_populate_js(txt));
+                            }
+                        }
+                        sync_windows_snapshot(&rt, &ctrl_loop, &children);
+                        return;
+                    }
+                }
+
+                let ctx = get_or_create_account_context(&mut google_contexts, &ctrl_loop.install_dir, &acc_id);
+                let win_key = format!("translate-{}", acc_id);
+                let tr_title = if acc_label.is_empty() {
+                    "谷歌翻译".to_string()
+                } else {
+                    format!("谷歌翻译 · {}", acc_label)
+                };
+                let tr_url = build_translate_url(text_opt.as_deref());
+                if let Some(mut win) = spawn_google_child_window(
+                    target,
+                    child_ipc_proxy.clone(),
+                    ctx,
+                    win_key,
+                    "translate",
+                    &acc_id,
+                    &acc_label,
+                    &tr_title,
+                    &tr_url,
+                    (420.0, 650.0),
+                    0,
+                    Vec::new(),
+                ) {
+                    position_sidecar_outside_right(&window, &win.window);
+                    if let Some(pin) = always_on_top {
+                        win.always_on_top = pin;
+                        win.window.set_always_on_top(pin);
+                    }
+                    let wid = win.window.id();
+                    translate_wins.insert(acc_id, wid);
+                    children.insert(wid, win);
                     sync_windows_snapshot(&rt, &ctrl_loop, &children);
                 } else {
-                    let ctx = get_or_create_account_context(&mut google_contexts, &ctrl_loop.install_dir, &account_id);
-                    let tr_title = if account_label.is_empty() {
-                        "谷歌翻译".to_string()
-                    } else {
-                        format!("谷歌翻译 · {}", account_label)
-                    };
-                    if let Some(win) = spawn_google_child_window(
-                        target,
-                        child_ipc_proxy.clone(),
-                        ctx,
-                        win_key,
-                        "translate",
-                        &account_id,
-                        &account_label,
-                        &tr_title,
-                        "https://translate.google.com/",
-                        (860.0, 620.0),
-                        2,
-                        Vec::new(),
-                    ) {
-                        let wid = win.window.id();
-                        children.insert(wid, win);
-                        sync_windows_snapshot(&rt, &ctrl_loop, &children);
-                    } else {
-                        open_url_in_browser("https://translate.google.com/");
+                    open_url_in_browser(&tr_url);
+                }
+            }
+
+            Event::UserEvent(AppEvent::OpenBrowser {
+                url: br_url,
+                title,
+                account_id,
+                account_label,
+            }) => {
+                let (acc_id, acc_label) = if !account_id.is_empty() {
+                    (account_id, account_label)
+                } else {
+                    rt.block_on(async {
+                        let st = ctrl_loop.local_state.read().await;
+                        let a = st.active_account();
+                        (a.id.clone(), ctrl_loop.format_account_for_window(&st, &a))
+                    })
+                };
+                browser_counter += 1;
+                let id = format!("browser-{}", browser_counter);
+                let base_title = match title.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    Some(t) => t.to_string(),
+                    None => {
+                        let host = url::Url::parse(&br_url)
+                            .ok()
+                            .and_then(|p| p.host_str().map(|s| s.to_string()))
+                            .unwrap_or_else(|| "内置浏览器".to_string());
+                        if host.contains("youtube.com") || host == "youtu.be" {
+                            "YouTube".to_string()
+                        } else {
+                            format!("内置浏览器 · {}", host)
+                        }
                     }
+                };
+                let full_title = if acc_label.is_empty() {
+                    base_title
+                } else {
+                    format!("{} [{}]", base_title, acc_label)
+                };
+                let ctx = get_or_create_account_context(&mut google_contexts, &ctrl_loop.install_dir, &acc_id);
+                if let Some(win) = spawn_google_child_window(
+                    target,
+                    child_ipc_proxy.clone(),
+                    ctx,
+                    id,
+                    "browser",
+                    &acc_id,
+                    &acc_label,
+                    &full_title,
+                    &br_url,
+                    (1080.0, 740.0),
+                    browser_counter,
+                    Vec::new(),
+                ) {
+                    let wid = win.window.id();
+                    children.insert(wid, win);
+                    sync_windows_snapshot(&rt, &ctrl_loop, &children);
+                } else {
+                    open_url_in_browser(&br_url);
                 }
             }
 
             Event::UserEvent(AppEvent::OpenAccountLogin {
                 account_id,
                 account_label,
+                add_session,
             }) => {
+                let login_url = if add_session {
+                    "https://accounts.google.com/AddSession?continue=https%3A%2F%2Fmyaccount.google.com%2F"
+                } else {
+                    "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmyaccount.google.com%2F"
+                };
                 let win_key = format!("login-{}", account_id);
                 let existing = children
                     .iter()
@@ -3670,6 +4624,11 @@ fn main() {
                         w.window.set_minimized(false);
                         w.window.set_focus();
                         w.visible = true;
+                        let url_json = serde_json::to_string(login_url).unwrap_or_default();
+                        let _ = w.webview.evaluate_script(&format!(
+                            "window.location.href = {};",
+                            url_json
+                        ));
                     }
                     sync_windows_snapshot(&rt, &ctrl_loop, &children);
                 } else {
@@ -3683,7 +4642,7 @@ fn main() {
                         &account_id,
                         &account_label,
                         "登录 Google 账号",
-                        "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmyaccount.google.com%2F",
+                        login_url,
                         (540.0, 680.0),
                         1,
                         Vec::new(),
@@ -3695,6 +4654,14 @@ fn main() {
                 }
             }
 
+            Event::UserEvent(AppEvent::RefreshAccountDetect) => {
+                for w in children.values() {
+                    let _ = w
+                        .webview
+                        .evaluate_script("window.__e2aDetectAccount && window.__e2aDetectAccount(true);");
+                }
+            }
+
             Event::UserEvent(AppEvent::GoogleAccountDetected {
                 account_id,
                 email,
@@ -3703,7 +4670,31 @@ fn main() {
                 let changed_win_tag = rt.block_on(async {
                     let mut st = ctrl_loop.local_state.write().await;
                     let mut changed = false;
-                    if let Some(acc) = st.accounts.iter_mut().find(|a| a.id == account_id) {
+                    // If another existing slot already holds this exact email, switch to it cleanly
+                    if let Some(existing_id) = st
+                        .accounts
+                        .iter()
+                        .find(|a| {
+                            a.id != account_id
+                                && a.email
+                                    .as_deref()
+                                    .map(|e| e.eq_ignore_ascii_case(&email))
+                                    .unwrap_or(false)
+                        })
+                        .map(|a| a.id.clone())
+                    {
+                        if st.active_account_id != existing_id {
+                            st.active_account_id = existing_id;
+                            changed = true;
+                        }
+                        st.sanitize_accounts(Some(&ctrl_loop.install_dir));
+                    } else if let Some(idx) = st
+                        .accounts
+                        .iter()
+                        .position(|a| a.id == account_id)
+                        .or_else(|| (!st.accounts.is_empty()).then_some(0))
+                    {
+                        let acc = &mut st.accounts[idx];
                         if acc.email.as_deref() != Some(email.as_str()) {
                             acc.email = Some(email.clone());
                             acc.label = email.clone();
@@ -3745,16 +4736,60 @@ fn main() {
                     .find(|(_, w)| w.id == id)
                     .map(|(k, _)| *k);
                 if let Some(wid) = found_wid {
+                    let target_kind = children
+                        .get(&wid)
+                        .map(|w| w.kind.clone())
+                        .unwrap_or_default();
+                    let is_docked = target_kind == "gemini" || target_kind == "translate";
                     match action.as_str() {
                         "focus" => {
+                            if is_docked {
+                                for (&owid, ow) in children.iter_mut() {
+                                    if owid != wid
+                                        && ow.visible
+                                        && (ow.kind == "gemini" || ow.kind == "translate")
+                                    {
+                                        ow.window.set_visible(false);
+                                        ow.visible = false;
+                                    }
+                                }
+                            }
                             if let Some(w) = children.get_mut(&wid) {
-                                if w.kind == "gemini" {
-                                    position_gemini_outside_right(&window, &w.window);
+                                if is_docked {
+                                    position_sidecar_outside_right(&window, &w.window);
                                 }
                                 w.window.set_visible(true);
                                 w.window.set_minimized(false);
                                 w.window.set_focus();
                                 w.visible = true;
+                            }
+                        }
+                        "toggle" => {
+                            let cur_vis = children.get(&wid).map(|w| w.visible).unwrap_or(false);
+                            if is_docked && !cur_vis {
+                                for (&owid, ow) in children.iter_mut() {
+                                    if owid != wid
+                                        && ow.visible
+                                        && (ow.kind == "gemini" || ow.kind == "translate")
+                                    {
+                                        ow.window.set_visible(false);
+                                        ow.visible = false;
+                                    }
+                                }
+                            }
+                            if let Some(w) = children.get_mut(&wid) {
+                                if cur_vis {
+                                    w.window.set_visible(false);
+                                    w.visible = false;
+                                } else {
+                                    if is_docked {
+                                        position_sidecar_outside_right(&window, &w.window);
+                                    }
+                                    w.window.set_visible(true);
+                                    w.window.set_minimized(false);
+                                    w.window.set_focus();
+                                    w.visible = true;
+                                }
                             }
                         }
                         "pin" => {
@@ -3764,8 +4799,7 @@ fn main() {
                             }
                         }
                         "close" => {
-                            let is_gem = gemini_wins.values().any(|&g| g == wid);
-                            if is_gem {
+                            if is_docked {
                                 if let Some(w) = children.get_mut(&wid) {
                                     w.window.set_visible(false);
                                     w.visible = false;
@@ -3889,6 +4923,7 @@ async fn start_daily_server(c: Arc<DailyController>) -> Result<u16> {
         .route("/api/accounts/add-login", post(handle_account_add_login))
         .route("/api/accounts/remove", post(handle_account_remove))
         .route("/api/accounts/open-login", post(handle_account_open_login))
+        .route("/api/accounts/refresh", post(handle_accounts_refresh))
         .route("/api/agy/prepare-cli", post(handle_agy_cli_prepare))
         .route("/api/proxy/start", post(handle_proxy_start))
         .route("/api/proxy/stop", post(handle_proxy_stop))
@@ -3913,6 +4948,20 @@ async fn start_daily_server(c: Arc<DailyController>) -> Result<u16> {
         .route("/api/tools/organize-preview", post(handle_organize_preview))
         .route("/api/tools/organize-exec", post(handle_organize_exec))
         .route("/api/tools/run-with-files", post(handle_tool_run_with_files))
+        .route("/api/tools/converter/status", get(handle_converter_status))
+        .route("/api/tools/converter/prepare", post(handle_converter_prepare))
+        .route("/api/tools/converter/convert", post(handle_converter_convert))
+        .route("/api/tools/converter/job", get(handle_converter_job))
+        .route("/api/tools/converter/jobs", get(handle_converter_jobs))
+        .route("/api/tools/desktop/analyze", post(handle_desktop_analyze))
+        .route("/api/tools/desktop/apply", post(handle_desktop_apply))
+        .route("/api/tools/desktop/backups", get(handle_desktop_backups))
+        .route("/api/tools/desktop/restore", post(handle_desktop_restore))
+        .route("/api/tools/desktop/pick-icon", post(handle_desktop_pick_icon))
+        .route("/api/tools/summary/run", post(handle_summary_run))
+        .route("/api/tools/summary/job", get(handle_summary_job))
+        .route("/api/outputs/config", get(handle_outputs_config))
+        .route("/api/outputs/set-dir", post(handle_outputs_set_dir))
         .route("/api/files/pick-only", post(handle_pick_files_only))
         .route("/api/files/pick-stage", post(handle_pick_and_stage_files))
         .route("/api/explorer/catalog", get(handle_explorer_catalog))
@@ -3930,6 +4979,8 @@ async fn start_daily_server(c: Arc<DailyController>) -> Result<u16> {
         .route("/api/app/quit", post(handle_quit))
         // Open AGY Local Control Bridge endpoints
         .route("/api/agent/gemini/open", post(handle_agent_gemini_open))
+        .route("/api/agent/translate/open", post(handle_agent_translate_open))
+        .route("/api/agent/browser/open", post(handle_agent_browser_open))
         .route("/api/agent/notebooklm/open", post(handle_agent_notebooklm_open))
         .route("/api/agent/ui/control", post(handle_agent_ui_control))
         .route("/api/agent/windows", get(handle_agent_windows))
@@ -4047,6 +5098,10 @@ fn run_headless_smoke(exe: PathBuf) -> Result<()> {
             .route("/api/update/status", get(handle_update_status))
             .route("/api/explorer/catalog", get(handle_explorer_catalog))
             .route("/api/tools/organize-preview", post(handle_organize_preview))
+            .route("/api/outputs/config", get(handle_outputs_config))
+            .route("/api/tools/converter/status", get(handle_converter_status))
+            .route("/api/tools/converter/jobs", get(handle_converter_jobs))
+            .route("/api/tools/desktop/backups", get(handle_desktop_backups))
             .with_state(ctrl.clone());
         tokio::spawn(async move {
             let _ = axum::serve(listener, app).await;
@@ -4070,7 +5125,7 @@ fn run_headless_smoke(exe: PathBuf) -> Result<()> {
             bail!("Daily status failed: {}", body);
         }
 
-        // 3. v3 Logs, Windows, Quota & Update endpoints check
+        // 3. Offline checks for Logs, Windows, Quota, Outputs, Converter, Desktop Backups, Catalog & UI Control
         let logs: serde_json::Value = client
             .get(format!("http://127.0.0.1:{}/api/logs", port))
             .header("X-Easy2AGY-Token", &ctrl.token)
@@ -4105,6 +5160,50 @@ fn run_headless_smoke(exe: PathBuf) -> Result<()> {
             bail!("Quota endpoint failed");
         }
 
+        let out_cfg: serde_json::Value = client
+            .get(format!("http://127.0.0.1:{}/api/outputs/config", port))
+            .header("X-Easy2AGY-Token", &ctrl.token)
+            .send()
+            .await?
+            .json()
+            .await?;
+        if out_cfg["ok"].as_bool() != Some(true) || out_cfg["data"]["summaries_effective"].as_str().is_none() {
+            bail!("Outputs config endpoint failed");
+        }
+
+        let conv_status: serde_json::Value = client
+            .get(format!("http://127.0.0.1:{}/api/tools/converter/status", port))
+            .header("X-Easy2AGY-Token", &ctrl.token)
+            .send()
+            .await?
+            .json()
+            .await?;
+        if conv_status["ok"].as_bool() != Some(true) || conv_status["data"]["tools"].as_array().is_none() {
+            bail!("Converter status endpoint failed");
+        }
+
+        let conv_jobs: serde_json::Value = client
+            .get(format!("http://127.0.0.1:{}/api/tools/converter/jobs", port))
+            .header("X-Easy2AGY-Token", &ctrl.token)
+            .send()
+            .await?
+            .json()
+            .await?;
+        if conv_jobs["ok"].as_bool() != Some(true) {
+            bail!("Converter jobs endpoint failed");
+        }
+
+        let desk_backups: serde_json::Value = client
+            .get(format!("http://127.0.0.1:{}/api/tools/desktop/backups", port))
+            .header("X-Easy2AGY-Token", &ctrl.token)
+            .send()
+            .await?
+            .json()
+            .await?;
+        if desk_backups["ok"].as_bool() != Some(true) {
+            bail!("Desktop backups endpoint failed");
+        }
+
         let cat: serde_json::Value = client
             .get(format!("http://127.0.0.1:{}/api/explorer/catalog", port))
             .header("X-Easy2AGY-Token", &ctrl.token)
@@ -4114,6 +5213,18 @@ fn run_headless_smoke(exe: PathBuf) -> Result<()> {
             .await?;
         if cat["ok"].as_bool() != Some(true) {
             bail!("Explorer catalog endpoint failed");
+        }
+
+        let ui_ctrl: serde_json::Value = client
+            .post(format!("http://127.0.0.1:{}/api/agent/ui/control", port))
+            .header("X-Easy2AGY-Token", &ctrl.token)
+            .json(&serde_json::json!({"navigate": "home"}))
+            .send()
+            .await?
+            .json()
+            .await?;
+        if ui_ctrl["ok"].as_bool() != Some(true) {
+            bail!("UI control endpoint failed");
         }
 
         let org_prev: serde_json::Value = client
@@ -4129,13 +5240,14 @@ fn run_headless_smoke(exe: PathBuf) -> Result<()> {
         }
 
         println!(
-            "APP_SMOKE_OK version={} port={} agy_installed={} logs={} windows={} catalog={}",
+            "APP_SMOKE_OK version={} port={} agy_installed={} logs={} windows={} catalog={} tools={}",
             body["data"]["app_version"],
             port,
             body["data"]["antigravity"]["installed"],
             logs["data"].as_array().map(|a| a.len()).unwrap_or(0),
             wins["data"].as_array().map(|a| a.len()).unwrap_or(0),
             cat["data"].as_array().map(|a| a.len()).unwrap_or(0),
+            conv_status["data"]["tools"].as_array().map(|a| a.len()).unwrap_or(0),
         );
         Ok(())
     })

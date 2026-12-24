@@ -149,10 +149,12 @@ pub fn inspect_uninstall_plan(install_dir: &Path, default_workspace_name: &str) 
         0
     };
 
-    let managed_names: [&str; 12] = [
+    let managed_names: [&str; 14] = [
         "core",
         "data",
         "cache",
+        "tools",
+        "outputs",
         "antigravity",
         "easy2agy.exe",
         "easy2agy",
@@ -180,9 +182,9 @@ pub fn inspect_uninstall_plan(install_dir: &Path, default_workspace_name: &str) 
     let will_remove_items = vec![
         "关闭加速并安全恢复 Windows 正常网络代理".to_string(),
         "卸载 Antigravity 客户端程序（antigravity 文件夹）".to_string(),
-        "删除内置加速内核、订阅缓存与日志（core / data / cache）".to_string(),
+        "删除内置加速内核、工具包、订阅缓存与日志（core / tools / data / cache）".to_string(),
         "删除桌面与开始菜单快捷方式及系统卸载项".to_string(),
-        "删除主程序 Easy2AGY.exe（绝不删除您的其他个人文件）".to_string(),
+        "删除主程序 Easy2AGY.exe（绝不删除您的个人文件与产出文件夹）".to_string(),
     ];
 
     UninstallPlan {
@@ -272,7 +274,7 @@ pub fn execute_safe_uninstall_opts(
     }
 
     // 4. Remove ONLY explicitly allowlisted managed subdirectories & files
-    for sub in ["core", "data", "cache"] {
+    for sub in ["core", "data", "cache", "tools"] {
         let p = install_dir.join(sub);
         if p.exists() && std::fs::remove_dir_all(&p).is_ok() {
             removed.push(format!("已清理内部目录 {}", sub));
@@ -291,7 +293,7 @@ pub fn execute_safe_uninstall_opts(
         }
     }
 
-    // 5. Handle user's AI workspace carefully (preserved by default!)
+    // 5. Handle user's AI workspace & outputs carefully (preserved by default!)
     let ws_dir = install_dir.join(&marker_ws);
     if ws_dir.exists() {
         if delete_workspace {
@@ -301,6 +303,10 @@ pub fn execute_safe_uninstall_opts(
         } else {
             preserved.push(format!("已为您安全保留「{}」中的个人文件", marker_ws));
         }
+    }
+    let outputs_dir = install_dir.join("outputs");
+    if outputs_dir.exists() {
+        preserved.push("已为您安全保留「outputs」中的 AI 产出与转换文件".to_string());
     }
 
     // 6. Remove shortcuts, Start Menu folder, Uninstall registry entry, and %LOCALAPPDATA%\Easy2AGY pointer
@@ -322,7 +328,11 @@ pub fn execute_safe_uninstall_opts(
     if let Ok(rd) = std::fs::read_dir(install_dir) {
         for entry in rd.flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
-            if !name.eq_ignore_ascii_case("Easy2AGY.exe") && !name.eq_ignore_ascii_case("Easy2AGY") {
+            if !name.eq_ignore_ascii_case("Easy2AGY.exe")
+                && !name.eq_ignore_ascii_case("Easy2AGY")
+                && !name.eq_ignore_ascii_case("outputs")
+                && !name.eq_ignore_ascii_case(&marker_ws)
+            {
                 extra_remaining.push(name);
             }
         }
@@ -550,6 +560,29 @@ mod tests {
         let outcome = execute_safe_uninstall_opts(&inst, "测试助手", "我的AI工作区", true, false, false, false).unwrap();
         assert!(outcome.folder_fully_removed);
         assert!(!inst.exists());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn uninstall_cleans_tools_and_preserves_outputs_without_false_external_flag() {
+        let base = std::env::temp_dir().join(format!("e2agy_uninst_tools_{}", rand::random::<u32>()));
+        let inst = base.join(MANAGED_SUBFOLDER_NAME);
+        std::fs::create_dir_all(inst.join("tools").join("ffmpeg")).unwrap();
+        std::fs::create_dir_all(inst.join("outputs").join("summaries")).unwrap();
+        std::fs::write(inst.join("tools").join("ffmpeg").join("ffmpeg.exe"), b"bin").unwrap();
+        std::fs::write(inst.join("outputs").join("summaries").join("note.md"), b"ok").unwrap();
+        std::fs::write(inst.join("Easy2AGY.exe"), b"fake").unwrap();
+        write_managed_marker(&inst, "测试助手", "我的AI工作区").unwrap();
+
+        let plan = inspect_uninstall_plan(&inst, "我的AI工作区");
+        assert!(!plan.has_external_user_files);
+        assert!(plan.external_entries.is_empty());
+
+        let outcome = execute_safe_uninstall_opts(&inst, "测试助手", "我的AI工作区", false, false, false, false).unwrap();
+        assert!(!inst.join("tools").exists());
+        assert!(inst.join("outputs").join("summaries").join("note.md").exists());
+        assert!(!outcome.folder_fully_removed);
 
         let _ = std::fs::remove_dir_all(&base);
     }

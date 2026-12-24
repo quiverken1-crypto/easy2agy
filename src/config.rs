@@ -316,20 +316,14 @@ fn default_active_account_id() -> String {
     "default".to_string()
 }
 
-pub fn account_webview_subdir(account_id: &str) -> String {
-    if account_id == "default" || account_id == "family" {
-        // Keep exact shared_google folder so existing logins stay intact across upgrades!
-        "shared_google".to_string()
-    } else {
-        let safe: String = account_id
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
-            .collect();
-        format!(
-            "shared_google_{}",
-            if safe.is_empty() { "alt" } else { &safe }
-        )
-    }
+pub fn unified_google_webview_subdir() -> &'static str {
+    "shared_google"
+}
+
+pub fn account_webview_subdir(_account_id: &str) -> String {
+    // Unify all Google/YouTube/NotebookLM/Translate/Browser windows onto a single shared
+    // WebContext directory so cookies and sign-in state never split across legacy slots.
+    unified_google_webview_subdir().to_string()
 }
 
 /// Heuristically check whether a WebView2/WKWebView profile directory already holds persistent cookies.
@@ -394,6 +388,14 @@ pub struct LocalState {
     pub active_account_id: String,
     #[serde(default = "default_true")]
     pub auto_check_update_on_start: bool,
+    #[serde(default)]
+    pub custom_output_dir: Option<PathBuf>,
+    #[serde(default)]
+    pub custom_output_projects: Option<PathBuf>,
+    #[serde(default)]
+    pub custom_output_summaries: Option<PathBuf>,
+    #[serde(default)]
+    pub custom_output_converted: Option<PathBuf>,
 }
 
 fn default_true() -> bool {
@@ -426,6 +428,10 @@ impl LocalState {
             accounts: default_account_profiles(),
             active_account_id: default_active_account_id(),
             auto_check_update_on_start: true,
+            custom_output_dir: None,
+            custom_output_projects: None,
+            custom_output_summaries: None,
+            custom_output_converted: None,
         }
     }
 
@@ -443,9 +449,10 @@ impl LocalState {
         self.sanitize_accounts(None);
     }
 
-    /// Clean up any legacy synthetic slots ("家人常用号" / "共享主力号") while preserving
-    /// real detected accounts and existing WebView2 cookie profiles.
-    pub fn sanitize_accounts(&mut self, install_dir: Option<&Path>) {
+    /// Clean up any legacy synthetic slots ("家人常用号" / "共享主力号") and empty legacy `acct_*`
+    /// slots while preserving real detected accounts. All accounts share the unified `shared_google`
+    /// WebView profile directory.
+    pub fn sanitize_accounts(&mut self, _install_dir: Option<&Path>) {
         for acc in &mut self.accounts {
             if is_legacy_synthetic_label(&acc.label) {
                 acc.label.clear();
@@ -456,7 +463,6 @@ impl LocalState {
             }
         }
 
-        // Drop unused legacy secondary slots (e.g., unused "shared") that have neither detected identity nor cookies.
         let primary_id = self
             .accounts
             .first()
@@ -477,10 +483,7 @@ impl LocalState {
                     .map(|s| !s.trim().is_empty())
                     .unwrap_or(false)
                 || (!acc.label.trim().is_empty() && !is_legacy_synthetic_label(&acc.label));
-            let has_cookies = install_dir
-                .map(|d| has_webview_session_cookies(d, &acc.id))
-                .unwrap_or(false);
-            has_identity || has_cookies
+            has_identity
         });
 
         if self.accounts.is_empty() {
@@ -729,5 +732,80 @@ mod tests {
         assert_eq!(st.active_account_id, "family");
         assert_eq!(account_webview_subdir("family"), "shared_google");
         assert_eq!(account_webview_subdir("default"), "shared_google");
+        assert_eq!(account_webview_subdir("acct_12345"), "shared_google");
+        assert_eq!(unified_google_webview_subdir(), "shared_google");
+    }
+
+    #[test]
+    fn local_state_deserializes_without_output_fields_and_upgrade_preserves_them() {
+        let legacy_json = r#"{
+            "installed": true,
+            "install_dir": "D:\\Easy2AGY_App",
+            "agy_install_dir": null,
+            "routing_mode": "rule_social",
+            "last_sub_update": null,
+            "sub_userinfo": null,
+            "selected_node": null
+        }"#;
+        let parsed: LocalState =
+            serde_json::from_str(legacy_json).expect("legacy state.json should deserialize");
+        assert!(parsed.custom_output_dir.is_none());
+        assert!(parsed.custom_output_projects.is_none());
+        assert!(parsed.custom_output_summaries.is_none());
+        assert!(parsed.custom_output_converted.is_none());
+
+        let preset = PresetConfig::default();
+        let mut upgraded_src = parsed;
+        upgraded_src.custom_output_dir = Some(PathBuf::from(r"E:\AGY_Outputs"));
+        upgraded_src.custom_output_projects = Some(PathBuf::from(r"E:\AGY_Projects"));
+        upgraded_src.custom_output_summaries = Some(PathBuf::from(r"E:\AGY_Summaries"));
+        upgraded_src.custom_output_converted = Some(PathBuf::from(r"E:\AGY_Converted"));
+
+        let merged =
+            LocalState::merge_for_upgrade(upgraded_src, PathBuf::from(r"D:\Easy2AGY_App"), &preset);
+        assert_eq!(
+            merged.custom_output_dir.as_deref(),
+            Some(Path::new(r"E:\AGY_Outputs"))
+        );
+        assert_eq!(
+            merged.custom_output_projects.as_deref(),
+            Some(Path::new(r"E:\AGY_Projects"))
+        );
+        assert_eq!(
+            merged.custom_output_summaries.as_deref(),
+            Some(Path::new(r"E:\AGY_Summaries"))
+        );
+        assert_eq!(
+            merged.custom_output_converted.as_deref(),
+            Some(Path::new(r"E:\AGY_Converted"))
+        );
+    }
+
+    #[test]
+    fn sanitize_accounts_unifies_webview_subdir_and_prunes_empty_legacy_acct_slots() {
+        let preset = PresetConfig::default();
+        let mut st = LocalState::new_installed(PathBuf::from(r"D:\Easy2AGY_App"), &preset);
+        st.accounts = vec![
+            AccountProfile {
+                id: "default".into(),
+                email: Some("user@gmail.com".into()),
+                display_name: None,
+                label: String::new(),
+                note: None,
+            },
+            AccountProfile {
+                id: "acct_9988".into(),
+                email: None,
+                display_name: None,
+                label: String::new(),
+                note: None,
+            },
+        ];
+        st.active_account_id = "acct_9988".into();
+        st.sanitize_accounts(None);
+        assert_eq!(st.accounts.len(), 1);
+        assert_eq!(st.accounts[0].id, "default");
+        assert_eq!(st.active_account_id, "default");
+        assert_eq!(account_webview_subdir("acct_9988"), "shared_google");
     }
 }

@@ -144,7 +144,7 @@ async fn handle_test_sub(
                 msg.push_str(&format!(" · {}", u.summary_cn()));
             }
             if r.non_hk_estimate == 0 {
-                msg.push_str(" ⚠️ 未检测到非香港节点！");
+                msg.push_str(" [提示] 未检测到非香港节点！");
             }
             Ok(ok_json(r, Some(msg)))
         }

@@ -69,7 +69,7 @@ pub struct StagedFilesResult {
 #[derive(Debug, Clone, Serialize)]
 pub struct CatalogLocation {
     pub id: String,
-    /// "workspace" | "project" | "conversation" | "organized"
+    /// "workspace" | "outputs" | "project" | "conversation" | "organized"
     pub kind: String,
     pub kind_label: String,
     pub name: String,
@@ -750,6 +750,31 @@ pub fn scan_workspace_catalog(install_dir: &Path, workspace_name: &str) -> Vec<C
         }
     }
 
+    // 1b. Easy2AGY Outputs (`<install_dir>/outputs/{agy_projects,summaries,converted}`)
+    let outputs_root = install_dir.join("outputs");
+    for (sub, id, name, subtitle) in [
+        ("agy_projects", "out-projects", "AI 项目产出", "AGY 生成的项目与脚本产出"),
+        ("summaries", "out-summaries", "文档总结产出", "AGY 静默生成的文档总结"),
+        ("converted", "out-converted", "格式转换产出", "音视频、图片与文档转换结果"),
+    ] {
+        let out_dir = outputs_root.join(sub);
+        if out_dir.exists() && out_dir.is_dir() {
+            let (cnt, ts) = count_visible_files_shallow(&out_dir);
+            push_unique(CatalogLocation {
+                id: id.into(),
+                kind: "outputs".into(),
+                kind_label: "产出".into(),
+                name: name.into(),
+                path: out_dir.display().to_string(),
+                exists: true,
+                file_count: cnt,
+                modified_ts: ts,
+                modified_label: format_timestamp_label(ts),
+                subtitle: subtitle.into(),
+            });
+        }
+    }
+
     // 2. Desktop / Downloads organized folders (`已整理_YYYYMM`)
     let mut organized_locs: Vec<CatalogLocation> = Vec::new();
     for (base_opt, base_label) in [(dirs::desktop_dir(), "桌面"), (dirs::download_dir(), "下载")] {
@@ -1118,5 +1143,29 @@ mod tests {
         let (title2, ts2) = parse_pbtxt_annotation(raw_oct);
         assert_eq!(title2.as_deref(), Some("你好"));
         assert_eq!(ts2, Some(1700000000));
+    }
+
+    #[test]
+    fn scan_workspace_catalog_indexes_outputs_subdirs() {
+        let base = std::env::temp_dir().join(format!("e2agy_cat_test_{}", rand::random::<u32>()));
+        let ws = base.join("我的AI工作区");
+        let out_proj = base.join("outputs").join("agy_projects");
+        let out_sum = base.join("outputs").join("summaries");
+        let out_conv = base.join("outputs").join("converted");
+        std::fs::create_dir_all(&ws).unwrap();
+        std::fs::create_dir_all(&out_proj).unwrap();
+        std::fs::create_dir_all(&out_sum).unwrap();
+        std::fs::create_dir_all(&out_conv).unwrap();
+        std::fs::write(out_sum.join("notes_总结.md"), b"# summary").unwrap();
+
+        let catalog = scan_workspace_catalog(&base, "我的AI工作区");
+        let outputs: Vec<&CatalogLocation> =
+            catalog.iter().filter(|c| c.kind == "outputs").collect();
+        assert_eq!(outputs.len(), 3);
+        assert!(outputs.iter().all(|c| c.kind_label == "产出"));
+        let sum_entry = outputs.iter().find(|c| c.id == "out-summaries").unwrap();
+        assert_eq!(sum_entry.file_count, 1);
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -115,7 +115,10 @@ ul.items li { margin-bottom: 4px; }
 </div>
 
 <div class="card hidden" id="stepResult">
-  <div class="title" style="margin-bottom:8px;">✓ 卸载已完成</div>
+  <div class="title" style="margin-bottom:8px;display:flex;align-items:center;gap:8px;">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--ok)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.5 2.5 4.8-5"/></svg>
+    <span>卸载已完成</span>
+  </div>
   <div class="sub" id="resSummary" style="margin-bottom:14px;color:var(--fg);"></div>
   <ul class="items" id="resRemoved"></ul>
   <div class="warn-box hidden" id="resPreserved" style="background:var(--ok-soft);color:var(--ok);"></div>
@@ -145,7 +148,7 @@ async function loadPlan() {
     const p = await api('/api/uninstall/plan');
     document.getElementById('installDirText').textContent = p.install_dir;
     document.getElementById('verifyBadge').textContent = p.is_verified_managed_dir
-      ? '✓ 已校验专属隔离目录（三重防误删保护已启用）'
+      ? '已校验专属隔离目录（三重防误删保护已启用）'
       : '安全白名单模式（仅移除本助手已知文件）';
     document.getElementById('removeList').innerHTML = (p.will_remove_items || []).map(x => `<li>${x}</li>`).join('');
     if (p.workspace_exists) {
