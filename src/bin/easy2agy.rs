@@ -2681,16 +2681,29 @@ fn main() {
     let is_autostart = args.iter().any(|a| a == "--autostart");
     let is_post_update = args.iter().any(|a| a == "--post-update");
 
-    let _guard = match SingleInstanceGuard::acquire("Local\\Easy2AGY_Daily_SingleInstance_V3") {
-        Some(g) => g,
-        None => {
-            if !is_autostart {
-                show_info_messagebox(
-                    "Antigravity AI 助手已在运行",
-                    "助手正在后台为您保持网络加速，请点屏幕右下角任务栏托盘图标打开主界面。",
-                );
+    // When restarting immediately after an OTA update, retry acquiring the single-instance lock
+    // for up to 5 seconds so the old exiting instance has plenty of time to exit cleanly!
+    let _guard = {
+        let max_tries = if is_post_update { 25 } else { 1 };
+        let mut acquired = None;
+        for _ in 0..max_tries {
+            if let Some(g) = SingleInstanceGuard::acquire("Local\\Easy2AGY_Daily_SingleInstance_V3") {
+                acquired = Some(g);
+                break;
             }
-            return;
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        match acquired {
+            Some(g) => g,
+            None => {
+                if !is_autostart {
+                    show_info_messagebox(
+                        "Antigravity AI 助手已在运行",
+                        "助手正在后台为您保持网络加速，请点屏幕右下角任务栏托盘图标打开主界面。",
+                    );
+                }
+                return;
+            }
         }
     };
 

@@ -844,7 +844,7 @@ button { font-family: inherit; }
 
     <div class="maint-tabs">
       <button class="chip active" onclick="switchMaintTab('logs', this)">日志与接口</button>
-      <button class="chip" onclick="switchMaintTab('github', this)">GitHub 同步更新</button>
+      <button class="chip" onclick="switchMaintTab('github', this)">版本更新</button>
       <button class="chip" onclick="switchMaintTab('sub', this)">订阅与账号</button>
       <button class="chip" onclick="switchMaintTab('system', this)">体检与维护</button>
     </div>
@@ -867,29 +867,34 @@ button { font-family: inherit; }
       <div class="log-box" id="logBox"></div>
     </div>
 
-    <!-- Tab 2: GitHub OTA Sync -->
+    <!-- Tab 2: Zero-Config Auto Update (Built-in Repo, No Family Input Needed!) -->
     <div class="maint-pane" id="mp-github">
       <div class="card">
-        <div class="card-title">GitHub 仓库自动更新推送</div>
-        <div class="field">
-          <label>绑定的 GitHub 仓库（格式：用户名/仓库名，例如 quiverken1-crypto/easy2agy）</label>
-          <div class="input-row">
-            <input class="text-input" id="ghRepoInput" placeholder="quiverken1-crypto/easy2agy">
-            <button class="btn btn-p" onclick="saveGithubRepo()">保存并检测</button>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+          <div>
+            <div class="card-title" style="margin-bottom:2px;">应用版本自动更新</div>
+            <div style="font-size:0.8rem;color:var(--fg-2);" id="ghStatusLine">当前版本 v3.0.0-beta.5 · 已自动对接更新通道</div>
           </div>
-        </div>
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;flex-wrap:wrap;">
-          <div style="font-size:0.8rem;color:var(--fg-2);" id="ghStatusLine">当前版本 v3.0.0-beta.4</div>
           <div style="display:flex;gap:6px;">
             <button class="btn btn-sm" id="btnCheckGh" onclick="checkGithubUpdate()">立即检查更新</button>
-            <button class="btn btn-p btn-sm hidden" id="btnApplyGh" onclick="applyGithubUpdate()">一键同步升级</button>
+            <button class="btn btn-p btn-sm hidden" id="btnApplyGh" onclick="applyGithubUpdate()">一键升级</button>
           </div>
         </div>
         <div class="maint-card" style="margin-top:12px;">
-          <div><div style="font-weight:600;font-size:0.82rem;">每次启动自动检测更新</div><div style="font-size:0.73rem;color:var(--fg-2);">打开助手时后台检测 GitHub 新版本并提示</div></div>
+          <div><div style="font-weight:600;font-size:0.82rem;">每次启动自动检测更新</div><div style="font-size:0.73rem;color:var(--fg-2);">打开助手时后台检测新版本并提示，无需手动配置</div></div>
           <button class="sw on" id="swAutoCheckUpd" onclick="toggleSetting('auto_check_update_on_start')"></button>
         </div>
         <div class="json-preview hidden" id="ghNotesBox" style="margin-top:10px;background:var(--input);border:1px solid var(--border);border-radius:10px;"></div>
+        <details style="margin-top:12px;">
+          <summary style="font-size:0.74rem;color:var(--fg-3);cursor:pointer;user-select:none;">维护者选项（家人无需修改）</summary>
+          <div class="field" style="margin-top:8px;">
+            <label>更新源仓库（已内置默认通道，仅更换仓库时需调整）</label>
+            <div class="input-row">
+              <input class="text-input" id="ghRepoInput" placeholder="quiverken1-crypto/easy2agy">
+              <button class="btn btn-sm" onclick="saveGithubRepo()">保存</button>
+            </div>
+          </div>
+        </details>
       </div>
     </div>
 
@@ -1243,11 +1248,9 @@ function renderAll() {
   if (hasUpd) {
     ghLine.textContent = `发现新版本 ${upd.latest_tag}（当前 v${st.app_version}）`;
   } else if (upd.last_error) {
-    ghLine.textContent = `检测提示：${upd.last_error}`;
-  } else if (st.github_repo) {
-    ghLine.textContent = `已绑定 ${st.github_repo} · 当前 v${st.app_version} 已是最新${upd.last_checked ? '（' + upd.last_checked + '）' : ''}`;
+    ghLine.textContent = `暂未连上更新服务器：${upd.last_error}`;
   } else {
-    ghLine.textContent = `当前 v${st.app_version} · 填写 GitHub 仓库即可自动向家人推送更新`;
+    ghLine.textContent = `当前 v${st.app_version} 已是最新${upd.last_checked ? ' · 检测于 ' + upd.last_checked : ''}`;
   }
   document.getElementById('btnApplyGh').classList.toggle('hidden', !hasUpd);
   const notesBox = document.getElementById('ghNotesBox');
@@ -1542,7 +1545,7 @@ async function applyGithubUpdate() {
     stopFastProgressPoll();
     showFb(e.message, maintOpen ? 'maintFb' : 'inlineFb');
     if (b1) { b1.disabled = false; b1.textContent = '立即更新'; }
-    if (b2) { b2.disabled = false; b2.textContent = '一键同步升级'; }
+    if (b2) { b2.disabled = false; b2.textContent = '一键升级'; }
   }
 }
 

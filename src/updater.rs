@@ -405,11 +405,31 @@ pub async fn download_and_stage_update(
 }
 
 pub fn spawn_restarted_app(exe_path: &Path) -> Result<()> {
-    Command::new(exe_path)
-        .arg("--post-update")
-        .spawn()
-        .with_context(|| format!("无法重启新版本程序：{}", exe_path.display()))?;
-    Ok(())
+    #[cfg(target_os = "windows")]
+    {
+        // Use a hidden cmd delay so the exiting process cleanly releases its SingleInstanceGuard mutex
+        // and WebView2 folder lock BEFORE the updated EXE starts and shows its main window!
+        use crate::win_sys::CREATE_NO_WINDOW;
+        use std::os::windows::process::CommandExt;
+        let escaped = exe_path.display().to_string().replace('"', "");
+        let script = format!("ping 127.0.0.1 -n 2 >nul & start \"\" \"{}\" --post-update", escaped);
+        Command::new("cmd.exe")
+            .args(["/C", &script])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .with_context(|| format!("无法安排新版本重启：{}", exe_path.display()))?;
+        return Ok(());
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let escaped = exe_path.display().to_string().replace('\'', "'\\''");
+        let script = format!("sleep 1; '{}' --post-update >/dev/null 2>&1 &", escaped);
+        Command::new("sh")
+            .args(["-c", &script])
+            .spawn()
+            .with_context(|| format!("无法安排新版本重启：{}", exe_path.display()))?;
+        Ok(())
+    }
 }
 
 fn verify_binary_header(path: &Path) -> Result<()> {
