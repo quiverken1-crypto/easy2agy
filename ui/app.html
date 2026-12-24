@@ -383,57 +383,96 @@ button { font-family: inherit; }
 .delay-tag.none { background: var(--pill); color: var(--fg-3); }
 .hk-tag { font-size: 0.67rem; padding: 1px 5.5px; border-radius: 5px; background: var(--warn-soft); color: var(--warn); white-space: nowrap; flex-shrink: 0; }
 
-/* ===== HIDDEN MAINTENANCE SHEET (Bottom-left Gear) ===== */
+/* ===== CLEAN SETTINGS SHEET (Bottom-left Gear) ===== */
 .maint-sheet {
   position: absolute; inset: 0; background: var(--bg); z-index: 25;
-  padding: 22px 28px; overflow-y: auto; display: none; flex-direction: column; gap: 14px;
+  padding: 24px 30px 76px; overflow-y: auto; display: none; flex-direction: column;
 }
 .maint-sheet.open { display: flex; }
-.maint-tabs { display: flex; gap: 6px; flex-wrap: wrap; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
-.maint-pane { display: none; flex-direction: column; gap: 11px; }
-.maint-pane.active { display: flex; }
+.maint-inner { width: 100%; max-width: 640px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+.set-card {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 15px; overflow: hidden;
+}
+.set-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 13px 16px; border-bottom: 1px solid var(--border);
+}
+.set-row:last-child { border-bottom: none; }
+.set-row-info { min-width: 0; }
+.set-row-title { font-size: 0.87rem; font-weight: 600; color: var(--fg); white-space: nowrap; }
+.set-row-sub { font-size: 0.75rem; color: var(--fg-2); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.set-row-acts { display: flex; align-items: center; gap: 7px; flex-shrink: 0; }
+
+.adv-details {
+  margin-top: 4px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  overflow: hidden;
+}
+.adv-details > summary {
+  padding: 11px 15px;
+  font-size: 0.78rem;
+  font-weight: 560;
+  color: var(--fg-3);
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  transition: color .14s, background .14s;
+}
+.adv-details > summary::-webkit-details-marker { display: none; }
+.adv-details > summary:hover { color: var(--fg-2); background: var(--pill); }
+.adv-body {
+  padding: 14px 16px 16px;
+  border-top: 1px solid var(--border);
+  display: flex; flex-direction: column; gap: 14px;
+}
+.adv-block { display: flex; flex-direction: column; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+.adv-block:last-child { padding-bottom: 0; border-bottom: none; }
 
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px; }
-.card-title { font-size: 0.88rem; font-weight: 640; margin-bottom: 8px; }
-.field { margin-bottom: 10px; }
+.card-title { font-size: 0.84rem; font-weight: 640; color: var(--fg); }
+.field { margin-bottom: 8px; }
 .field:last-child { margin-bottom: 0; }
-.field label { display: block; font-size: 0.76rem; color: var(--fg-2); margin-bottom: 5px; font-weight: 560; }
+.field label { display: block; font-size: 0.74rem; color: var(--fg-2); margin-bottom: 4px; font-weight: 560; }
 .input-row { display: flex; gap: 7px; }
 .text-input {
-  flex: 1; min-width: 0; padding: 8px 11px; border-radius: 9px;
+  flex: 1; min-width: 0; padding: 7.5px 10px; border-radius: 9px;
   border: 1px solid var(--border-strong); background: var(--input);
-  color: var(--fg); font-size: 0.82rem; outline: none;
+  color: var(--fg); font-size: 0.8rem; outline: none;
 }
 .text-input:focus { border-color: var(--accent); }
 
-.log-box { background: var(--input); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+.log-box { background: var(--input); border: 1px solid var(--border); border-radius: 11px; overflow: hidden; max-height: 240px; overflow-y: auto; }
 .log-row {
-  display: grid; grid-template-columns: 62px 46px 66px 1fr; gap: 8px; align-items: baseline;
-  padding: 7.5px 11px; border-bottom: 1px solid var(--border);
-  font-family: ui-monospace, Consolas, monospace; font-size: 11.5px;
+  display: grid; grid-template-columns: 60px 44px 62px 1fr; gap: 8px; align-items: baseline;
+  padding: 6.5px 10px; border-bottom: 1px solid var(--border);
+  font-family: ui-monospace, Consolas, monospace; font-size: 11px;
 }
 .log-row:last-child { border-bottom: none; }
-.log-lv { font-weight: 700; text-align: center; border-radius: 4px; font-size: 10.5px; white-space: nowrap; }
+.log-lv { font-weight: 700; text-align: center; border-radius: 4px; font-size: 10px; white-space: nowrap; }
 .log-lv.OK { background: var(--ok-soft); color: var(--ok); }
 .log-lv.INFO { background: var(--accent-soft); color: var(--accent); }
 .log-lv.WARN { background: var(--warn-soft); color: var(--warn); }
 .log-lv.ERR { background: var(--err-soft); color: var(--err); }
 .log-lv.AGY { background: rgba(155,114,203,0.18); color: #C084FC; }
-.log-msg { font-family: 'Inter', 'PingFang SC', 'Microsoft YaHei UI', sans-serif; color: var(--fg); font-size: 12px; word-break: break-word; }
-.json-preview { padding: 12px 14px; font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; color: var(--fg-2); white-space: pre-wrap; max-height: 280px; overflow-y: auto; }
+.log-msg { font-family: 'Inter', 'PingFang SC', 'Microsoft YaHei UI', sans-serif; color: var(--fg); font-size: 11.5px; word-break: break-word; }
+.json-preview { padding: 11px 13px; font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: var(--fg-2); white-space: pre-wrap; max-height: 240px; overflow-y: auto; }
 
-.maint-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.maint-card { padding: 12px 14px; border-radius: 13px; background: var(--surface); border: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.diag-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
-.diag-item { padding: 9px 12px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 0.8rem; }
+.diag-list { display: flex; flex-direction: column; gap: 7px; padding: 0 16px 14px; }
+.diag-item { padding: 8.5px 11px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 0.78rem; }
 .hidden { display: none !important; }
 
-/* ===== Account Switcher Pill in Sidebar ===== */
+/* ===== Account Pill in Sidebar ===== */
 .acct-box { position: relative; margin: 0 4px 10px; }
 .acct-pill {
   width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 7px;
   padding: 6.5px 10px; border-radius: 10px; background: var(--pill);
-  border: 1px solid var(--border); color: var(--fg); font-size: 0.78rem; font-weight: 560;
+  border: 1px solid var(--border); color: var(--fg); font-size: 0.77rem; font-weight: 550;
   cursor: pointer; white-space: nowrap; transition: all .14s;
 }
 .acct-pill:hover { background: var(--pill-hover); border-color: var(--border-strong); }
@@ -448,15 +487,24 @@ button { font-family: inherit; }
 }
 [data-theme="light"] .acct-menu { box-shadow: 0 10px 30px rgba(15,23,42,0.16); }
 .acct-menu.open { display: flex; }
+.acct-item-row { display: flex; align-items: center; gap: 3px; }
 .acct-item {
-  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 6px;
   padding: 7px 9px; border-radius: 9px; border: none; background: transparent;
-  color: var(--fg-2); font-size: 0.78rem; font-weight: 550; cursor: pointer; text-align: left;
-  white-space: nowrap; transition: background .12s;
+  color: var(--fg-2); font-size: 0.77rem; font-weight: 550; cursor: pointer; text-align: left;
+  white-space: nowrap; overflow: hidden; transition: background .12s;
 }
+.acct-item > span:first-child { overflow: hidden; text-overflow: ellipsis; }
 .acct-item:hover { background: var(--pill-hover); color: var(--fg); }
-.acct-item.active { background: var(--accent-soft); color: var(--accent); font-weight: 640; }
+.acct-item.active { background: var(--accent-soft); color: var(--accent); font-weight: 620; }
+.acct-del {
+  width: 24px; height: 24px; flex-shrink: 0; border-radius: 7px; border: none;
+  background: transparent; color: var(--fg-3); display: flex; align-items: center; justify-content: center;
+  cursor: pointer; transition: all .12s;
+}
+.acct-del:hover { background: var(--err-soft); color: var(--err); }
 .acct-div { height: 1px; background: var(--border); margin: 3px 4px; }
+.acct-hint { padding: 4px 9px 2px; font-size: 0.7rem; color: var(--fg-3); }
 .acct-tag {
   font-size: 0.67rem; font-weight: 600; padding: 1.5px 6px; border-radius: 999px;
   background: var(--pill); color: var(--fg-2); white-space: nowrap; flex-shrink: 0;
@@ -603,10 +651,10 @@ button { font-family: inherit; }
 
   <div class="acct-box" id="acctBox">
     <div class="acct-menu" id="acctMenu"></div>
-    <button class="acct-pill" onclick="toggleAcctMenu(event)" title="切换或统一登录共享 Google 账号">
+    <button class="acct-pill" id="acctPillBtn" onclick="toggleAcctMenu(event)" title="当前登录账号 · 点击登录或切换">
       <span class="acct-pill-left">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-        <span id="acctActiveLabel">家人常用号</span>
+        <span class="dot off" id="acctDot"></span>
+        <span id="acctActiveLabel">未登录 Google</span>
       </span>
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="6 9 12 15 18 9"/></svg>
     </button>
@@ -615,7 +663,7 @@ button { font-family: inherit; }
   <div class="rail-foot">
     <button class="foot-icon" id="btnTheme" title="浅色 / 深色" onclick="toggleTheme()"></button>
     <button class="foot-icon" id="btnScale" title="关怀大字" onclick="toggleScale()">Aa</button>
-    <button class="foot-icon" id="btnMaint" title="维护、GitHub 更新与日志" onclick="toggleMaint()">
+    <button class="foot-icon" id="btnMaint" title="设置" onclick="toggleMaint()">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
       <span class="update-dot" id="maintDot"></span>
     </button>
@@ -780,21 +828,16 @@ button { font-family: inherit; }
   <!-- ===== VIEW 4: 线路 (Clean Soft-Guard) ===== -->
   <section class="view" id="view-network">
     <div class="sec-head">
-      <div class="sec-title">线路</div>
+      <div style="display:flex;align-items:center;gap:14px;">
+        <div class="sec-title">线路</div>
+        <div class="toggle-item" style="font-size:0.78rem;color:var(--fg-2);">
+          <span>断流自动切线</span>
+          <button class="sw on" id="swAutoHeal" onclick="toggleSetting('auto_heal_proxy')"></button>
+        </div>
+      </div>
       <div style="display:flex;gap:8px;">
         <button class="btn" onclick="restoreAutoRoute()">恢复自动优选</button>
         <button class="btn btn-p" id="btnSpeedTest" onclick="testAllNodes()">一键测速</button>
-      </div>
-    </div>
-
-    <div class="auto-bar">
-      <div class="toggle-item">
-        <span>开机静默启动</span>
-        <button class="sw" id="swAutoStart" onclick="toggleSetting('auto_start_on_login')"></button>
-      </div>
-      <div class="toggle-item">
-        <span>断流自动切线</span>
-        <button class="sw on" id="swAutoHeal" onclick="toggleSetting('auto_heal_proxy')"></button>
       </div>
     </div>
 
@@ -832,165 +875,160 @@ button { font-family: inherit; }
     <div class="inline-fb" id="netFb" style="margin-top:12px;"></div>
   </section>
 
-  <!-- ===== HIDDEN MAINTENANCE SHEET (Bottom-left Gear) ===== -->
+  <!-- ===== LIGHTWEIGHT SETTINGS SHEET (Zero-Burden Single Screen) ===== -->
   <div class="maint-sheet" id="maintSheet">
-    <div class="sec-head" style="margin-bottom:0;">
-      <div style="display:flex;align-items:center;gap:8px;">
-        <span class="sec-title">维护、更新与日志</span>
-        <span class="nav-count" id="verTag">v3.0.0-beta.1</span>
-      </div>
-      <button class="btn" onclick="toggleMaint(false)">返回</button>
-    </div>
-
-    <div class="maint-tabs">
-      <button class="chip active" onclick="switchMaintTab('logs', this)">日志与接口</button>
-      <button class="chip" onclick="switchMaintTab('github', this)">版本更新</button>
-      <button class="chip" onclick="switchMaintTab('sub', this)">订阅与账号</button>
-      <button class="chip" onclick="switchMaintTab('system', this)">体检与维护</button>
-    </div>
-
-    <!-- Tab 1: Logs & AGY Bridge -->
-    <div class="maint-pane active" id="mp-logs">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-        <div class="chip-row" style="margin-bottom:0;">
-          <button class="chip active" onclick="setLogFilter('ALL', this)">全部</button>
-          <button class="chip" onclick="setLogFilter('AGY', this)">AGY 联动</button>
-          <button class="chip" onclick="setLogFilter('ISSUE', this)">异常</button>
-          <button class="chip" onclick="setLogFilter('API', this)">控制接口</button>
-          <button class="chip" onclick="setLogFilter('JSON', this)">AI JSON</button>
+    <div class="maint-inner">
+      <div class="sec-head" style="margin-bottom:2px;">
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span class="sec-title">设置</span>
+          <span class="nav-count" id="verTag">v3.0.0-beta.7</span>
         </div>
-        <div style="display:flex;gap:6px;">
-          <button class="btn btn-sm" onclick="openFolder('logs')">日志目录</button>
-          <button class="btn btn-p btn-sm" onclick="copyAiBundle()">复制 AI 诊断包</button>
-        </div>
-      </div>
-      <div class="log-box" id="logBox"></div>
-    </div>
-
-    <!-- Tab 2: Zero-Config Auto Update (Built-in Repo, No Family Input Needed!) -->
-    <div class="maint-pane" id="mp-github">
-      <div class="card">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-          <div>
-            <div class="card-title" style="margin-bottom:2px;">应用版本自动更新</div>
-            <div style="font-size:0.8rem;color:var(--fg-2);" id="ghStatusLine">当前版本 v3.0.0-beta.5 · 已自动对接更新通道</div>
-          </div>
-          <div style="display:flex;gap:6px;">
-            <button class="btn btn-sm" id="btnCheckGh" onclick="checkGithubUpdate()">立即检查更新</button>
-            <button class="btn btn-p btn-sm hidden" id="btnApplyGh" onclick="applyGithubUpdate()">一键升级</button>
-          </div>
-        </div>
-        <div class="maint-card" style="margin-top:12px;">
-          <div><div style="font-weight:600;font-size:0.82rem;">每次启动自动检测更新</div><div style="font-size:0.73rem;color:var(--fg-2);">打开助手时后台检测新版本并提示，无需手动配置</div></div>
-          <button class="sw on" id="swAutoCheckUpd" onclick="toggleSetting('auto_check_update_on_start')"></button>
-        </div>
-        <div class="json-preview hidden" id="ghNotesBox" style="margin-top:10px;background:var(--input);border:1px solid var(--border);border-radius:10px;"></div>
-        <details style="margin-top:12px;">
-          <summary style="font-size:0.74rem;color:var(--fg-3);cursor:pointer;user-select:none;">维护者选项（家人无需修改）</summary>
-          <div class="field" style="margin-top:8px;">
-            <label>更新源仓库（已内置默认通道，仅更换仓库时需调整）</label>
-            <div class="input-row">
-              <input class="text-input" id="ghRepoInput" placeholder="quiverken1-crypto/easy2agy">
-              <button class="btn btn-sm" onclick="saveGithubRepo()">保存</button>
-            </div>
-          </div>
-        </details>
-      </div>
-    </div>
-
-    <!-- Tab 3: Subscription & Account -->
-    <div class="maint-pane" id="mp-sub">
-      <div class="card">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-          <div class="card-title" style="margin-bottom:0;">Clash 订阅管理</div>
-          <button class="btn btn-sm" onclick="refreshSub()">刷新订阅</button>
-        </div>
-        <div style="font-size:0.79rem;color:var(--fg-2);margin-bottom:10px;" id="subMetaLine">正在读取订阅状态...</div>
-        <div class="field">
-          <label>更换主订阅链接</label>
-          <div class="input-row">
-            <input class="text-input" id="newSubUrl" placeholder="粘贴新的 Clash 订阅链接 https://...">
-            <button class="btn btn-p" onclick="saveCustomSub()">保存生效</button>
-          </div>
-        </div>
-        <div class="field">
-          <label>备用订阅链接（可选）</label>
-          <input class="text-input" id="newBackupSub" placeholder="主订阅失效时自动切换">
-        </div>
+        <button class="btn" onclick="toggleMaint(false)">返回</button>
       </div>
 
-      <div class="card">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-          <div class="card-title" style="margin-bottom:0;">多账号共享持续登录空间</div>
-          <button class="btn btn-p btn-sm" onclick="openAccountLogin()">统一登录当前账号</button>
-        </div>
-        <div style="font-size:0.77rem;color:var(--fg-2);margin-bottom:10px;">每个账号只需登录一次 Google，该账号下的 Gemini 侧窗、所有 NotebookLM 窗体与翻译全部自动免登共用。</div>
-        <div id="acctManageList" style="display:flex;flex-direction:column;gap:7px;margin-bottom:10px;"></div>
-        <div class="input-row">
-          <input class="text-input" id="newAcctLabel" placeholder="新增账号名称（如：妈妈的号 / 我的主力号）">
-          <button class="btn btn-sm" onclick="addAccountProfile()">新增空间</button>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-title">Antigravity 桌面端与内部 AGY 引擎</div>
-        <div style="font-size:0.79rem;color:var(--fg-2);margin-bottom:10px;" id="authLine">检测中...</div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button class="btn btn-p btn-sm" onclick="prepareInternalAgy()">一键连接内部 AGY 引擎</button>
-          <button class="btn btn-sm" onclick="browserLogin()">浏览器正常登录</button>
-          <button class="btn btn-sm" onclick="startRemoteAuth()">远程协助登录</button>
-        </div>
-        <div id="remoteBox" class="hidden" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border);">
-          <div style="font-size:0.78rem;color:var(--fg-2);margin-bottom:8px;" id="remoteMsg"></div>
-          <div class="input-row hidden" id="remoteUrlRow" style="margin-bottom:8px;">
-            <input class="text-input" id="remoteUrlOut" readonly>
-            <button class="btn btn-sm" onclick="copyText(document.getElementById('remoteUrlOut').value)">复制链接</button>
+      <!-- Group 1: Current Account & Version -->
+      <div class="set-card">
+        <div class="set-row">
+          <div class="set-row-info">
+            <div class="set-row-title">当前登录账号</div>
+            <div class="set-row-sub" id="setAcctLine">未登录 Google · 登录一次后所有窗体通用</div>
           </div>
-          <div class="input-row hidden" id="remoteCodeRow">
-            <input class="text-input" id="remoteCodeIn" placeholder="粘贴家人发回来的授权码">
-            <button class="btn btn-p btn-sm" onclick="submitRemoteCode()">提交验证</button>
-            <button class="btn btn-sm" onclick="cancelRemoteAuth()">取消</button>
+          <div class="set-row-acts">
+            <button class="btn btn-sm" id="btnSetAcctAction" onclick="addOrLoginAccount()">登录 Google</button>
+          </div>
+        </div>
+        <div class="set-row">
+          <div class="set-row-info">
+            <div class="set-row-title">软件版本</div>
+            <div class="set-row-sub" id="ghStatusLine">检测中...</div>
+          </div>
+          <div class="set-row-acts">
+            <button class="btn btn-sm" id="btnCheckGh" onclick="checkGithubUpdate()">检查更新</button>
+            <button class="btn btn-p btn-sm hidden" id="btnApplyGh" onclick="applyGithubUpdate()">立即更新</button>
           </div>
         </div>
       </div>
-    </div>
 
-    <!-- Tab 4: Diagnostics & System -->
-    <div class="maint-pane" id="mp-system">
-      <div class="maint-row">
-        <div class="maint-card">
-          <div><div style="font-weight:600;font-size:0.84rem;">随身悬浮助手</div><div style="font-size:0.74rem;color:var(--fg-2);">页面右下角快捷助手球</div></div>
-          <button class="sw on" id="swHelper" onclick="toggleSetting('floating_helper_enabled')"></button>
+      <!-- Group 2: Everyday Options -->
+      <div class="set-card">
+        <div class="set-row">
+          <div class="set-row-info">
+            <div class="set-row-title">开机静默启动</div>
+            <div class="set-row-sub">开机自动连好线路，随时打开即用</div>
+          </div>
+          <button class="sw" id="swAutoStart" onclick="toggleSetting('auto_start_on_login')"></button>
         </div>
-        <div class="maint-card">
-          <div><div style="font-weight:600;font-size:0.84rem;">关闭缩小到托盘</div><div style="font-size:0.74rem;color:var(--fg-2);">保持后台加速不断线</div></div>
+        <div class="set-row">
+          <div class="set-row-info">
+            <div class="set-row-title">关闭窗口缩小到托盘</div>
+            <div class="set-row-sub">保持后台加速不断线</div>
+          </div>
           <button class="sw on" id="swTray" onclick="toggleSetting('minimize_to_tray')"></button>
         </div>
-        <div class="maint-card">
-          <div><div style="font-weight:600;font-size:0.84rem;">家庭工作区</div><div style="font-size:0.74rem;color:var(--fg-2);">拖入的文件都存放在这里</div></div>
+        <div class="set-row">
+          <div class="set-row-info">
+            <div class="set-row-title">家庭工作区</div>
+            <div class="set-row-sub">拖入助手的文档与待处理文件</div>
+          </div>
           <button class="btn btn-sm" onclick="openFolder('workspace')">打开目录</button>
         </div>
-        <div class="maint-card">
-          <div><div style="font-weight:600;font-size:0.84rem;">安全卸载</div><div style="font-size:0.74rem;color:var(--fg-2);">仅清隔离目录 · 留个人文件</div></div>
-          <button class="btn btn-sm btn-danger" onclick="openUninstall()">安全卸载</button>
-        </div>
       </div>
 
-      <div class="card">
-        <div style="display:flex;justify-content:space-between;align-items:center;">
-          <div class="card-title" style="margin-bottom:0;">一键体检与自动修复</div>
-          <div style="display:flex;gap:6px;">
-            <button class="btn btn-sm" onclick="runDiag()">开始体检</button>
-            <button class="btn btn-p btn-sm" onclick="runDiagFix('fix_all')">一键全自动修复</button>
+      <!-- Group 3: Repair & Safe Uninstall -->
+      <div class="set-card">
+        <div class="set-row">
+          <div class="set-row-info">
+            <div class="set-row-title">异常修复与卸载</div>
+            <div class="set-row-sub">连不上或打不开时可一键体检修复</div>
+          </div>
+          <div class="set-row-acts">
+            <button class="btn btn-sm" onclick="runDiag()">一键体检</button>
+            <button class="btn btn-p btn-sm" onclick="runDiagFix('fix_all')">自动修复</button>
+            <button class="btn btn-sm btn-danger" onclick="openUninstall()">安全卸载</button>
           </div>
         </div>
-        <div class="diag-list" id="diagList">
-          <div style="font-size:0.79rem;color:var(--fg-2);">点击「开始体检」可检查本地网络、加速内核、节点地区与客户端版本。</div>
-        </div>
+        <div class="diag-list hidden" id="diagList"></div>
       </div>
-    </div>
 
-    <div class="inline-fb" id="maintFb"></div>
+      <!-- Collapsed Maintainer Drawer (Zero visual burden for family) -->
+      <details class="adv-details" id="advDetails" ontoggle="if(this.open) loadLogs()">
+        <summary>
+          <span>高级维护（订阅、诊断日志与内部引擎）</span>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="6 9 12 15 18 9"/></svg>
+        </summary>
+        <div class="adv-body">
+          <!-- Logs & AI Diag -->
+          <div class="adv-block">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span class="card-title">诊断日志与 AI 排查</span>
+              <div style="display:flex;gap:6px;">
+                <button class="btn btn-sm" onclick="openFolder('logs')">日志目录</button>
+                <button class="btn btn-p btn-sm" onclick="copyAiBundle()">复制 AI 诊断包</button>
+              </div>
+            </div>
+            <div class="chip-row" style="margin-bottom:0;" id="logChips">
+              <button class="chip active" onclick="setLogFilter('ALL', this)">全部</button>
+              <button class="chip" onclick="setLogFilter('ISSUE', this)">异常</button>
+              <button class="chip" onclick="setLogFilter('AGY', this)">AGY</button>
+              <button class="chip" onclick="setLogFilter('JSON', this)">AI JSON</button>
+            </div>
+            <div class="log-box" id="logBox"></div>
+          </div>
+
+          <!-- Subscription -->
+          <div class="adv-block">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+              <span class="card-title">订阅链接</span>
+              <button class="btn btn-sm" onclick="refreshSub()">刷新订阅</button>
+            </div>
+            <div style="font-size:0.75rem;color:var(--fg-2);" id="subMetaLine">读取中...</div>
+            <div class="input-row">
+              <input class="text-input" id="newSubUrl" placeholder="更换主订阅链接 https://...">
+              <button class="btn btn-p btn-sm" onclick="saveCustomSub()">保存</button>
+            </div>
+            <input class="text-input" id="newBackupSub" placeholder="备用订阅链接（可选）">
+          </div>
+
+          <!-- Internal AGY Engine & Desktop Login -->
+          <div class="adv-block">
+            <div class="card-title">内部 AGY 引擎与桌面端登录</div>
+            <div style="font-size:0.75rem;color:var(--fg-2);" id="authLine">检测中...</div>
+            <div style="display:flex;gap:7px;flex-wrap:wrap;">
+              <button class="btn btn-p btn-sm" onclick="prepareInternalAgy()">连接内部 AGY 引擎</button>
+              <button class="btn btn-sm" onclick="browserLogin()">浏览器登录</button>
+              <button class="btn btn-sm" onclick="startRemoteAuth()">远程协助登录</button>
+            </div>
+            <div id="remoteBox" class="hidden" style="margin-top:6px;padding-top:8px;border-top:1px solid var(--border);">
+              <div style="font-size:0.76rem;color:var(--fg-2);margin-bottom:6px;" id="remoteMsg"></div>
+              <div class="input-row hidden" id="remoteUrlRow" style="margin-bottom:6px;">
+                <input class="text-input" id="remoteUrlOut" readonly>
+                <button class="btn btn-sm" onclick="copyText(document.getElementById('remoteUrlOut').value)">复制链接</button>
+              </div>
+              <div class="input-row hidden" id="remoteCodeRow">
+                <input class="text-input" id="remoteCodeIn" placeholder="粘贴授权码">
+                <button class="btn btn-p btn-sm" onclick="submitRemoteCode()">提交</button>
+                <button class="btn btn-sm" onclick="cancelRemoteAuth()">取消</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Misc Maintainer Options -->
+          <div class="adv-block">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+              <span style="font-size:0.78rem;color:var(--fg-2);">显示右下角「帮我操作」悬浮助手</span>
+              <button class="sw on" id="swHelper" onclick="toggleSetting('floating_helper_enabled')"></button>
+            </div>
+            <div class="input-row">
+              <input class="text-input" id="ghRepoInput" placeholder="更新源仓库（默认 quiverken1-crypto/easy2agy）">
+              <button class="btn btn-sm" onclick="saveGithubRepo()">保存</button>
+            </div>
+            <div class="json-preview hidden" id="ghNotesBox" style="background:var(--input);border:1px solid var(--border);border-radius:10px;"></div>
+          </div>
+        </div>
+      </details>
+
+      <div class="inline-fb" id="maintFb" style="margin-top:0;"></div>
+    </div>
   </div>
 
   <!-- ===== IN-APP FLOATING HELP ORB (Inside Easy2AGY Page!) ===== -->
@@ -1016,7 +1054,6 @@ button { font-family: inherit; }
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M12 2C12.8 7.5 16.5 11.2 22 12C16.5 12.8 12.8 16.5 12 22C11.2 16.5 7.5 12.8 2 12C7.5 11.2 11.2 7.5 12 2Z" fill="url(#gg)"/></svg>
           <span>问问 Gemini</span>
         </button>
-        <button class="hp-chip" onclick="sendHelpPreset('帮我切换账号')">切换账号</button>
         <button class="hp-chip" onclick="sendHelpPreset('帮我换一条更快的线路')">换快线路</button>
       </div>
       <div class="hp-input-row">
@@ -1116,14 +1153,8 @@ function toggleMaint(force) {
   maintOpen = typeof force === 'boolean' ? force : !maintOpen;
   document.getElementById('maintSheet').classList.toggle('open', maintOpen);
   document.getElementById('btnMaint').classList.toggle('active', maintOpen);
-  if (maintOpen) loadLogs();
-}
-
-function switchMaintTab(id, btn) {
-  document.querySelectorAll('.maint-tabs .chip').forEach(c => c.classList.remove('active'));
-  if (btn) btn.classList.add('active');
-  document.querySelectorAll('.maint-pane').forEach(p => p.classList.toggle('active', p.id === 'mp-' + id));
-  if (id === 'logs') loadLogs();
+  const adv = document.getElementById('advDetails');
+  if (maintOpen && adv && adv.open) loadLogs();
 }
 
 /* ===== Exposed Bridges for Native Floating Helper & AGY Control ===== */
@@ -1198,8 +1229,6 @@ function renderAll() {
   document.getElementById('swHelper').classList.toggle('on', !!st.floating_helper_enabled);
   document.getElementById('helpFloatWrap').classList.toggle('hidden', !st.floating_helper_enabled);
   document.getElementById('swTray').classList.toggle('on', !!st.minimize_to_tray);
-  const swUpd = document.getElementById('swAutoCheckUpd');
-  if (swUpd) swUpd.classList.toggle('on', st.auto_check_update_on_start !== false);
 
   renderAccountSwitcher();
 
@@ -1283,13 +1312,14 @@ function renderMonitor() {
       : w.kind === 'gemini' ? SVG_GEM
       : w.kind === 'translate' ? SVG_TR
       : SVG_BOOK;
+    const tagPrefix = w.account_label ? `${w.account_label} · ` : '';
     const statusLabel = w.kind === 'antigravity'
       ? (w.visible ? '运行中' : '点击启动')
       : w.kind === 'gemini'
-        ? (w.visible ? `${w.account_label || '外展'} · 已展开` : `${w.account_label || '侧窗'} · 待命中`)
+        ? (w.visible ? `${tagPrefix}已展开` : `${tagPrefix}待命中`)
         : w.kind === 'account_login'
-          ? `${w.account_label || ''} · 登录中`
-          : ((w.files && w.files.length) ? `${w.account_label || '独立窗'} · ${w.files.length} 文件` : `${w.account_label || '独立窗'}`);
+          ? '登录中'
+          : ((w.files && w.files.length) ? `${tagPrefix}${w.files.length} 份文件` : `${tagPrefix}独立窗`);
     const shortTitle = w.title.replace(/^NotebookLM\s*·\s*/, '').replace(/\s*\[[^\]]+\]\s*$/, '');
     const pinBtn = w.kind === 'gemini'
       ? `<button class="wt-pin${w.always_on_top ? ' on' : ''}" title="置顶" onclick="event.stopPropagation(); winAct('${esc(w.id)}','pin')">${SVG_PIN}</button>`
@@ -1608,42 +1638,57 @@ document.addEventListener('click', () => {
 function renderAccountSwitcher() {
   if (!st) return;
   const accts = st.accounts || [];
-  const curId = st.active_account_id || 'family';
-  const cur = accts.find(a => a.id === curId) || accts[0] || { id: 'family', label: '家人常用号' };
+  const curId = st.active_account_id || (accts[0] && accts[0].id) || 'default';
+  const curLabel = st.active_account_label || '未登录 Google';
+  const signedIn = !!st.active_account_signed_in;
+
   const lb = document.getElementById('acctActiveLabel');
-  if (lb) lb.textContent = cur.label;
+  if (lb) lb.textContent = curLabel;
+  const dot = document.getElementById('acctDot');
+  if (dot) dot.className = 'dot' + (signedIn ? '' : ' off');
+  const pillBtn = document.getElementById('acctPillBtn');
+  if (pillBtn) pillBtn.title = signedIn ? `当前登录：${curLabel}（点击切换或登录其他账号）` : '点击登录 Google 账号（登录一次全部窗体通用）';
+
+  // Settings row (real account summary — no fake categories!)
+  const setLine = document.getElementById('setAcctLine');
+  const setBtn = document.getElementById('btnSetAcctAction');
+  if (setLine) {
+    setLine.textContent = signedIn
+      ? `${curLabel} · Gemini / NotebookLM 共用登录`
+      : '尚未登录 Google · 登录一次后全部窗体通用';
+  }
+  if (setBtn) {
+    setBtn.textContent = signedIn ? '登录其他账号' : '登录 Google';
+  }
 
   const menu = document.getElementById('acctMenu');
   if (menu) {
-    let html = accts.map(a => `
-      <button class="acct-item${a.id === curId ? ' active' : ''}" onclick="selectAccount('${esc(a.id)}')">
-        <span>${esc(a.label)}</span>
-        <span class="acct-tag">${a.id === curId ? '当前' : '切换'}</span>
-      </button>`).join('');
-    html += `<div class="acct-div"></div>
-      <button class="acct-item" onclick="openAccountLogin()">
-        <span>统一登录此账号</span>
-        <span class="acct-tag">共用</span>
-      </button>
-      <button class="acct-item" onclick="toggleMaint(true); switchMaintTab('sub', document.querySelectorAll('.maint-tabs .chip')[2])">
-        <span>管理 / 新增账号...</span>
-      </button>`;
+    let html = '';
+    if (!signedIn && accts.length <= 1) {
+      html = `
+        <button class="acct-item active" onclick="openAccountLogin()">
+          <span>登录 Google 账号</span>
+        </button>
+        <div class="acct-hint">登录一次，全部窗体通用</div>`;
+    } else {
+      html = accts.map(a => {
+        const isCur = a.id === curId;
+        const canRemove = accts.length > 1;
+        return `
+          <div class="acct-item-row">
+            <button class="acct-item${isCur ? ' active' : ''}" title="${esc(a.label)}" onclick="selectAccount('${esc(a.id)}')">
+              <span>${esc(a.label)}</span>
+              ${isCur ? '<span class="acct-tag">当前</span>' : ''}
+            </button>
+            ${canRemove ? `<button class="acct-del" title="移除此账号" onclick="event.stopPropagation(); removeAccount('${esc(a.id)}')">${SVG_X}</button>` : ''}
+          </div>`;
+      }).join('');
+      html += `<div class="acct-div"></div>
+        <button class="acct-item" onclick="addOrLoginAccount()">
+          <span>+ 登录其他账号</span>
+        </button>`;
+    }
     menu.innerHTML = html;
-  }
-
-  const mlist = document.getElementById('acctManageList');
-  if (mlist) {
-    mlist.innerHTML = accts.map(a => `
-      <div class="maint-card" style="padding:9px 12px;">
-        <div style="min-width:0;">
-          <div style="font-weight:620;font-size:0.82rem;">${esc(a.label)}${a.id === curId ? ' <span class="acct-tag" style="color:var(--ok);background:var(--ok-soft);">使用中</span>' : ''}</div>
-          <div style="font-size:0.72rem;color:var(--fg-2);margin-top:2px;">${esc(a.note || '独立持续登录空间 · 全部窗体自动共用')}</div>
-        </div>
-        <div style="display:flex;gap:5px;flex-shrink:0;">
-          ${a.id !== curId ? `<button class="btn btn-sm" onclick="selectAccount('${esc(a.id)}')">切换</button>` : ''}
-          <button class="btn btn-sm" onclick="openAccountLogin('${esc(a.id)}')">登录此号</button>
-        </div>
-      </div>`).join('');
   }
 }
 async function selectAccount(id) {
@@ -1661,21 +1706,28 @@ async function openAccountLogin(id) {
   document.getElementById('acctMenu').classList.remove('open');
   try {
     const j = await api('/api/accounts/open-login', 'POST', id ? { id } : {});
-    showFb(j.message || '已打开共享登录窗口', maintOpen ? 'maintFb' : 'inlineFb');
+    showFb(j.message || '已打开 Google 登录窗口', maintOpen ? 'maintFb' : 'inlineFb');
     setTimeout(pollStatus, 260);
   } catch (e) { showFb(e.message); }
 }
-async function addAccountProfile() {
-  const inp = document.getElementById('newAcctLabel');
-  const label = inp.value.trim();
-  if (!label) { showFb('请先输入账号名称', 'maintFb'); return; }
+async function addOrLoginAccount() {
+  acctMenuOpen = false;
+  document.getElementById('acctMenu').classList.remove('open');
   try {
-    const j = await api('/api/accounts/save', 'POST', { label });
-    inp.value = '';
+    const j = await api('/api/accounts/add-login', 'POST');
     st = j.data;
     renderAll();
-    showFb(j.message || '已新增账号空间', 'maintFb');
-  } catch (e) { showFb(e.message, 'maintFb'); }
+    showFb(j.message || '已打开 Google 登录窗口', maintOpen ? 'maintFb' : 'inlineFb');
+    setTimeout(pollStatus, 260);
+  } catch (e) { showFb(e.message, maintOpen ? 'maintFb' : 'inlineFb'); }
+}
+async function removeAccount(id) {
+  try {
+    const j = await api('/api/accounts/remove', 'POST', { id });
+    st = j.data;
+    renderAll();
+    showFb(j.message || '已移除', maintOpen ? 'maintFb' : 'inlineFb');
+  } catch (e) { showFb(e.message); }
 }
 async function prepareInternalAgy() {
   startFastProgressPoll();
@@ -1697,7 +1749,7 @@ async function prepareInternalAgy() {
 /* ===== Structured Logs & AI JSON Bundle ===== */
 function setLogFilter(f, btn) {
   currentLogFilter = f;
-  document.querySelectorAll('#mp-logs .chip').forEach(c => c.classList.remove('active'));
+  document.querySelectorAll('#logChips .chip').forEach(c => c.classList.remove('active'));
   if (btn) btn.classList.add('active');
   loadLogs();
 }
@@ -1809,6 +1861,7 @@ function renderRemoteAuth(r) {
 
 async function runDiag() {
   const host = document.getElementById('diagList');
+  host.classList.remove('hidden');
   host.innerHTML = '<div style="font-size:0.79rem;color:var(--fg-2);">正在逐项检测...</div>';
   try {
     const j = await api('/api/diagnostics/run', 'POST');
@@ -1816,6 +1869,9 @@ async function runDiag() {
   } catch (e) { host.innerHTML = `<div style="color:var(--err);font-size:0.8rem;">${esc(e.message)}</div>`; }
 }
 async function runDiagFix(action) {
+  const host = document.getElementById('diagList');
+  host.classList.remove('hidden');
+  host.innerHTML = '<div style="font-size:0.79rem;color:var(--fg-2);">正在自动修复并复检...</div>';
   try {
     const j = await api('/api/diagnostics/fix', 'POST', { action });
     renderDiag(j.data);

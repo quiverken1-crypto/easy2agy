@@ -242,33 +242,114 @@ impl SubscriptionUserInfo {
     }
 }
 
-/// Persistent web account space (each slot owns an isolated persistent WebView2 profile
-/// shared seamlessly across Gemini, all NotebookLM windows, Translate, and YouTube).
+/// Persistent Google web account profile (shares cookies across Gemini, NotebookLM, and Translate).
+/// Displays the actual detected Google email/name instead of artificial preset categories.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AccountProfile {
     pub id: String,
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub display_name: Option<String>,
+    /// Kept for serde compatibility with older state.json files.
+    #[serde(default)]
     pub label: String,
     #[serde(default)]
     pub note: Option<String>,
 }
 
+impl AccountProfile {
+    pub fn display_label(&self, signed_in: bool) -> String {
+        if let Some(ref e) = self.email {
+            if !e.trim().is_empty() {
+                return e.trim().to_string();
+            }
+        }
+        if let Some(ref n) = self.display_name {
+            if !n.trim().is_empty() {
+                return n.trim().to_string();
+            }
+        }
+        let legacy = self.label.trim();
+        if !legacy.is_empty() && !is_legacy_synthetic_label(legacy) {
+            return legacy.to_string();
+        }
+        if signed_in {
+            "已登录 Google".to_string()
+        } else {
+            "未登录 Google".to_string()
+        }
+    }
+
+    pub fn short_tag(&self) -> Option<String> {
+        if let Some(ref e) = self.email {
+            let trimmed = e.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.split('@').next().unwrap_or(trimmed).to_string());
+            }
+        }
+        if let Some(ref n) = self.display_name {
+            let trimmed = n.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+        None
+    }
+}
+
+pub fn is_legacy_synthetic_label(s: &str) -> bool {
+    matches!(s.trim(), "家人常用号" | "共享主力号" | "默认账号")
+}
+
 pub fn default_account_profiles() -> Vec<AccountProfile> {
-    vec![
-        AccountProfile {
-            id: "family".to_string(),
-            label: "家人常用号".to_string(),
-            note: Some("日常默认账号 · 全部窗体共用登录".to_string()),
-        },
-        AccountProfile {
-            id: "shared".to_string(),
-            label: "共享主力号".to_string(),
-            note: Some("需要取用对方资料或高阶额度时一键切换".to_string()),
-        },
-    ]
+    vec![AccountProfile {
+        id: "default".to_string(),
+        email: None,
+        display_name: None,
+        label: String::new(),
+        note: None,
+    }]
 }
 
 fn default_active_account_id() -> String {
-    "family".to_string()
+    "default".to_string()
+}
+
+pub fn account_webview_subdir(account_id: &str) -> String {
+    if account_id == "default" || account_id == "family" {
+        // Keep exact shared_google folder so existing logins stay intact across upgrades!
+        "shared_google".to_string()
+    } else {
+        let safe: String = account_id
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+            .collect();
+        format!(
+            "shared_google_{}",
+            if safe.is_empty() { "alt" } else { &safe }
+        )
+    }
+}
+
+/// Heuristically check whether a WebView2/WKWebView profile directory already holds persistent cookies.
+pub fn has_webview_session_cookies(install_dir: &Path, account_id: &str) -> bool {
+    let subdir = account_webview_subdir(account_id);
+    let base = install_dir.join("data").join("webview").join(&subdir);
+    let candidates = [
+        base.join("EBWebView").join("Default").join("Network").join("Cookies"),
+        base.join("EBWebView").join("Default").join("Cookies"),
+        base.join("Default").join("Network").join("Cookies"),
+        base.join("WebsiteData"),
+    ];
+    for p in candidates {
+        if let Ok(meta) = std::fs::metadata(&p) {
+            if meta.is_dir() || meta.len() > 8 * 1024 {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Persistent local state stored in `<install_dir>/data/state.json`.
@@ -359,6 +440,49 @@ impl LocalState {
     }
 
     pub fn ensure_accounts_valid(&mut self) {
+        self.sanitize_accounts(None);
+    }
+
+    /// Clean up any legacy synthetic slots ("家人常用号" / "共享主力号") while preserving
+    /// real detected accounts and existing WebView2 cookie profiles.
+    pub fn sanitize_accounts(&mut self, install_dir: Option<&Path>) {
+        for acc in &mut self.accounts {
+            if is_legacy_synthetic_label(&acc.label) {
+                acc.label.clear();
+                acc.note = None;
+            }
+            if acc.email.is_none() && acc.label.contains('@') {
+                acc.email = Some(acc.label.trim().to_string());
+            }
+        }
+
+        // Drop unused legacy secondary slots (e.g., unused "shared") that have neither detected identity nor cookies.
+        let primary_id = self
+            .accounts
+            .first()
+            .map(|a| a.id.clone())
+            .unwrap_or_else(|| "default".to_string());
+        self.accounts.retain(|acc| {
+            if acc.id == primary_id {
+                return true;
+            }
+            let has_identity = acc
+                .email
+                .as_deref()
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false)
+                || acc
+                    .display_name
+                    .as_deref()
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false)
+                || (!acc.label.trim().is_empty() && !is_legacy_synthetic_label(&acc.label));
+            let has_cookies = install_dir
+                .map(|d| has_webview_session_cookies(d, &acc.id))
+                .unwrap_or(false);
+            has_identity || has_cookies
+        });
+
         if self.accounts.is_empty() {
             self.accounts = default_account_profiles();
         }
@@ -574,5 +698,36 @@ mod tests {
         assert!(merged_state.auto_start_on_login);
         assert!(!merged_state.floating_helper_enabled);
         assert_eq!(merged_state.selected_node.as_deref(), Some("日本 东京 01"));
+    }
+
+    #[test]
+    fn legacy_synthetic_account_labels_are_cleaned_up() {
+        let preset = PresetConfig::default();
+        let mut st = LocalState::new_installed(PathBuf::from(r"D:\Easy2AGY_App"), &preset);
+        st.accounts = vec![
+            AccountProfile {
+                id: "family".into(),
+                email: None,
+                display_name: None,
+                label: "家人常用号".into(),
+                note: Some("日常默认账号".into()),
+            },
+            AccountProfile {
+                id: "shared".into(),
+                email: None,
+                display_name: None,
+                label: "共享主力号".into(),
+                note: Some("切换".into()),
+            },
+        ];
+        st.active_account_id = "shared".into();
+        st.sanitize_accounts(None);
+        assert_eq!(st.accounts.len(), 1);
+        assert_eq!(st.accounts[0].id, "family");
+        assert_eq!(st.accounts[0].display_label(false), "未登录 Google");
+        assert_eq!(st.accounts[0].display_label(true), "已登录 Google");
+        assert_eq!(st.active_account_id, "family");
+        assert_eq!(account_webview_subdir("family"), "shared_google");
+        assert_eq!(account_webview_subdir("default"), "shared_google");
     }
 }

@@ -18,8 +18,8 @@ use easy2agy::auth::{
     AuthStatusInfo, RemoteAuthManager, RemoteLoginState,
 };
 use easy2agy::config::{
-    normalize_github_repo, redact_url, AccountProfile, InstallPointer, LocalState, PresetConfig,
-    RemoteConfigUpdate, RoutingMode,
+    account_webview_subdir, has_webview_session_cookies, normalize_github_repo, redact_url,
+    AccountProfile, InstallPointer, LocalState, PresetConfig, RemoteConfigUpdate, RoutingMode,
 };
 use easy2agy::diagnostics::{quick_probe_google, run_full_diagnostics, DiagnosticReport};
 use easy2agy::logger::{LogEntry, StructuredLogger};
@@ -51,7 +51,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tao::dpi::{LogicalPosition, LogicalSize, PhysicalPosition};
 use tao::event::{Event, WindowEvent};
-use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopWindowTarget};
+use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget};
 use tao::window::{Icon as WindowIcon, Theme, Window, WindowBuilder, WindowId};
 use tokio::net::TcpListener;
 use tokio::sync::{Mutex, RwLock};
@@ -117,6 +117,11 @@ enum AppEvent {
         account_id: String,
         account_label: String,
     },
+    GoogleAccountDetected {
+        account_id: String,
+        email: String,
+        display_name: Option<String>,
+    },
     WindowAction {
         id: String,
         action: String, // "focus" | "close" | "pin" | "toggle"
@@ -175,7 +180,11 @@ impl DailyController {
         let (preset, _, _) = bundle::load_preset(&current_exe, Some(&install_dir));
         let mut local_state = LocalState::load(&install_dir)
             .unwrap_or_else(|| LocalState::new_installed(install_dir.clone(), &preset));
-        local_state.ensure_accounts_valid();
+        let prev_accts = local_state.accounts.clone();
+        local_state.sanitize_accounts(Some(&install_dir));
+        if local_state.accounts != prev_accts {
+            let _ = local_state.save();
+        }
         local_state.auto_start_on_login = is_login_autostart_enabled();
 
         recover_stale_proxy_if_needed(&install_dir.join("data").join("proxy_backup.json"));
@@ -460,6 +469,36 @@ impl DailyController {
         Ok(port)
     }
 
+    fn build_account_views(&self, state: &LocalState) -> Vec<AccountView> {
+        state
+            .accounts
+            .iter()
+            .enumerate()
+            .map(|(idx, acc)| {
+                let has_cookies = has_webview_session_cookies(&self.install_dir, &acc.id);
+                let signed_in = acc.email.is_some() || has_cookies;
+                AccountView {
+                    id: acc.id.clone(),
+                    email: acc.email.clone(),
+                    display_name: acc.display_name.clone(),
+                    label: acc.display_label(signed_in),
+                    short_tag: acc.short_tag(),
+                    signed_in,
+                    is_primary: idx == 0,
+                }
+            })
+            .collect()
+    }
+
+    fn format_account_for_window(&self, state: &LocalState, acc: &AccountProfile) -> String {
+        if state.accounts.len() <= 1 {
+            return String::new();
+        }
+        let has_cookies = has_webview_session_cookies(&self.install_dir, &acc.id);
+        acc.short_tag()
+            .unwrap_or_else(|| acc.display_label(acc.email.is_some() || has_cookies))
+    }
+
     async fn build_windows_list(&self) -> Vec<ManagedWindowInfo> {
         let mut list = Vec::new();
         let procs = detect_running_processes();
@@ -467,7 +506,7 @@ impl DailyController {
             id: "agy-desktop".into(),
             kind: "antigravity".into(),
             account_id: "desktop".into(),
-            account_label: "桌面客户端".into(),
+            account_label: String::new(),
             title: "Antigravity".into(),
             visible: procs.antigravity_running,
             always_on_top: false,
@@ -499,6 +538,15 @@ impl DailyController {
         let eff_remote = state.effective_remote_config_url(&preset).map(|u| redact_url(&u));
         let eff_gh = state.effective_github_repo(&preset);
         let windows = self.build_windows_list().await;
+        let account_views = self.build_account_views(&state);
+        let active_view = account_views
+            .iter()
+            .find(|a| a.id == state.active_account_id)
+            .or_else(|| account_views.first());
+        let active_account_label = active_view
+            .map(|a| a.label.clone())
+            .unwrap_or_else(|| "未登录 Google".to_string());
+        let active_account_signed_in = active_view.map(|a| a.signed_in).unwrap_or(false);
 
         DailyStatus {
             app_version: APP_VERSION.to_string(),
@@ -516,8 +564,10 @@ impl DailyController {
             auto_start_on_login: is_login_autostart_enabled(),
             floating_helper_enabled: state.floating_helper_enabled,
             auto_check_update_on_start: state.auto_check_update_on_start,
-            accounts: state.accounts.clone(),
+            accounts: account_views,
             active_account_id: state.active_account_id.clone(),
+            active_account_label,
+            active_account_signed_in,
             sub_userinfo_summary: state.sub_userinfo.as_ref().map(|i| i.summary_cn()),
             sub_used_gb: state
                 .sub_userinfo
@@ -586,6 +636,17 @@ impl DailyController {
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+struct AccountView {
+    id: String,
+    email: Option<String>,
+    display_name: Option<String>,
+    label: String,
+    short_tag: Option<String>,
+    signed_in: bool,
+    is_primary: bool,
+}
+
 #[derive(Serialize)]
 struct DailyStatus {
     app_version: String,
@@ -603,8 +664,10 @@ struct DailyStatus {
     auto_start_on_login: bool,
     floating_helper_enabled: bool,
     auto_check_update_on_start: bool,
-    accounts: Vec<AccountProfile>,
+    accounts: Vec<AccountView>,
     active_account_id: String,
+    active_account_label: String,
+    active_account_signed_in: bool,
     sub_userinfo_summary: Option<String>,
     sub_used_gb: Option<f64>,
     sub_total_gb: Option<f64>,
@@ -1184,7 +1247,7 @@ async fn handle_remote_cancel(
     Ok(ok_json(c.remote_auth.get_state().await, None))
 }
 
-// ==================== MULTI-ACCOUNT PROFILES (SHARED PERSISTENT LOGIN) ====================
+// ==================== SHARED GOOGLE ACCOUNT SWITCHER ====================
 
 #[derive(Deserialize)]
 struct AccountSelectReq {
@@ -1199,74 +1262,91 @@ async fn handle_account_select(
     check_auth(&headers, &c.token)?;
     let label = {
         let mut st = c.local_state.write().await;
-        st.ensure_accounts_valid();
+        st.sanitize_accounts(Some(&c.install_dir));
         let Some(acc) = st.accounts.iter().find(|a| a.id == req.id).cloned() else {
-            return Ok(err_json("未找到该账号空间"));
+            return Ok(err_json("未找到该账号"));
         };
         st.active_account_id = acc.id.clone();
         let _ = st.save();
-        acc.label
+        let has_cookies = has_webview_session_cookies(&c.install_dir, &acc.id);
+        acc.display_label(acc.email.is_some() || has_cookies)
     };
-    c.logger.ok(
-        "ACCOUNT",
-        format!("已切换当前账号空间 -> 「{}」（Gemini / NotebookLM / 翻译自动共用此持续登录态）", label),
-    );
+    c.logger.ok("ACCOUNT", format!("已切换当前登录账号 -> {}", label));
+    Ok(ok_json(c.snapshot().await, Some(format!("已切换至 {}", label))))
+}
+
+async fn handle_account_add_login(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+) -> Result<Json<ApiResp<DailyStatus>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    let _ = c.ensure_proxy_running().await;
+    let (acc_id, acc_label) = {
+        let mut st = c.local_state.write().await;
+        st.sanitize_accounts(Some(&c.install_dir));
+        let cur = st.active_account();
+        let cur_signed = cur.email.is_some() || has_webview_session_cookies(&c.install_dir, &cur.id);
+        if !cur_signed {
+            // Current slot isn't logged in yet — just sign in directly to it!
+            (cur.id.clone(), cur.display_label(false))
+        } else {
+            // Create a fresh persistent Google session slot; auto-pruned if closed without signing in.
+            let new_id = format!("acct_{}", rand::random::<u32>() % 100000);
+            st.accounts.push(AccountProfile {
+                id: new_id.clone(),
+                email: None,
+                display_name: None,
+                label: String::new(),
+                note: None,
+            });
+            st.active_account_id = new_id.clone();
+            let _ = st.save();
+            (new_id, "登录其他账号".to_string())
+        }
+    };
+    c.logger.info("ACCOUNT", format!("打开 Google 登录窗口（slot={}）", acc_id));
+    c.emit(AppEvent::OpenAccountLogin {
+        account_id: acc_id,
+        account_label: acc_label,
+    });
     Ok(ok_json(
         c.snapshot().await,
-        Some(format!("已切至「{}」· 该账号所有窗体共享一次登录", label)),
+        Some("已打开 Google 登录窗口，登录后自动识别账号并在全部窗体共用".into()),
     ))
 }
 
 #[derive(Deserialize)]
-struct AccountSaveReq {
-    id: Option<String>,
-    label: String,
-    note: Option<String>,
+struct AccountRemoveReq {
+    id: String,
 }
 
-async fn handle_account_save(
+async fn handle_account_remove(
     State(c): State<Arc<DailyController>>,
     headers: HeaderMap,
-    Json(req): Json<AccountSaveReq>,
+    Json(req): Json<AccountRemoveReq>,
 ) -> Result<Json<ApiResp<DailyStatus>>, StatusCode> {
     check_auth(&headers, &c.token)?;
-    let label = req.label.trim().to_string();
-    if label.is_empty() {
-        return Ok(err_json("账号名称不能为空"));
-    }
-    let note = req.note.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-    let saved_id = {
+    let removed_label = {
         let mut st = c.local_state.write().await;
-        st.ensure_accounts_valid();
-        if let Some(id) = req.id.filter(|s| !s.trim().is_empty()) {
-            if let Some(existing) = st.accounts.iter_mut().find(|a| a.id == id) {
-                existing.label = label.clone();
-                existing.note = note;
-            } else {
-                st.accounts.push(AccountProfile {
-                    id: id.clone(),
-                    label: label.clone(),
-                    note,
-                });
-            }
-            id
-        } else {
-            let new_id = format!("acct_{}", rand::random::<u32>() % 100000);
-            st.accounts.push(AccountProfile {
-                id: new_id.clone(),
-                label: label.clone(),
-                note,
-            });
-            st.active_account_id = new_id.clone();
-            new_id
+        st.sanitize_accounts(Some(&c.install_dir));
+        if st.accounts.len() <= 1 {
+            return Ok(err_json("至少保留一个登录槽位"));
         }
-    };
-    {
-        let st = c.local_state.read().await;
+        let Some(pos) = st.accounts.iter().position(|a| a.id == req.id) else {
+            return Ok(err_json("未找到该账号"));
+        };
+        let removed = st.accounts.remove(pos);
+        if st.active_account_id == req.id {
+            st.active_account_id = st.accounts[0].id.clone();
+        }
         let _ = st.save();
-    }
-    c.logger.ok("ACCOUNT", format!("已保存账号空间：{} ({})", label, saved_id));
-    Ok(ok_json(c.snapshot().await, Some(format!("账号空间「{}」已保存", label))))
+        removed.display_label(true)
+    };
+    c.logger.info("ACCOUNT", format!("已移除切换账号记录：{}", removed_label));
+    Ok(ok_json(
+        c.snapshot().await,
+        Some(format!("已移除 {}", removed_label)),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -1282,9 +1362,9 @@ async fn handle_account_open_login(
     check_auth(&headers, &c.token)?;
     let _ = c.ensure_proxy_running().await;
     let target_id = body.and_then(|b| b.0.id);
-    let acc = {
+    let (acc_id, acc_label) = {
         let st = c.local_state.read().await;
-        if let Some(id) = target_id {
+        let acc = if let Some(id) = target_id {
             st.accounts
                 .iter()
                 .find(|a| a.id == id)
@@ -1292,19 +1372,18 @@ async fn handle_account_open_login(
                 .unwrap_or_else(|| st.active_account())
         } else {
             st.active_account()
-        }
+        };
+        let signed = acc.email.is_some() || has_webview_session_cookies(&c.install_dir, &acc.id);
+        (acc.id.clone(), acc.display_label(signed))
     };
-    c.logger.info(
-        "ACCOUNT",
-        format!("打开「{}」共享 Google 持续登录页（登录一次后 Gemini 与全部 NotebookLM 自动免登）", acc.label),
-    );
+    c.logger.info("ACCOUNT", format!("打开 Google 登录窗口（{}）", acc_label));
     c.emit(AppEvent::OpenAccountLogin {
-        account_id: acc.id,
-        account_label: acc.label.clone(),
+        account_id: acc_id,
+        account_label: acc_label,
     });
     Ok(ok_json(
         true,
-        Some(format!("已打开「{}」登录窗口，登录一次后所有窗体通用", acc.label)),
+        Some("已打开 Google 登录窗口，登录一次后所有窗体通用".into()),
     ))
 }
 
@@ -1355,20 +1434,21 @@ async fn handle_agent_gemini_open(
     check_auth(&headers, &c.token)?;
     let _ = c.ensure_proxy_running().await;
     let req = body.map(|b| b.0).unwrap_or_default();
-    let acc = {
+    let (acc_id, acc_win_label) = {
         let st = c.local_state.read().await;
-        if let Some(ref id) = req.account_id {
+        let acc = if let Some(ref id) = req.account_id {
             st.accounts.iter().find(|a| a.id == *id).cloned().unwrap_or_else(|| st.active_account())
         } else {
             st.active_account()
-        }
+        };
+        let win_lb = c.format_account_for_window(&st, &acc);
+        (acc.id, win_lb)
     };
     let mode_tag = if req.create_task { "task" } else { "chat" };
     c.logger.agy(
         "BRIDGE",
         format!(
-            "展开 Gemini 外展侧窗 (账号={}, mode={}, prompt={})",
-            acc.label,
+            "展开 Gemini 外展侧窗 (mode={}, prompt={})",
             mode_tag,
             req.prompt.as_deref().unwrap_or("(无)")
         ),
@@ -1378,8 +1458,8 @@ async fn handle_agent_gemini_open(
         create_task: req.create_task,
         toggle: req.toggle,
         always_on_top: req.always_on_top,
-        account_id: Some(acc.id),
-        account_label: Some(acc.label),
+        account_id: Some(acc_id),
+        account_label: Some(acc_win_label),
     });
     Ok(ok_json(true, Some("Gemini 外展侧窗已响应".into())))
 }
@@ -1402,13 +1482,15 @@ async fn handle_agent_notebooklm_open(
     check_auth(&headers, &c.token)?;
     let _ = c.ensure_proxy_running().await;
     let req = body.map(|b| b.0).unwrap_or_default();
-    let acc = {
+    let (acc_id, acc_win_label) = {
         let st = c.local_state.read().await;
-        if let Some(ref id) = req.account_id {
+        let acc = if let Some(ref id) = req.account_id {
             st.accounts.iter().find(|a| a.id == *id).cloned().unwrap_or_else(|| st.active_account())
         } else {
             st.active_account()
-        }
+        };
+        let win_lb = c.format_account_for_window(&st, &acc);
+        (acc.id, win_lb)
     };
 
     let mut file_paths: Vec<PathBuf> = req.files.iter().map(PathBuf::from).collect();
@@ -1433,8 +1515,7 @@ async fn handle_agent_notebooklm_open(
     c.logger.agy(
         "BRIDGE",
         format!(
-            "单开独立 NotebookLM 窗体 (账号={}, 标题={}, 文件数={})",
-            acc.label,
+            "单开独立 NotebookLM 窗体 (标题={}, 文件数={})",
             req.title.as_deref().unwrap_or("默认"),
             staged_names.len()
         ),
@@ -1442,8 +1523,8 @@ async fn handle_agent_notebooklm_open(
     c.emit(AppEvent::SpawnNotebook {
         title: req.title.clone(),
         files: staged_names.clone(),
-        account_id: Some(acc.id),
-        account_label: Some(acc.label),
+        account_id: Some(acc_id),
+        account_label: Some(acc_win_label),
     });
 
     Ok(ok_json(
@@ -1695,31 +1776,69 @@ async fn handle_agent_assist(
         ));
     }
 
-    // 2. Account Switching
-    if raw.contains("切换账号") || raw.contains("换号") || raw.contains("换个号") || raw.contains("共享号") || raw.contains("主力号") {
-        let switched = {
+    // 2. Account Switching / Login
+    if raw.contains("切换账号") || raw.contains("换号") || raw.contains("换个号") || raw.contains("登录账号") {
+        let mut switched_to: Option<String> = None;
+        let mut open_login_slot: Option<(String, String)> = None;
+        {
             let mut st = c.local_state.write().await;
-            st.ensure_accounts_valid();
-            let cur_idx = st.accounts.iter().position(|a| a.id == st.active_account_id).unwrap_or(0);
-            let next_idx = if raw.contains("共享") || raw.contains("主力") {
-                st.accounts.iter().position(|a| a.id == "shared").unwrap_or((cur_idx + 1) % st.accounts.len())
+            st.sanitize_accounts(Some(&c.install_dir));
+            if st.accounts.len() >= 2 && !raw.contains("登录新") {
+                let cur_idx = st.accounts.iter().position(|a| a.id == st.active_account_id).unwrap_or(0);
+                let next_idx = (cur_idx + 1) % st.accounts.len();
+                let next = st.accounts[next_idx].clone();
+                st.active_account_id = next.id.clone();
+                let _ = st.save();
+                let signed = next.email.is_some() || has_webview_session_cookies(&c.install_dir, &next.id);
+                switched_to = Some(next.display_label(signed));
             } else {
-                (cur_idx + 1) % st.accounts.len()
-            };
-            st.active_account_id = st.accounts[next_idx].id.clone();
-            let _ = st.save();
-            st.accounts[next_idx].label.clone()
-        };
-        c.logger.ok("ACCOUNT", format!("随身助手已切换账号空间 -> {}", switched));
-        return Ok(ok_json(
-            AssistRes {
-                reply: format!("已为您切换到「{}」，接下来打开的 Gemini / NotebookLM / 翻译都将自动共用此账号的持续登录。", switched),
-                trace: format!("AGY -> accounts/select {{ label:\"{}\" }}", switched),
-                need_agy_setup: false,
-                open_agy_desktop: false,
-            },
-            None,
-        ));
+                let cur = st.active_account();
+                let cur_signed = cur.email.is_some() || has_webview_session_cookies(&c.install_dir, &cur.id);
+                if !cur_signed {
+                    open_login_slot = Some((cur.id.clone(), cur.display_label(false)));
+                } else {
+                    let new_id = format!("acct_{}", rand::random::<u32>() % 100000);
+                    st.accounts.push(AccountProfile {
+                        id: new_id.clone(),
+                        email: None,
+                        display_name: None,
+                        label: String::new(),
+                        note: None,
+                    });
+                    st.active_account_id = new_id.clone();
+                    let _ = st.save();
+                    open_login_slot = Some((new_id, "登录其他账号".into()));
+                }
+            }
+        }
+        if let Some(label) = switched_to {
+            c.logger.ok("ACCOUNT", format!("随身助手已切换账号 -> {}", label));
+            return Ok(ok_json(
+                AssistRes {
+                    reply: format!("已为您切换到 {}，接下来打开的 Gemini / NotebookLM / 翻译都将自动共用此账号登录。", label),
+                    trace: format!("AGY -> accounts/select {{ account:\"{}\" }}", label),
+                    need_agy_setup: false,
+                    open_agy_desktop: false,
+                },
+                None,
+            ));
+        }
+        if let Some((aid, alabel)) = open_login_slot {
+            let _ = c.ensure_proxy_running().await;
+            c.emit(AppEvent::OpenAccountLogin {
+                account_id: aid,
+                account_label: alabel,
+            });
+            return Ok(ok_json(
+                AssistRes {
+                    reply: "已为您打开 Google 登录窗口，登录完成后会自动识别账号并在所有窗体共用。".into(),
+                    trace: "AGY -> accounts/open-login".into(),
+                    need_agy_setup: false,
+                    open_agy_desktop: false,
+                },
+                None,
+            ));
+        }
     }
 
     // 3. Proxy Heal / Switch Fast Node
@@ -1755,7 +1874,11 @@ async fn handle_agent_assist(
     // 4. NotebookLM + File Import
     if raw.contains("笔记本") || low.contains("notebook") || raw.contains("导文件") || raw.contains("复习资料") {
         let _ = c.ensure_proxy_running().await;
-        let acc = c.local_state.read().await.active_account();
+        let (acc_id, acc_win_label) = {
+            let st = c.local_state.read().await;
+            let acc = st.active_account();
+            (acc.id.clone(), c.format_account_for_window(&st, &acc))
+        };
         let want_pick = raw.contains("导") || raw.contains("文件") || raw.contains("资料");
         let mut staged_names = Vec::new();
         if want_pick {
@@ -1774,15 +1897,14 @@ async fn handle_agent_assist(
         c.emit(AppEvent::SpawnNotebook {
             title: Some("学习笔记本".into()),
             files: staged_names.clone(),
-            account_id: Some(acc.id),
-            account_label: Some(acc.label.clone()),
+            account_id: Some(acc_id),
+            account_label: Some(acc_win_label),
         });
         let reply = if staged_names.is_empty() {
-            format!("已使用「{}」为您单开一个新的 NotebookLM 窗体，直接拖入资料即可检索问答或生成中文音频。", acc.label)
+            "已为您单开一个新的 NotebookLM 窗体，直接拖入资料即可检索问答或生成中文音频。".to_string()
         } else {
             format!(
-                "已使用「{}」单开 NotebookLM 窗体，并整理好 {} 份资料（{}），把弹出的文件夹内容拖进去即可开始学习。",
-                acc.label,
+                "已单开 NotebookLM 窗体，并整理好 {} 份资料（{}），把弹出的文件夹内容拖进去即可开始学习。",
                 staged_names.len(),
                 staged_names.iter().take(2).cloned().collect::<Vec<_>>().join("、")
             )
@@ -1886,25 +2008,29 @@ async fn handle_agent_assist(
         || (raw.contains("提醒") && raw.contains("任务"));
     if explicit_gemini {
         let _ = c.ensure_proxy_running().await;
-        let acc = c.local_state.read().await.active_account();
+        let (acc_id, acc_win_label) = {
+            let st = c.local_state.read().await;
+            let acc = st.active_account();
+            (acc.id.clone(), c.format_account_for_window(&st, &acc))
+        };
         let is_task = raw.contains("任务") || raw.contains("提醒") || raw.contains("定时");
         c.emit(AppEvent::OpenGemini {
             prompt: Some(raw.to_string()),
             create_task: is_task,
             toggle: false,
             always_on_top: None,
-            account_id: Some(acc.id),
-            account_label: Some(acc.label.clone()),
+            account_id: Some(acc_id),
+            account_label: Some(acc_win_label),
         });
         let reply = if is_task {
-            format!("已按您的要求使用「{}」展开右侧 Gemini 外展侧窗并填好定时任务，直接在侧窗中发送即可。", acc.label)
+            "已按您的要求展开右侧 Gemini 外展侧窗并填好定时任务，直接在侧窗中发送即可。".to_string()
         } else {
-            format!("已按您的要求使用「{}」展开右侧 Gemini 外展侧窗并填好您的问题。", acc.label)
+            "已按您的要求展开右侧 Gemini 外展侧窗并填好您的问题。".to_string()
         };
         return Ok(ok_json(
             AssistRes {
                 reply,
-                trace: format!("AGY -> gemini/open {{ account:\"{}\", create_task:{} }}", acc.label, is_task),
+                trace: format!("AGY -> gemini/open {{ create_task:{} }}", is_task),
                 need_agy_setup: false,
                 open_agy_desktop: false,
             },
@@ -2036,7 +2162,11 @@ async fn handle_tool_run(
         }
         "study_notebook" => {
             let _ = c.ensure_proxy_running().await;
-            let acc = c.local_state.read().await.active_account();
+            let (acc_id, acc_win_label) = {
+                let st = c.local_state.read().await;
+                let acc = st.active_account();
+                (acc.id.clone(), c.format_account_for_window(&st, &acc))
+            };
             let picked = tokio::task::spawn_blocking(|| pick_files_dialog("选择要导入学习笔记本的文件（可多选，也可直接取消空白打开）"))
                 .await
                 .unwrap_or_default();
@@ -2052,8 +2182,8 @@ async fn handle_tool_run(
             c.emit(AppEvent::SpawnNotebook {
                 title: Some("学习笔记本".into()),
                 files: files.clone(),
-                account_id: Some(acc.id),
-                account_label: Some(acc.label),
+                account_id: Some(acc_id),
+                account_label: Some(acc_win_label),
             });
             c.logger.ok("TOOL", format!("打开学习笔记本（准备 {} 份文件）", files.len()));
             Ok(ok_json(
@@ -2063,10 +2193,14 @@ async fn handle_tool_run(
         }
         "translate" => {
             let _ = c.ensure_proxy_running().await;
-            let acc = c.local_state.read().await.active_account();
+            let (acc_id, acc_win_label) = {
+                let st = c.local_state.read().await;
+                let acc = st.active_account();
+                (acc.id.clone(), c.format_account_for_window(&st, &acc))
+            };
             c.emit(AppEvent::OpenTranslate {
-                account_id: acc.id,
-                account_label: acc.label,
+                account_id: acc_id,
+                account_label: acc_win_label,
             });
             c.logger.info("TOOL", "已打开独立谷歌翻译窗口");
             Ok(ok_json(serde_json::json!({ "opened": true }), Some("已打开谷歌翻译".into())))
@@ -2579,33 +2713,106 @@ fn build_gemini_prompt_injection_js(prompt: &str, create_task: bool) -> String {
     )
 }
 
-fn account_web_context_subdir(account_id: &str) -> String {
-    if account_id == "family" {
-        // Keep exact v3.0.0-beta.1..3 directory for default family slot so existing Google login cookies stay intact!
-        "shared_google".to_string()
-    } else {
-        let safe: String = account_id
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
-            .collect();
-        format!("shared_google_{}", if safe.is_empty() { "alt" } else { &safe })
+const GOOGLE_ACCOUNT_DETECT_JS: &str = r#"(function(){
+  if (window.__e2aAcctObserver) return;
+  window.__e2aAcctObserver = true;
+  let lastSent = '';
+  const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
+
+  function parseAria(text) {
+    if (!text) return null;
+    const m = text.match(EMAIL_RE);
+    if (!m) return null;
+    const email = m[0].trim();
+    let name = '';
+    const cleaned = text
+      .replace(/Google\s*(Account|账号|帐号|帳戶)\s*[:：]?\s*/i, '')
+      .replace(email, '')
+      .replace(/[()（）<>]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (cleaned && cleaned.length <= 40 && !cleaned.includes('@')) {
+      name = cleaned;
     }
-}
+    return { email, name: name || null };
+  }
+
+  function detect() {
+    const host = (location.hostname || '').toLowerCase();
+    if (!host.endsWith('google.com')) return;
+    let found = null;
+
+    // 1. Google One-Bar account button present on Gemini, NotebookLM, Translate, MyAccount, etc.
+    const selectors = [
+      'a[href*="SignOutOptions"]',
+      'a[aria-label*="Google"][aria-label*="@"]',
+      'button[aria-label*="Google"][aria-label*="@"]',
+      'a[title*="Google"][title*="@"]'
+    ];
+    for (const sel of selectors) {
+      const el = document.querySelector(sel);
+      if (el) {
+        const raw = el.getAttribute('aria-label') || el.getAttribute('title') || '';
+        found = parseAria(raw);
+        if (found) break;
+      }
+    }
+
+    // 2. Signed-in Google Account homepage (myaccount.google.com)
+    if (!found && host === 'myaccount.google.com') {
+      const el = document.querySelector('[data-email]');
+      if (el) {
+        const em = (el.getAttribute('data-email') || '').trim();
+        if (EMAIL_RE.test(em)) found = { email: em, name: null };
+      }
+      if (!found) {
+        const candidates = document.querySelectorAll('header [aria-label*="@"], [role="banner"] [aria-label*="@"]');
+        for (const c of candidates) {
+          found = parseAria(c.getAttribute('aria-label') || '');
+          if (found) break;
+        }
+      }
+    }
+
+    if (found && found.email && found.email !== lastSent && window.ipc && window.ipc.postMessage) {
+      lastSent = found.email;
+      try {
+        window.ipc.postMessage(JSON.stringify({
+          type: 'google_account',
+          email: found.email,
+          name: found.name
+        }));
+      } catch (e) {}
+    }
+  }
+
+  let ticks = 0;
+  const iv = setInterval(() => {
+    detect();
+    ticks++;
+    if (ticks > 25) clearInterval(iv);
+  }, 1500);
+  window.addEventListener('load', () => setTimeout(detect, 600));
+  window.addEventListener('focus', detect);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) detect(); });
+})();"#;
 
 fn get_or_create_account_context<'a>(
     contexts: &'a mut HashMap<String, WebContext>,
     install_dir: &Path,
     account_id: &str,
 ) -> &'a mut WebContext {
-    if !contexts.contains_key(account_id) {
-        let dir = webview_data_dir_in(Some(install_dir), &account_web_context_subdir(account_id));
-        contexts.insert(account_id.to_string(), WebContext::new(Some(dir)));
+    let subdir = account_webview_subdir(account_id);
+    if !contexts.contains_key(&subdir) {
+        let dir = webview_data_dir_in(Some(install_dir), &subdir);
+        contexts.insert(subdir.clone(), WebContext::new(Some(dir)));
     }
-    contexts.get_mut(account_id).unwrap()
+    contexts.get_mut(&subdir).unwrap()
 }
 
 fn spawn_google_child_window(
     target: &EventLoopWindowTarget<AppEvent>,
+    event_proxy: EventLoopProxy<AppEvent>,
     google_ctx: &mut WebContext,
     id: String,
     kind: &str,
@@ -2629,8 +2836,31 @@ fn spawn_google_child_window(
         .build(target)
         .ok()?;
 
+    let ipc_acct_id = account_id.to_string();
     let webview = WebViewBuilder::with_web_context(google_ctx)
         .with_background_color((18, 19, 22, 255))
+        .with_initialization_script(GOOGLE_ACCOUNT_DETECT_JS)
+        .with_ipc_handler(move |req| {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(req.body()) {
+                if v.get("type").and_then(|t| t.as_str()) == Some("google_account") {
+                    if let Some(email) = v.get("email").and_then(|e| e.as_str()) {
+                        let email = email.trim().to_string();
+                        if !email.is_empty() && email.contains('@') {
+                            let name = v
+                                .get("name")
+                                .and_then(|n| n.as_str())
+                                .map(|s| s.trim().to_string())
+                                .filter(|s| !s.is_empty());
+                            let _ = event_proxy.send_event(AppEvent::GoogleAccountDetected {
+                                account_id: ipc_acct_id.clone(),
+                                email,
+                                display_name: name,
+                            });
+                        }
+                    }
+                }
+            }
+        })
         .with_url(url)
         .with_new_window_req_handler(|u| {
             // Allow Google OAuth popups; open external target links cleanly in default browser
@@ -2752,7 +2982,7 @@ fn main() {
         WebContext::new(Some(webview_data_dir_in(Some(&ctrl.install_dir), "app")));
     let mut google_contexts: HashMap<String, WebContext> = HashMap::new();
     google_contexts.insert(
-        "family".to_string(),
+        "shared_google".to_string(),
         WebContext::new(Some(webview_data_dir_in(
             Some(&ctrl.install_dir),
             "shared_google",
@@ -2876,6 +3106,7 @@ fn main() {
     let mut nlm_counter: usize = 0;
 
     let ctrl_loop = ctrl.clone();
+    let child_ipc_proxy = proxy.clone();
     event_loop.run(move |event, target, cf| {
         *cf = ControlFlow::Wait;
         let _keep = &app_web_context;
@@ -2915,7 +3146,23 @@ fn main() {
                             g.visible = false;
                         }
                         sync_windows_snapshot(&rt, &ctrl_loop, &children);
-                    } else if children.remove(&window_id).is_some() {
+                    } else if let Some(removed) = children.remove(&window_id) {
+                        // If user closed an extra login window without signing in, clean up the empty slot automatically
+                        if removed.kind == "account_login" {
+                            let closed_acct = removed.account_id.clone();
+                            rt.block_on(async {
+                                let mut st = ctrl_loop.local_state.write().await;
+                                let before = st.accounts.len();
+                                st.sanitize_accounts(Some(&ctrl_loop.install_dir));
+                                if st.accounts.len() != before {
+                                    let _ = st.save();
+                                    ctrl_loop.logger.info(
+                                        "ACCOUNT",
+                                        format!("未完成新账号登录（{}），已自动回到原账号", closed_acct),
+                                    );
+                                }
+                            });
+                        }
                         sync_windows_snapshot(&rt, &ctrl_loop, &children);
                     }
                 }
@@ -2942,8 +3189,9 @@ fn main() {
                 let (acc_id, acc_label) = match (account_id, account_label) {
                     (Some(id), Some(lb)) => (id, lb),
                     _ => rt.block_on(async {
-                        let a = ctrl_loop.local_state.read().await.active_account();
-                        (a.id, a.label)
+                        let st = ctrl_loop.local_state.read().await;
+                        let a = st.active_account();
+                        (a.id.clone(), ctrl_loop.format_account_for_window(&st, &a))
                     }),
                 };
 
@@ -2985,9 +3233,14 @@ fn main() {
 
                 let ctx = get_or_create_account_context(&mut google_contexts, &ctrl_loop.install_dir, &acc_id);
                 let win_id_str = format!("gemini-{}", acc_id);
-                let win_title = format!("Gemini 侧窗 · {}", acc_label);
+                let win_title = if acc_label.is_empty() {
+                    "Gemini 侧窗".to_string()
+                } else {
+                    format!("Gemini 侧窗 · {}", acc_label)
+                };
                 if let Some(mut g) = spawn_google_child_window(
                     target,
+                    child_ipc_proxy.clone(),
                     ctx,
                     win_id_str,
                     "gemini",
@@ -3027,19 +3280,26 @@ fn main() {
                 let (acc_id, acc_label) = match (account_id, account_label) {
                     (Some(id), Some(lb)) => (id, lb),
                     _ => rt.block_on(async {
-                        let a = ctrl_loop.local_state.read().await.active_account();
-                        (a.id, a.label)
+                        let st = ctrl_loop.local_state.read().await;
+                        let a = st.active_account();
+                        (a.id.clone(), ctrl_loop.format_account_for_window(&st, &a))
                     }),
                 };
                 nlm_counter += 1;
                 let id = format!("nlm-{}", nlm_counter);
-                let label = match title.filter(|s| !s.trim().is_empty()) {
-                    Some(t) => format!("NotebookLM · {} [{}]", t.trim(), acc_label),
-                    None => format!("NotebookLM #{} [{}]", nlm_counter, acc_label),
+                let base_label = match title.filter(|s| !s.trim().is_empty()) {
+                    Some(t) => format!("NotebookLM · {}", t.trim()),
+                    None => format!("NotebookLM #{}", nlm_counter),
+                };
+                let label = if acc_label.is_empty() {
+                    base_label
+                } else {
+                    format!("{} [{}]", base_label, acc_label)
                 };
                 let ctx = get_or_create_account_context(&mut google_contexts, &ctrl_loop.install_dir, &acc_id);
                 if let Some(win) = spawn_google_child_window(
                     target,
+                    child_ipc_proxy.clone(),
                     ctx,
                     id,
                     "notebooklm",
@@ -3078,14 +3338,20 @@ fn main() {
                     sync_windows_snapshot(&rt, &ctrl_loop, &children);
                 } else {
                     let ctx = get_or_create_account_context(&mut google_contexts, &ctrl_loop.install_dir, &account_id);
+                    let tr_title = if account_label.is_empty() {
+                        "谷歌翻译".to_string()
+                    } else {
+                        format!("谷歌翻译 · {}", account_label)
+                    };
                     if let Some(win) = spawn_google_child_window(
                         target,
+                        child_ipc_proxy.clone(),
                         ctx,
                         win_key,
                         "translate",
                         &account_id,
                         &account_label,
-                        &format!("谷歌翻译 · {}", account_label),
+                        &tr_title,
                         "https://translate.google.com/",
                         (860.0, 620.0),
                         2,
@@ -3121,13 +3387,14 @@ fn main() {
                     let ctx = get_or_create_account_context(&mut google_contexts, &ctrl_loop.install_dir, &account_id);
                     if let Some(win) = spawn_google_child_window(
                         target,
+                        child_ipc_proxy.clone(),
                         ctx,
                         win_key,
                         "account_login",
                         &account_id,
                         &account_label,
-                        &format!("统一登录 Google 账号 · {}", account_label),
-                        "https://accounts.google.com/",
+                        "登录 Google 账号",
+                        "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmyaccount.google.com%2F",
                         (540.0, 680.0),
                         1,
                         Vec::new(),
@@ -3136,6 +3403,50 @@ fn main() {
                         children.insert(wid, win);
                         sync_windows_snapshot(&rt, &ctrl_loop, &children);
                     }
+                }
+            }
+
+            Event::UserEvent(AppEvent::GoogleAccountDetected {
+                account_id,
+                email,
+                display_name,
+            }) => {
+                let changed_win_tag = rt.block_on(async {
+                    let mut st = ctrl_loop.local_state.write().await;
+                    let mut changed = false;
+                    if let Some(acc) = st.accounts.iter_mut().find(|a| a.id == account_id) {
+                        if acc.email.as_deref() != Some(email.as_str()) {
+                            acc.email = Some(email.clone());
+                            acc.label = email.clone();
+                            changed = true;
+                        }
+                        if display_name.is_some() && acc.display_name != display_name {
+                            acc.display_name = display_name.clone();
+                            changed = true;
+                        }
+                    }
+                    if changed {
+                        let _ = st.save();
+                        ctrl_loop
+                            .logger
+                            .ok("ACCOUNT", format!("已识别当前登录账号：{}", email));
+                    }
+                    let multi = st.accounts.len() > 1;
+                    let tag = if multi {
+                        email.split('@').next().unwrap_or(&email).to_string()
+                    } else {
+                        String::new()
+                    };
+                    (changed, tag)
+                });
+
+                if changed_win_tag.0 {
+                    for w in children.values_mut() {
+                        if w.account_id == account_id {
+                            w.account_label = changed_win_tag.1.clone();
+                        }
+                    }
+                    sync_windows_snapshot(&rt, &ctrl_loop, &children);
                 }
             }
 
@@ -3284,7 +3595,8 @@ async fn start_daily_server(c: Arc<DailyController>) -> Result<u16> {
         .route("/api/status", get(handle_status))
         .route("/api/progress", get(handle_progress))
         .route("/api/accounts/select", post(handle_account_select))
-        .route("/api/accounts/save", post(handle_account_save))
+        .route("/api/accounts/add-login", post(handle_account_add_login))
+        .route("/api/accounts/remove", post(handle_account_remove))
         .route("/api/accounts/open-login", post(handle_account_open_login))
         .route("/api/agy/prepare-cli", post(handle_agy_cli_prepare))
         .route("/api/proxy/start", post(handle_proxy_start))
