@@ -61,10 +61,77 @@ struct GhAsset {
 }
 
 /// Remove any leftover `Easy2AGY.exe.old` binary from a previous atomic self-update.
+/// Retries briefly after a post-update restart in case Windows Defender or process teardown
+/// still holds a brief handle to the `.old` file.
 pub fn cleanup_old_update_artifacts(current_exe: &Path) {
     let old = old_backup_path(current_exe);
-    if old.exists() {
-        let _ = std::fs::remove_file(&old);
+    if !old.exists() {
+        return;
+    }
+    for attempt in 0..6 {
+        if std::fs::remove_file(&old).is_ok() || !old.exists() {
+            return;
+        }
+        if attempt < 5 {
+            std::thread::sleep(Duration::from_millis(150));
+        }
+    }
+}
+
+/// Strip Windows extended-length verbatim prefixes (`\\?\D:\...` -> `D:\...`,
+/// `\\?\UNC\server\share` -> `\\server\share`) so spawned commands always receive clean paths.
+pub fn strip_windows_verbatim_prefix(path: &Path) -> PathBuf {
+    let s = path.to_string_lossy();
+    if let Some(unc) = s.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{}", unc));
+    }
+    if let Some(rest) = s.strip_prefix(r"\\?\") {
+        return PathBuf::from(rest);
+    }
+    path.to_path_buf()
+}
+
+/// Wait for an exiting parent PID (from `--wait-pid <pid>`) to terminate before acquiring
+/// single-instance mutexes, deleting `.old` backups, or opening shared WebView2 folders.
+pub fn wait_for_pid_exit(pid: u32, max_wait: Duration) {
+    if pid == 0 || pid == std::process::id() {
+        return;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
+        };
+        let timeout_ms = max_wait.as_millis().min(u32::MAX as u128) as u32;
+        unsafe {
+            let handle = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+            if !handle.is_null() {
+                let _ = WaitForSingleObject(handle, timeout_ms);
+                let _ = CloseHandle(handle);
+            }
+        }
+        // Small grace period so child WebView2 helper processes finish closing cleanly
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let start = std::time::Instant::now();
+        let pid_str = pid.to_string();
+        while start.elapsed() < max_wait {
+            let alive = Command::new("kill")
+                .args(["-0", &pid_str])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            if !alive {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(120));
+        }
+        std::thread::sleep(Duration::from_millis(250));
     }
 }
 
@@ -405,31 +472,23 @@ pub async fn download_and_stage_update(
 }
 
 pub fn spawn_restarted_app(exe_path: &Path) -> Result<()> {
-    #[cfg(target_os = "windows")]
-    {
-        // Use a hidden cmd delay so the exiting process cleanly releases its SingleInstanceGuard mutex
-        // and WebView2 folder lock BEFORE the updated EXE starts and shows its main window!
-        use crate::win_sys::CREATE_NO_WINDOW;
-        use std::os::windows::process::CommandExt;
-        let escaped = exe_path.display().to_string().replace('"', "");
-        let script = format!("ping 127.0.0.1 -n 2 >nul & start \"\" \"{}\" --post-update", escaped);
-        Command::new("cmd.exe")
-            .args(["/C", &script])
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
-            .with_context(|| format!("无法安排新版本重启：{}", exe_path.display()))?;
-        return Ok(());
+    // Launch the updated executable DIRECTLY (no `cmd.exe /C start ""` or shell escaping!).
+    // Passing `--post-update --wait-pid <old_pid>` lets the new instance wait natively until this
+    // process exits cleanly before deleting `.old` and acquiring the single-instance lock,
+    // eliminating the Windows `\\ 找不到网络路径` popup caused by cmd.exe backslash-quote parsing.
+    let clean_exe = strip_windows_verbatim_prefix(exe_path);
+    let mut cmd = Command::new(&clean_exe);
+    cmd.arg("--post-update")
+        .arg("--wait-pid")
+        .arg(std::process::id().to_string());
+    if let Some(dir) = clean_exe.parent() {
+        if dir.exists() {
+            cmd.current_dir(dir);
+        }
     }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let escaped = exe_path.display().to_string().replace('\'', "'\\''");
-        let script = format!("sleep 1; '{}' --post-update >/dev/null 2>&1 &", escaped);
-        Command::new("sh")
-            .args(["-c", &script])
-            .spawn()
-            .with_context(|| format!("无法安排新版本重启：{}", exe_path.display()))?;
-        Ok(())
-    }
+    cmd.spawn()
+        .with_context(|| format!("无法启动新版本程序：{}", clean_exe.display()))?;
+    Ok(())
 }
 
 fn verify_binary_header(path: &Path) -> Result<()> {
@@ -542,6 +601,22 @@ mod tests {
         assert_eq!(
             parse_sha256_for_asset(body, "Easy2AGY-macos-arm64"),
             Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into())
+        );
+    }
+
+    #[test]
+    fn strip_verbatim_handles_drive_and_unc_paths() {
+        assert_eq!(
+            strip_windows_verbatim_prefix(Path::new(r"\\?\D:\Easy2AGY_App\Easy2AGY.exe")),
+            PathBuf::from(r"D:\Easy2AGY_App\Easy2AGY.exe")
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(Path::new(r"\\?\UNC\fileserver\share\Easy2AGY.exe")),
+            PathBuf::from(r"\\fileserver\share\Easy2AGY.exe")
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(Path::new(r"D:\Easy2AGY_App\Easy2AGY.exe")),
+            PathBuf::from(r"D:\Easy2AGY_App\Easy2AGY.exe")
         );
     }
 }

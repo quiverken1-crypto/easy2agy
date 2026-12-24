@@ -449,14 +449,35 @@ fn stop_processes_under_dir(install_dir: &Path) {
 fn schedule_safe_self_cleanup(self_exe: &Path, install_dir: &Path) {
     #[cfg(target_os = "windows")]
     {
-        let exe_s = self_exe.display().to_string().replace('"', "");
-        let dir_s = install_dir.display().to_string().replace('"', "");
-        let script = format!(
-            "ping 127.0.0.1 -n 3 >nul & del /f /q \"{}\" >nul 2>&1 & rmdir \"{}\" >nul 2>&1",
-            exe_s, dir_s
+        // Use hidden PowerShell with -LiteralPath instead of `cmd.exe /C` to avoid Rust's `\"` quoting bug.
+        let exe_s = self_exe
+            .display()
+            .to_string()
+            .trim_start_matches(r"\\?\")
+            .replace('\'', "''");
+        let dir_s = install_dir
+            .display()
+            .to_string()
+            .trim_start_matches(r"\\?\")
+            .replace('\'', "''");
+        let ps = format!(
+            "Start-Sleep -Seconds 2; \
+             Remove-Item -LiteralPath '{exe}' -Force -ErrorAction SilentlyContinue; \
+             if ((Test-Path -LiteralPath '{dir}') -and ((Get-ChildItem -LiteralPath '{dir}' -Force -ErrorAction SilentlyContinue | Measure-Object).Count -eq 0)) {{ \
+                 Remove-Item -LiteralPath '{dir}' -Force -ErrorAction SilentlyContinue \
+             }}",
+            exe = exe_s,
+            dir = dir_s
         );
-        let _ = Command::new("cmd.exe")
-            .args(["/C", &script])
+        let _ = Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                &ps,
+            ])
             .creation_flags(CREATE_NO_WINDOW)
             .spawn();
     }

@@ -48,7 +48,7 @@ use easy2agy::uninstall::{
 };
 use easy2agy::updater::{
     check_github_release, cleanup_old_update_artifacts, download_and_stage_update,
-    spawn_restarted_app, AppUpdateInfo,
+    spawn_restarted_app, strip_windows_verbatim_prefix, wait_for_pid_exit, AppUpdateInfo,
 };
 use easy2agy::win_sys::{
     copy_text_to_clipboard, detect_running_processes, enable_system_proxy, install_panic_hook,
@@ -3989,7 +3989,20 @@ fn spawn_google_child_window(
 fn main() {
     install_panic_hook("Antigravity AI 助手");
     let args: Vec<String> = std::env::args().collect();
-    let current_exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("Easy2AGY.exe"));
+    let current_exe = strip_windows_verbatim_prefix(
+        &std::env::current_exe().unwrap_or_else(|_| PathBuf::from("Easy2AGY.exe")),
+    );
+
+    // If restarted right after OTA update with `--wait-pid <old_pid>`, wait for the exiting old
+    // process BEFORE deleting `.old`, acquiring the single-instance mutex, or opening WebView2!
+    if let Some(pos) = args.iter().position(|a| a == "--wait-pid") {
+        if let Some(pid_str) = args.get(pos + 1) {
+            if let Ok(old_pid) = pid_str.parse::<u32>() {
+                wait_for_pid_exit(old_pid, Duration::from_secs(10));
+            }
+        }
+    }
+
     cleanup_old_update_artifacts(&current_exe);
 
     if args.iter().any(|a| a == "--uninstall") {

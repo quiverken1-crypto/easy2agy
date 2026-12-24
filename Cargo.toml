@@ -1,6 +1,6 @@
 [package]
 name = "easy2agy"
-version = "3.0.0-beta.9"
+version = "3.0.0-beta.10"
 edition = "2021"
 description = "Easy2AGY v3 Beta - Google Antigravity + Gemini + NotebookLM + Clash 家庭全自动 AI 工作台"
 
