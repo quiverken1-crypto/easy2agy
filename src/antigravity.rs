@@ -594,6 +594,51 @@ pub fn ensure_family_workspace_with_options(
 pub const EASY2AGY_PROJECT_ID: &str = "e2a90000-fa11-4000-a000-e2a900000001";
 const LEGACY_INVALID_PROJECT_ID: &str = "e2a90000-fa11-4000-a000-easy2agy0001";
 
+pub fn family_project_json_exists() -> bool {
+    let Some(home) = dirs::home_dir() else {
+        return false;
+    };
+    home.join(".gemini")
+        .join("config")
+        .join("projects")
+        .join(format!("{}.json", EASY2AGY_PROJECT_ID))
+        .exists()
+}
+
+pub fn family_project_cli_arg() -> Option<&'static str> {
+    if family_project_json_exists() {
+        Some(EASY2AGY_PROJECT_ID)
+    } else {
+        None
+    }
+}
+
+fn has_other_user_projects(projects_dir: &Path, project_id: &str) -> bool {
+    let Ok(rd) = std::fs::read_dir(projects_dir) else {
+        return false;
+    };
+    for entry in rd.flatten() {
+        let p = entry.path();
+        if p.extension().and_then(|s| s.to_str()) != Some("json") {
+            continue;
+        }
+        let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+        if stem == project_id
+            || stem == LEGACY_INVALID_PROJECT_ID
+            || stem == "outside-of-project"
+            || stem == "default-cli-project"
+        {
+            continue;
+        }
+        let content = std::fs::read_to_string(&p).unwrap_or_default();
+        if content.contains("\"sidecar\"") {
+            continue;
+        }
+        return true;
+    }
+    false
+}
+
 /// Non-invasively register the family workspace folder in `~/.gemini/config/projects/`
 /// using a strictly valid RFC-4122 hex UUID and synchronize Antigravity's `app_storage.json`
 /// (`projectsOrder`, `new-convo-last-selected-project`, `lastCreatedProjectId`, `new-convo-magic-workspace-selected`).
@@ -700,7 +745,17 @@ pub fn update_app_storage_json_for_project(
     let cur_sel_missing_or_invalid = current_selected.is_empty()
         || current_selected == LEGACY_INVALID_PROJECT_ID
         || current_selected == "outside-of-project"
+        || current_selected == "default-cli-project"
         || !projects_dir.join(format!("{}.json", current_selected)).exists();
+
+    let magic_ws_selected = match map.get("new-convo-magic-workspace-selected") {
+        None => true,
+        Some(serde_json::Value::String(s)) => s.trim().eq_ignore_ascii_case("true"),
+        Some(serde_json::Value::Bool(b)) => *b,
+        _ => false,
+    };
+
+    let no_other_projects = !has_other_user_projects(projects_dir, project_id);
 
     let current_last_created = map
         .get("lastCreatedProjectId")
@@ -711,7 +766,7 @@ pub fn update_app_storage_json_for_project(
         || current_last_created == LEGACY_INVALID_PROJECT_ID
         || !projects_dir.join(format!("{}.json", current_last_created)).exists();
 
-    if select_as_active || cur_sel_missing_or_invalid {
+    if select_as_active || no_other_projects || cur_sel_missing_or_invalid || magic_ws_selected {
         map.insert(
             "new-convo-last-selected-project".to_string(),
             serde_json::Value::String(project_id.to_string()),
@@ -721,7 +776,7 @@ pub fn update_app_storage_json_for_project(
             serde_json::Value::String("false".to_string()),
         );
     }
-    if select_as_active || last_created_missing_or_invalid {
+    if select_as_active || no_other_projects || last_created_missing_or_invalid {
         map.insert(
             "lastCreatedProjectId".to_string(),
             serde_json::Value::String(project_id.to_string()),
@@ -1179,5 +1234,78 @@ mod tests {
         assert!(dl.ends_with("..."));
         // 450 Chinese chars * 9 bytes percent-encoded + prefix + "..." < 4200
         assert!(dl.len() < 4200, "Expected capped deeplink len < 4200, got {}", dl.len());
+    }
+
+    #[test]
+    fn app_storage_locks_family_project_on_fresh_or_magic_or_cli_default() {
+        let tmp = std::env::temp_dir().join(format!("e2agy_lock_proj_{}", rand::random::<u32>()));
+        let projects_dir = tmp.join("projects");
+        std::fs::create_dir_all(&projects_dir).unwrap();
+        std::fs::write(projects_dir.join(format!("{}.json", EASY2AGY_PROJECT_ID)), "{}").unwrap();
+        // Sidecar, outside-of-project, and default-cli-project do NOT count as user projects
+        std::fs::write(projects_dir.join("outside-of-project.json"), "{}").unwrap();
+        std::fs::write(projects_dir.join("default-cli-project.json"), "{}").unwrap();
+        std::fs::write(
+            projects_dir.join("sidecar-1.json"),
+            r#"{"id":"sidecar-1","sidecar":{"sidecarId":"foo"}}"#,
+        )
+        .unwrap();
+
+        let storage = tmp.join("Antigravity").join("app_storage.json");
+        // Fresh PC with magic workspace enabled -> locks to EASY2AGY_PROJECT_ID even with select_as_active = false
+        std::fs::create_dir_all(storage.parent().unwrap()).unwrap();
+        std::fs::write(
+            &storage,
+            serde_json::json!({
+                "new-convo-last-selected-project": "default-cli-project",
+                "new-convo-magic-workspace-selected": "true"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        update_app_storage_json_for_project(&storage, &projects_dir, EASY2AGY_PROJECT_ID, false).unwrap();
+        let v1: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&storage).unwrap()).unwrap();
+        assert_eq!(v1["new-convo-last-selected-project"].as_str(), Some(EASY2AGY_PROJECT_ID));
+        assert_eq!(v1["new-convo-magic-workspace-selected"].as_str(), Some("false"));
+        assert_eq!(v1["lastCreatedProjectId"].as_str(), Some(EASY2AGY_PROJECT_ID));
+
+        // Dev PC with another real user project and magic=false -> preserves dev's selected project when select_as_active=false
+        let dev_id = "c605b9dc-6741-4095-850b-14385e3a3ddb";
+        std::fs::write(
+            projects_dir.join(format!("{}.json", dev_id)),
+            r#"{"id":"c605b9dc-6741-4095-850b-14385e3a3ddb","name":"DevProject"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            &storage,
+            serde_json::json!({
+                "new-convo-last-selected-project": dev_id,
+                "new-convo-magic-workspace-selected": "false",
+                "lastCreatedProjectId": dev_id
+            })
+            .to_string(),
+        )
+        .unwrap();
+        update_app_storage_json_for_project(&storage, &projects_dir, EASY2AGY_PROJECT_ID, false).unwrap();
+        let v2: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&storage).unwrap()).unwrap();
+        assert_eq!(v2["new-convo-last-selected-project"].as_str(), Some(dev_id));
+
+        // Magic workspace true overrides even on multi-project machine
+        std::fs::write(
+            &storage,
+            serde_json::json!({
+                "new-convo-last-selected-project": dev_id,
+                "new-convo-magic-workspace-selected": "true",
+                "lastCreatedProjectId": dev_id
+            })
+            .to_string(),
+        )
+        .unwrap();
+        update_app_storage_json_for_project(&storage, &projects_dir, EASY2AGY_PROJECT_ID, false).unwrap();
+        let v3: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&storage).unwrap()).unwrap();
+        assert_eq!(v3["new-convo-last-selected-project"].as_str(), Some(EASY2AGY_PROJECT_ID));
+        assert_eq!(v3["new-convo-magic-workspace-selected"].as_str(), Some("false"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

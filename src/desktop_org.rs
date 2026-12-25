@@ -940,8 +940,11 @@ fn run_agy_prompt_with_timeout(
         "low",
         "--print-timeout",
         "45s",
-    ])
-        .current_dir(working_dir)
+    ]);
+    if let Some(pid) = crate::antigravity::family_project_cli_arg() {
+        cmd.args(["--project", pid]);
+    }
+    cmd.current_dir(working_dir)
         .env("NO_PROXY", "localhost,127.0.0.1,::1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

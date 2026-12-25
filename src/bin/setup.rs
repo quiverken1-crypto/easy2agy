@@ -7,12 +7,14 @@ use axum::response::{Html, IntoResponse, Json};
 use axum::routing::{get, post};
 use axum::Router;
 use easy2agy::antigravity::{
-    detect_local_antigravity, download_and_install_antigravity, ensure_family_workspace,
+    detect_local_antigravity, download_and_install_antigravity,
+    ensure_family_workspace_with_options,
 };
 use easy2agy::config::{InstallPointer, LocalState, PresetConfig};
 use easy2agy::mihomo::{
     fetch_and_save_subscription, set_progress, MihomoManager, ProgressState,
 };
+use easy2agy::outputs::ensure_output_dirs;
 use easy2agy::uninstall::{
     resolve_isolated_install_dir, stop_easy2agy_and_mihomo_under_dir, write_managed_marker,
     MARKER_FILE_NAME,
@@ -447,7 +449,13 @@ async fn handle_install(
             }
             Err(e) => {
                 set_progress(&st.progress, false, "", "", 0).await;
-                let _ = ensure_family_workspace(&install_dir, &preset.family_workspace_name);
+                let _ = ensure_output_dirs(&install_dir);
+                let _ = ensure_family_workspace_with_options(
+                    &install_dir,
+                    &preset.family_workspace_name,
+                    true,
+                    !is_upgrade,
+                );
                 let _ = create_shortcuts_and_rescue(&install_dir, &app_exe_dest, &preset.app_title);
                 return Ok(err_json(format!(
                     "加速环境已装好，但下载 Antigravity 桌面端时超时：{}。您可以稍后重试，或直接打开桌面的助手图标在里面切换线路后再装。",
@@ -471,7 +479,13 @@ async fn handle_install(
 
     // 5. Refresh workspace AGENTS.md (non-destructive), shortcuts, and login auto-start
     set_progress(&st.progress, true, "步骤 5/5：刷新快捷方式与工作区协同配置", "即将完成...", 96).await;
-    let _ = ensure_family_workspace(&install_dir, &preset.family_workspace_name);
+    let _ = ensure_output_dirs(&install_dir);
+    let _ = ensure_family_workspace_with_options(
+        &install_dir,
+        &preset.family_workspace_name,
+        true,
+        !is_upgrade,
+    );
     let _ = create_shortcuts_and_rescue(&install_dir, &app_exe_dest, &preset.app_title);
     if !is_upgrade {
         if set_login_autostart(true, &app_exe_dest).is_ok() {

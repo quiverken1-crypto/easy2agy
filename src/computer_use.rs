@@ -414,14 +414,28 @@ pub fn drive_antigravity_task(
         let clean_prompt = prompt.map(str::trim).filter(|s| !s.is_empty());
         let want_followup = clean_prompt.is_some() || !valid_files.is_empty();
 
-        // Step B: Navigate to project chat (or new chat) via real Hyperlink InvokePattern
-        if let Ok(nav) = win::open_antigravity_project_chat(
+        // Step B: If purely opening Antigravity and it's already in the target project, keep ongoing chat intact.
+        if !want_followup && win::is_antigravity_already_in_project(win_info.hwnd, project_name) {
+            return Ok(CuActionResult {
+                ok: true,
+                method: "agy_already_in_project".into(),
+                detail: format!("已置前 Antigravity（当前已在「{}」项目内）", project_name),
+                target_rect: Some([win_info.x, win_info.y, win_info.width, win_info.height]),
+            });
+        }
+
+        // Navigate via real sidebar ?project=<id> Hyperlink InvokePattern, or open New Chat and pick workspace dropdown
+        let nav_res = win::open_antigravity_project_chat(
             win_info.hwnd,
             Some(project_id),
             project_name,
-            want_followup,
-        ) {
-            if nav.ok && nav.method.starts_with("uia_") {
+            true,
+        );
+        if let Ok(ref nav) = nav_res {
+            if nav.ok && nav.method == "uia_new_chat" {
+                std::thread::sleep(std::time::Duration::from_millis(550));
+                let _ = win::select_workspace_in_new_convo(win_info.hwnd, project_name);
+            } else if nav.ok && nav.method.starts_with("uia_") {
                 std::thread::sleep(std::time::Duration::from_millis(650));
             }
         }
@@ -1475,6 +1489,179 @@ if ($cfg.open_new_chat) {
                 .and_then(|v| v.as_str())
                 .unwrap_or("none")
                 .to_string(),
+            detail: val
+                .get("detail")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+            target_rect: None,
+        })
+    }
+
+    pub fn is_antigravity_already_in_project(hwnd: isize, project_name: &str) -> bool {
+        if project_name.trim().is_empty() {
+            return false;
+        }
+        wake_chromium_accessibility(hwnd);
+        let req = serde_json::json!({
+            "hwnd": hwnd,
+            "project_name": project_name,
+        });
+        let ps = r#"
+[Console]::InputEncoding = [System.Text.Encoding]::UTF8
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$cfg = ([Console]::In.ReadToEnd()) | ConvertFrom-Json
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+$root = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr][int64]$cfg.hwnd)
+$all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+$pn = ([string]$cfg.project_name).Trim().ToLower()
+foreach ($el in $all) {
+    $ct = $el.Current.ControlType.ProgrammaticName -replace '^ControlType\.', ''
+    if ($ct -notin @('Hyperlink','Button','ListItem')) { continue }
+    $r = $el.Current.BoundingRectangle
+    if ($r.Y -ge 110 -or $r.X -le 460) { continue }
+    $nm = ([string]$el.Current.Name).ToLower()
+    if ($nm.Contains($pn)) {
+        [PSCustomObject]@{ matched = $true } | ConvertTo-Json -Compress
+        exit 0
+    }
+}
+[PSCustomObject]@{ matched = $false } | ConvertTo-Json -Compress
+"#;
+        run_ps_json(ps, &req.to_string())
+            .ok()
+            .and_then(|v| v.get("matched").and_then(|b| b.as_bool()))
+            .unwrap_or(false)
+    }
+
+    /// On Antigravity's New Conversation view, open the workspace/project dropdown and pick `project_name`.
+    pub fn select_workspace_in_new_convo(hwnd: isize, project_name: &str) -> Result<CuActionResult> {
+        if project_name.trim().is_empty() {
+            return Ok(CuActionResult {
+                ok: false,
+                method: "empty_project_name".into(),
+                detail: "项目名称为空".into(),
+                target_rect: None,
+            });
+        }
+        wake_chromium_accessibility(hwnd);
+        let req = serde_json::json!({
+            "hwnd": hwnd,
+            "project_name": project_name,
+        });
+        let ps = r#"
+[Console]::InputEncoding = [System.Text.Encoding]::UTF8
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$cfg = ([Console]::In.ReadToEnd()) | ConvertFrom-Json
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+$root = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr][int64]$cfg.hwnd)
+$all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+$pn = ([string]$cfg.project_name).Trim().ToLower()
+
+# 1. Already active in header/composer area?
+foreach ($el in $all) {
+    $ct = $el.Current.ControlType.ProgrammaticName -replace '^ControlType\.', ''
+    if ($ct -notin @('Hyperlink','Button','ListItem','ComboBox')) { continue }
+    $r = $el.Current.BoundingRectangle
+    if ($r.X -le 480) { continue }
+    $nm = ([string]$el.Current.Name).ToLower()
+    if ($nm.Contains($pn)) {
+        [PSCustomObject]@{ ok = $true; method = 'uia_already_in_project'; detail = '当前新对话已选中目标工作区' } | ConvertTo-Json -Compress
+        exit 0
+    }
+}
+
+# 2. Locate workspace/project picker button or combobox
+$picker = $null
+foreach ($el in $all) {
+    $ct = $el.Current.ControlType.ProgrammaticName -replace '^ControlType\.', ''
+    if ($ct -notin @('Button','ComboBox')) { continue }
+    $r = $el.Current.BoundingRectangle
+    if ($r.X -le 480 -or $r.Width -le 20 -or $r.Height -le 12) { continue }
+    $nm = ([string]$el.Current.Name).ToLower()
+    if ($nm.Contains('项目选项') -or $nm.Contains('创建新项目') -or $nm.Contains('上下文') -or $nm.Contains('模型') -or $nm.Contains('权限') -or $nm.Contains('消息输入框')) { continue }
+    if ($nm.Contains('选择项目') -or $nm.Contains('select project') -or $nm.Contains('魔法工作区') -or $nm.Contains('magic workspace') -or $nm.Contains('项目外') -or $nm.Contains('outside of project') -or $nm.Contains('工作环境') -or $nm.Contains('工作区') -or $nm.Contains('workspace') -or $nm.Contains('项目：')) {
+        $picker = $el
+        break
+    }
+}
+if ($null -eq $picker) {
+    [PSCustomObject]@{ ok = $false; method = 'picker_not_found'; detail = '未找到新对话工作区选择按钮' } | ConvertTo-Json -Compress
+    exit 0
+}
+
+$opened = $false
+try {
+    $ep = $picker.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+    $ep.Expand(); $opened = $true
+} catch {}
+if (-not $opened) {
+    try {
+        $ip = $picker.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+        $ip.Invoke(); $opened = $true
+    } catch {}
+}
+if (-not $opened) {
+    [PSCustomObject]@{ ok = $false; method = 'picker_open_failed'; detail = '无法展开工作区下拉框' } | ConvertTo-Json -Compress
+    exit 0
+}
+
+Start-Sleep -Milliseconds 300
+$all2 = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+foreach ($el in $all2) {
+    $ct = $el.Current.ControlType.ProgrammaticName -replace '^ControlType\.', ''
+    if ($ct -notin @('MenuItem','ListItem','Button')) { continue }
+    $r = $el.Current.BoundingRectangle
+    if ($r.X -le 400 -or $r.Width -le 20 -or $r.Height -le 12) { continue }
+    $nm = ([string]$el.Current.Name).ToLower()
+    if (-not $nm.Contains($pn)) { continue }
+    try {
+        $ip = $el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+        $ip.Invoke()
+        [PSCustomObject]@{ ok = $true; method = 'uia_dropdown_invoke'; detail = '已在新对话下拉框中选中工作区' } | ConvertTo-Json -Compress
+        exit 0
+    } catch {}
+    try {
+        $sp = $el.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
+        $sp.Select()
+        [PSCustomObject]@{ ok = $true; method = 'uia_dropdown_select'; detail = '已在新对话下拉框中选中工作区' } | ConvertTo-Json -Compress
+        exit 0
+    } catch {}
+    [PSCustomObject]@{
+        ok = $false
+        method = 'need_snapback_click'
+        cx = [int]($r.X + $r.Width / 2)
+        cy = [int]($r.Y + $r.Height / 2)
+        detail = '需要坐标点击选中工作区'
+    } | ConvertTo-Json -Compress
+    exit 0
+}
+
+[PSCustomObject]@{ ok = $false; method = 'dropdown_missing_project'; detail = '下拉列表中暂未出现目标工作区' } | ConvertTo-Json -Compress
+"#;
+        let val = run_ps_json(ps, &req.to_string())?;
+        let method = val.get("method").and_then(|v| v.as_str()).unwrap_or("none");
+        if method == "need_snapback_click" {
+            let cx = val.get("cx").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+            let cy = val.get("cy").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+            if cx > 0 && cy > 0 {
+                let click_res = virtual_click_coords(Some(hwnd), cx, cy, "left", 1, "snapback")?;
+                return Ok(CuActionResult {
+                    ok: click_res.ok,
+                    method: "uia_dropdown_snapback".into(),
+                    detail: format!("已在新对话下拉框中选中「{}」", project_name),
+                    target_rect: None,
+                });
+            }
+        }
+        if method == "dropdown_missing_project" {
+            let _ = send_hotkey(Some(hwnd), &["esc".to_string()]);
+        }
+        Ok(CuActionResult {
+            ok: val.get("ok").and_then(|v| v.as_bool()).unwrap_or(false),
+            method: method.to_string(),
             detail: val
                 .get("detail")
                 .and_then(|v| v.as_str())

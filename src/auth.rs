@@ -705,8 +705,11 @@ pub async fn query_internal_agy_plan(
         "low",
         "--print-timeout",
         "40s",
-    ])
-    .current_dir(workspace_dir)
+    ]);
+    if let Some(pid) = crate::antigravity::family_project_cli_arg() {
+        cmd.args(["--project", pid]);
+    }
+    cmd.current_dir(workspace_dir)
     .env("NO_PROXY", "localhost,127.0.0.1,::1")
     .stdin(std::process::Stdio::null())
     .stdout(std::process::Stdio::piped())
