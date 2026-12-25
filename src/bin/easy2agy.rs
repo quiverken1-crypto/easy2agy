@@ -25,26 +25,14 @@ use easy2agy::config::{
     unified_google_webview_subdir, AccountProfile, InstallPointer, LocalState, PresetConfig,
     RemoteConfigUpdate, RoutingMode,
 };
-use easy2agy::converter::{ensure_tool_dirs, ConverterJob, ConverterManager, ConverterStatus};
-use easy2agy::desktop_org::{
-    analyze_desktop, apply_desktop_plan, ensure_folder_icons, list_desktop_backups,
-    prepare_custom_icon, restore_desktop_backup, DesktopApplyResult, DesktopBackupSummary,
-    DesktopOrganizePlan, DesktopRestoreResult,
-};
 use easy2agy::diagnostics::{quick_probe_google, run_full_diagnostics, DiagnosticReport};
 use easy2agy::logger::{LogEntry, StructuredLogger};
 use easy2agy::mihomo::{
-    fetch_and_save_subscription, test_subscription_url, MihomoManager, MihomoRuntimeStatus,
-    ProgressState, SubscriptionFetchResult,
-};
-use easy2agy::outputs::{
-    build_output_config_view, ensure_output_dirs, resolve_output_dir, OutputConfigView, OutputKind,
-    SummaryJob, SummaryManager,
+    fetch_and_save_subscription, set_progress, test_subscription_url, MihomoManager,
+    MihomoRuntimeStatus, ProgressState, SubscriptionFetchResult,
 };
 use easy2agy::tools::{
-    describe_picked_files, execute_organize_folder, list_directory_contents,
-    preview_organize_folder, scan_workspace_catalog, stage_files_for_workspace, CatalogLocation,
-    DirectoryListing, OrganizePreview, OrganizeResult, PickedFileInfo, StagedFilesResult,
+    describe_picked_files, stage_files_for_workspace, PickedFileInfo, StagedFilesResult,
 };
 use easy2agy::uninstall::{
     execute_safe_uninstall, inspect_uninstall_plan, UninstallOutcome, UninstallPlan,
@@ -56,8 +44,8 @@ use easy2agy::updater::{
 use easy2agy::win_sys::{
     copy_text_to_clipboard, detect_running_processes, enable_system_proxy, install_panic_hook,
     is_login_autostart_enabled, open_folder_in_explorer, open_url_in_browser, pick_files_dialog,
-    pick_folder_with_title, recover_stale_proxy_if_needed, restore_system_proxy,
-    reveal_path_in_explorer, set_login_autostart, show_info_messagebox, webview_data_dir_in,
+    pick_folder_with_title, read_current_system_proxy, recover_stale_proxy_if_needed,
+    restore_system_proxy, set_login_autostart, show_info_messagebox, webview_data_dir_in,
     SingleInstanceGuard,
 };
 use easy2agy::{attach_parent_console_if_cli, bundle, APP_ICON_RGBA, APP_VERSION};
@@ -185,8 +173,6 @@ struct DailyController {
     app_update: Arc<RwLock<AppUpdateInfo>>,
     quota_status: Arc<RwLock<AgyQuotaStatus>>,
     remote_auth: Arc<RemoteAuthManager>,
-    converter: ConverterManager,
-    summary_mgr: Arc<SummaryManager>,
     logger: StructuredLogger,
     windows_snapshot: Arc<RwLock<Vec<ManagedWindowInfo>>>,
     event_cb: Arc<dyn Fn(AppEvent) + Send + Sync>,
@@ -249,14 +235,6 @@ impl DailyController {
             ..Default::default()
         };
 
-        let _ = ensure_output_dirs(&install_dir);
-        ensure_tool_dirs(&install_dir);
-        if let Err(e) = ensure_folder_icons(&install_dir) {
-            tracing::warn!("初始化内置文件夹图标失败: {}", e);
-        }
-        let converter = ConverterManager::new(install_dir.clone());
-        let summary_mgr = Arc::new(SummaryManager::new(install_dir.clone()));
-
         let ws = if is_isolated_test {
             ensure_family_workspace_isolated(&install_dir, &preset.family_workspace_name)
         } else {
@@ -284,8 +262,6 @@ impl DailyController {
             app_update: Arc::new(RwLock::new(init_update)),
             quota_status: Arc::new(RwLock::new(detect_agy_quota_from_logs())),
             remote_auth: Arc::new(RemoteAuthManager::new()),
-            converter,
-            summary_mgr,
             logger,
             windows_snapshot: Arc::new(RwLock::new(Vec::new())),
             event_cb,
@@ -317,8 +293,63 @@ impl DailyController {
         self.logger.info("CORE", "已安全关闭加速并恢复系统正常网络");
     }
 
+    async fn record_switched_fast_node(&self, node: &str) {
+        let mut st = self.local_state.write().await;
+        st.auto_route_mode = false;
+        st.selected_node = Some(node.to_string());
+        let _ = st.save();
+    }
+
+    async fn restore_saved_node_if_manual(&self) {
+        let (is_auto, saved_node) = {
+            let st = self.local_state.read().await;
+            (st.auto_route_mode, st.selected_node.clone())
+        };
+        if is_auto {
+            return;
+        }
+        let Some(node) = saved_node.filter(|s| !s.trim().is_empty()) else {
+            return;
+        };
+        let sel_res = {
+            let m = self.mihomo.lock().await;
+            m.select_proxy("AI-Select", &node).await
+        };
+        match sel_res {
+            Ok(_) => {
+                self.logger
+                    .info("PROXY", format!("已保持手动固定线路 -> {}", node));
+            }
+            Err(e) => {
+                self.logger.warn(
+                    "PROXY",
+                    format!("原固定线路「{}」不可用（{}），已自动切回智能优选", node, e),
+                );
+                let _ = self.mihomo.lock().await.reset_to_auto().await;
+                let mut st = self.local_state.write().await;
+                st.auto_route_mode = true;
+                st.selected_node = None;
+                let _ = st.save();
+            }
+        }
+    }
+
+    fn spawn_background_delay_warmup(&self) {
+        let ctrl = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            let count = {
+                let mut m = ctrl.mihomo.lock().await;
+                m.warm_up_ai_auto_delays().await
+            };
+            if count > 0 {
+                ctrl.logger.info("PROXY", format!("后台已完成 {} 个合规节点延迟预热", count));
+            }
+        });
+    }
+
     async fn boot_services(&self) {
-        // 1. Trigger a fast background GitHub update check right at startup (direct or via proxy once ready)
+        // 1. Trigger a fast background GitHub update check right at startup
         let upd_ctrl = self.clone();
         tokio::spawn(async move {
             let auto_check = upd_ctrl.local_state.read().await.auto_check_update_on_start;
@@ -327,39 +358,90 @@ impl DailyController {
             }
         });
 
-        let _ = self.apply_remote_config_if_configured(None).await;
         let preset = self.preset.read().await.clone();
         let state = self.local_state.read().await.clone();
 
-        let needs_refresh = {
+        let (has_cached_provider, stale) = {
             let m = self.mihomo.lock().await;
-            let missing = !m.provider_path().exists();
-            let stale = state
+            let p = m.provider_path();
+            let cached_ok = std::fs::metadata(&p)
+                .map(|meta| meta.len() > 200)
+                .unwrap_or(false);
+            let is_stale = state
                 .last_sub_update
                 .map(|t| (Utc::now() - t).num_hours() >= preset.auto_update_hours.max(1) as i64)
                 .unwrap_or(true);
-            missing || stale
+            (cached_ok, is_stale)
         };
 
-        if needs_refresh && !state.effective_subscription_url(&preset).is_empty() {
-            match self.refresh_subscription(false).await {
-                Ok(r) => self.logger.ok(
-                    "PROXY",
-                    format!("订阅已同步：{} 个合规节点 / 共 {} 个", r.non_hk_estimate, r.node_count_estimate),
-                ),
-                Err(e) => self.logger.warn("PROXY", format!("启动拉取订阅失败：{}", e)),
+        if has_cached_provider {
+            // Instant-connect path: start Mihomo immediately from cached provider.yaml (zero 22s block!)
+            match self.ensure_proxy_running().await {
+                Ok(port) => {
+                    self.logger
+                        .ok("PROXY", format!("本地加速引擎已极速启动（端口 {}）", port));
+                    self.spawn_background_delay_warmup();
+                }
+                Err(e) => self.logger.warn("PROXY", format!("启动加速引擎失败：{}", e)),
+            }
+
+            let proxy_port = self.active_proxy_port().await;
+            let remote_changed = self
+                .apply_remote_config_if_configured(proxy_port)
+                .await
+                .unwrap_or(false);
+            let eff_sub = {
+                let p = self.preset.read().await.clone();
+                self.local_state.read().await.effective_subscription_url(&p)
+            };
+            if (stale || remote_changed) && !eff_sub.is_empty() {
+                let bg = self.clone();
+                tokio::spawn(async move {
+                    match bg.refresh_subscription(true).await {
+                        Ok(r) => {
+                            bg.logger.ok(
+                                "PROXY",
+                                format!(
+                                    "后台已同步最新订阅：{} 个合规节点 / 共 {} 个",
+                                    r.non_hk_estimate, r.node_count_estimate
+                                ),
+                            );
+                            bg.spawn_background_delay_warmup();
+                        }
+                        Err(e) => bg.logger.warn("PROXY", format!("后台更新订阅失败（沿用本地缓存）：{}", e)),
+                    }
+                });
+            }
+        } else {
+            // Fresh install: no provider.yaml yet — pull remote config & subscription first, then start
+            let _ = self.apply_remote_config_if_configured(None).await;
+            let eff_sub = {
+                let p = self.preset.read().await.clone();
+                self.local_state.read().await.effective_subscription_url(&p)
+            };
+            if !eff_sub.is_empty() {
+                match self.refresh_subscription(false).await {
+                    Ok(r) => self.logger.ok(
+                        "PROXY",
+                        format!(
+                            "订阅已同步：{} 个合规节点 / 共 {} 个",
+                            r.non_hk_estimate, r.node_count_estimate
+                        ),
+                    ),
+                    Err(e) => self.logger.warn("PROXY", format!("启动拉取订阅失败：{}", e)),
+                }
+            }
+            match self.ensure_proxy_running().await {
+                Ok(port) => {
+                    self.logger
+                        .ok("PROXY", format!("本地加速引擎已托管（端口 {}）", port));
+                    self.spawn_background_delay_warmup();
+                }
+                Err(e) => self.logger.warn("PROXY", format!("等待订阅配置或引擎启动：{}", e)),
             }
         }
 
-        match self.ensure_proxy_running().await {
-            Ok(port) => self.logger.ok("PROXY", format!("本地加速引擎已托管（端口 {}）", port)),
-            Err(e) => self.logger.warn("PROXY", format!("等待订阅配置或引擎启动：{}", e)),
-        }
-
-        let proxy_port = {
-            let mut m = self.mihomo.lock().await;
-            if m.is_running() { Some(m.mixed_port) } else { None }
-        };
+        let proxy_port = self.active_proxy_port().await;
 
         if let Ok(rel) = fetch_latest_official_release(proxy_port).await {
             *self.latest_agy.write().await = Some(rel);
@@ -504,8 +586,11 @@ impl DailyController {
 
         if reload_if_running && was_running {
             let routing = self.local_state.read().await.routing_mode;
-            let m = self.mihomo.lock().await;
-            let _ = m.reload(&preset, routing).await;
+            {
+                let m = self.mihomo.lock().await;
+                let _ = m.reload(&preset, routing).await;
+            }
+            self.restore_saved_node_if_manual().await;
         }
         Ok(res)
     }
@@ -513,7 +598,7 @@ impl DailyController {
     async fn ensure_proxy_running(&self) -> Result<u16> {
         let preset = self.preset.read().await.clone();
         let routing = self.local_state.read().await.routing_mode;
-        let port = {
+        let (port, just_started) = {
             let mut m = self.mihomo.lock().await;
             if !m.is_running() {
                 if !m.core_exe_path().exists() {
@@ -525,15 +610,18 @@ impl DailyController {
                     self.refresh_subscription(false).await?;
                     let mut m2 = self.mihomo.lock().await;
                     m2.start(&preset, routing).await?;
-                    m2.mixed_port
+                    (m2.mixed_port, true)
                 } else {
                     m.start(&preset, routing).await?;
-                    m.mixed_port
+                    (m.mixed_port, true)
                 }
             } else {
-                m.mixed_port
+                (m.mixed_port, false)
             }
         };
+        if just_started {
+            self.restore_saved_node_if_manual().await;
+        }
         enable_system_proxy(port, &self.proxy_backup_path())?;
         Ok(port)
     }
@@ -841,6 +929,7 @@ async fn handle_switch_fast(
     let res = c.mihomo.lock().await.switch_to_next_fast_node().await;
     match res {
         Ok((n, ms)) => {
+            c.record_switched_fast_node(&n).await;
             c.logger.ok("PROXY", format!("已切换至高速合规节点：{} ({}ms)", n, ms));
             Ok(ok_json(c.snapshot().await, Some(format!("已切至高速线路：{} ({}ms)", n, ms))))
         }
@@ -974,11 +1063,17 @@ async fn handle_routing_mode(
         let _ = st.save();
     }
     let preset = c.preset.read().await.clone();
-    let mut m = c.mihomo.lock().await;
-    if m.is_running() {
-        let _ = m.reload(&preset, req.mode).await;
+    let mut reloaded = false;
+    {
+        let mut m = c.mihomo.lock().await;
+        if m.is_running() {
+            let _ = m.reload(&preset, req.mode).await;
+            reloaded = true;
+        }
     }
-    drop(m);
+    if reloaded {
+        c.restore_saved_node_if_manual().await;
+    }
     c.logger.info("PROXY", format!("分流模式切换为 {:?}", req.mode));
     Ok(ok_json(c.snapshot().await, Some("分流规则已切换".into())))
 }
@@ -1167,6 +1262,14 @@ async fn launch_or_drive_antigravity(
     files: Vec<PathBuf>,
     submit: bool,
 ) -> Result<String> {
+    set_progress(
+        &c.progress,
+        true,
+        "正在打开 Antigravity",
+        "正在自动选择默认项目并同步工作区...",
+        35,
+    )
+    .await;
     let proxy_port = c.ensure_proxy_running().await.ok();
     let state = c.local_state.read().await.clone();
     let preset = c.preset.read().await.clone();
@@ -1180,7 +1283,7 @@ async fn launch_or_drive_antigravity(
     let exe_opt = local_agy.exe_path.map(PathBuf::from);
     let ws_name = preset.family_workspace_name.clone();
     let cache_dir = c.install_dir.join("data").join("cu_cache");
-    let res = tokio::task::spawn_blocking(move || {
+    let joined = tokio::task::spawn_blocking(move || {
         cu::drive_antigravity_task(
             exe_opt.as_deref(),
             proxy_port,
@@ -1193,8 +1296,9 @@ async fn launch_or_drive_antigravity(
             Some(&cache_dir),
         )
     })
-    .await
-    .map_err(|e| anyhow::anyhow!("唤起 Antigravity 任务异常：{}", e))??;
+    .await;
+    set_progress(&c.progress, false, "", "", 0).await;
+    let res = joined.map_err(|e| anyhow::anyhow!("唤起 Antigravity 任务异常：{}", e))??;
     c.logger.ok("AGY", format!("{} ({})", res.detail, res.method));
     Ok(res.detail)
 }
@@ -1971,7 +2075,6 @@ fn normalize_engineering_action(action: &serde_json::Value) -> (String, serde_js
         "proxy_toggle" => "proxy.toggle",
         "account_switch" => "account.switch",
         "account_login" => "account.login",
-        "desktop_restore" => "tool.desktop_restore",
         "run_diag" => "diag.run",
         "diag_fix" => "diag.fix",
         "check_update" => "update.check",
@@ -1980,7 +2083,6 @@ fn normalize_engineering_action(action: &serde_json::Value) -> (String, serde_js
         "toggle_setting" => "settings.set",
         "dismiss_quota" => "quota.dismiss",
         "launch_agy" => "agy.open_project",
-        "prepare_converter_tools" => "tool.converter_prepare",
         other => other,
     };
     (mapped.to_string(), action.clone())
@@ -2162,141 +2264,6 @@ async fn execute_engineering_op(
             let (tag, note) = execute_legacy_action(c, "account_switch", params).await;
             (tag, note, Some(serde_json::json!({"ok": true})))
         }
-        "tool.converter_status" => {
-            let s = c.converter.status();
-            ("tool.converter_status".into(), Some("已读取格式转换组件状态。".into()), serde_json::to_value(&s).ok())
-        }
-        "tool.converter_prepare" => {
-            let (tag, note) = execute_legacy_action(c, "prepare_converter_tools", params).await;
-            (tag, note, Some(serde_json::json!({"ok": true})))
-        }
-        "tool.converter_convert" => {
-            let paths: Vec<PathBuf> = params
-                .get("paths")
-                .and_then(|v| v.as_array())
-                .map(|a| a.iter().filter_map(|x| x.as_str()).map(PathBuf::from).collect())
-                .unwrap_or_default();
-            let target_fmt = params.get("target_format").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let override_dir = params.get("output_dir").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()).map(PathBuf::from);
-            let st = c.local_state.read().await.clone();
-            let out_dir = resolve_output_dir(&c.install_dir, &st, OutputKind::Converted, override_dir.as_deref());
-            let proxy_port = c.active_proxy_port().await;
-            match c.converter.enqueue_convert(paths, target_fmt.clone(), out_dir, None, proxy_port, c.progress.clone()) {
-                Ok(job) => (
-                    format!("tool.converter_convert({})", target_fmt),
-                    Some(format!("已启动格式转换任务（目标 .{}）。", target_fmt)),
-                    serde_json::to_value(&job).ok(),
-                ),
-                Err(e) => ("tool.converter_convert(err)".into(), Some(e.to_string()), None),
-            }
-        }
-        "tool.converter_job" => {
-            let id = params.get("id").and_then(|v| v.as_str()).unwrap_or("");
-            match c.converter.get_job(id) {
-                Some(job) => ("tool.converter_job".into(), Some(job.stage.clone()), serde_json::to_value(&job).ok()),
-                None => ("tool.converter_job(missing)".into(), Some("未找到该转换任务。".into()), None),
-            }
-        }
-        "tool.summary_run" => {
-            let paths: Vec<PathBuf> = params
-                .get("paths")
-                .and_then(|v| v.as_array())
-                .map(|a| a.iter().filter_map(|x| x.as_str()).map(PathBuf::from).collect())
-                .unwrap_or_default();
-            let instruction = params.get("instruction").and_then(|v| v.as_str()).map(str::to_string);
-            let override_dir = params.get("output_dir").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()).map(PathBuf::from);
-            let st = c.local_state.read().await.clone();
-            let proxy_port = c.active_proxy_port().await;
-            match c.summary_mgr.enqueue_summary(st, paths, instruction, override_dir, proxy_port, c.progress.clone()) {
-                Ok(job) => (
-                    "tool.summary_run".into(),
-                    Some("已启动文档总结任务。".into()),
-                    serde_json::to_value(&job).ok(),
-                ),
-                Err(e) => ("tool.summary_run(err)".into(), Some(e.to_string()), None),
-            }
-        }
-        "tool.summary_job" => {
-            let id = params.get("id").and_then(|v| v.as_str()).unwrap_or("");
-            match c.summary_mgr.get_job(id) {
-                Some(job) => ("tool.summary_job".into(), Some(job.stage.clone()), serde_json::to_value(&job).ok()),
-                None => ("tool.summary_job(missing)".into(), Some("未找到该总结任务。".into()), None),
-            }
-        }
-        "tool.desktop_analyze" => {
-            let use_agy = params.get("use_agy").and_then(|v| v.as_bool()).unwrap_or(false);
-            let install_dir = c.install_dir.clone();
-            let proxy_port = c.active_proxy_port().await;
-            match tokio::task::spawn_blocking(move || analyze_desktop(&install_dir, proxy_port, use_agy)).await {
-                Ok(plan) => (
-                    "tool.desktop_analyze".into(),
-                    Some(plan.summary.clone()),
-                    serde_json::to_value(&plan).ok(),
-                ),
-                Err(e) => ("tool.desktop_analyze(err)".into(), Some(format!("桌面分析异常：{}", e)), None),
-            }
-        }
-        "tool.desktop_backups" => {
-            let install_dir = c.install_dir.clone();
-            let list = tokio::task::spawn_blocking(move || list_desktop_backups(&install_dir))
-                .await
-                .unwrap_or_default();
-            (
-                format!("tool.desktop_backups({})", list.len()),
-                Some(format!("共有 {} 份桌面布局备份。", list.len())),
-                serde_json::to_value(&list).ok(),
-            )
-        }
-        "tool.desktop_restore" => {
-            let (tag, note) = execute_legacy_action(c, "desktop_restore", params).await;
-            (tag, note, Some(serde_json::json!({"ok": true})))
-        }
-        "tool.organize_preview" => {
-            let src = params.get("source").and_then(|v| v.as_str()).unwrap_or("downloads").to_string();
-            match tokio::task::spawn_blocking(move || preview_organize_folder(&src)).await {
-                Ok(Ok(prev)) => (
-                    "tool.organize_preview".into(),
-                    Some(prev.summary.clone()),
-                    serde_json::to_value(&prev).ok(),
-                ),
-                Ok(Err(e)) => ("tool.organize_preview(err)".into(), Some(e.to_string()), None),
-                Err(e) => ("tool.organize_preview(err)".into(), Some(e.to_string()), None),
-            }
-        }
-        "explorer.catalog" => {
-            let ws_name = c.preset.read().await.family_workspace_name.clone();
-            let install_dir = c.install_dir.clone();
-            let cat = tokio::task::spawn_blocking(move || scan_workspace_catalog(&install_dir, &ws_name))
-                .await
-                .unwrap_or_default();
-            (
-                format!("explorer.catalog({})", cat.len()),
-                Some(format!("已索引 {} 个项目、会话与产出目录。", cat.len())),
-                serde_json::to_value(&cat).ok(),
-            )
-        }
-        "explorer.list" => {
-            let p = PathBuf::from(params.get("path").and_then(|v| v.as_str()).unwrap_or(""));
-            let show_hidden = params.get("show_hidden").and_then(|v| v.as_bool()).unwrap_or(false);
-            let listing = tokio::task::spawn_blocking(move || list_directory_contents(&p, show_hidden))
-                .await
-                .unwrap_or_else(|_| list_directory_contents(Path::new(""), false));
-            ("explorer.list".into(), Some(format!("共 {} 个文件夹、{} 个文件。", listing.total_folders, listing.total_files)), serde_json::to_value(&listing).ok())
-        }
-        "explorer.reveal" => {
-            let p = PathBuf::from(params.get("path").and_then(|v| v.as_str()).unwrap_or(""));
-            if !p.as_os_str().is_empty() && p.exists() {
-                reveal_path_in_explorer(&p);
-                ("explorer.reveal".into(), Some(format!("已在资源管理器中定位：{}", p.display())), Some(serde_json::json!({"ok": true})))
-            } else {
-                ("explorer.reveal(missing)".into(), Some("找不到要定位的路径。".into()), None)
-            }
-        }
-        "outputs.config" => {
-            let st = c.local_state.read().await.clone();
-            let view = build_output_config_view(&c.install_dir, &st);
-            ("outputs.config".into(), Some("已读取默认产出保存目录。".into()), serde_json::to_value(&view).ok())
-        }
         "folder.open" => {
             let (tag, note) = execute_legacy_action(c, "open_folder", params).await;
             (tag, note, Some(serde_json::json!({"ok": true})))
@@ -2410,6 +2377,38 @@ async fn execute_engineering_op(
                     "workspace": ws.display().to_string(),
                 })),
             )
+        }
+        "agy.update" => {
+            let port = match c.ensure_proxy_running().await {
+                Ok(p) => p,
+                Err(e) => return ("agy.update(err)".into(), Some(e.to_string()), None),
+            };
+            match download_and_install_antigravity(
+                &c.install_dir,
+                &c.current_exe,
+                port,
+                c.progress.clone(),
+            )
+            .await
+            {
+                Ok(info) => {
+                    if let Some(ref p) = info.exe_path {
+                        if let Some(parent) = Path::new(p).parent() {
+                            let mut st = c.local_state.write().await;
+                            st.agy_install_dir = Some(parent.to_path_buf());
+                            let _ = st.save();
+                        }
+                    }
+                    let ver = info.version.as_deref().unwrap_or("最新");
+                    c.logger.ok("AGY", format!("工程接口升级 Antigravity -> v{}", ver));
+                    (
+                        "agy.update(ok)".into(),
+                        Some(format!("Antigravity 已升级至最新版 v{}", ver)),
+                        serde_json::to_value(&info).ok(),
+                    )
+                }
+                Err(e) => ("agy.update(err)".into(), Some(e.to_string()), None),
+            }
         }
         "agy.send_files" => {
             let paths: Vec<PathBuf> = params
@@ -2818,10 +2817,11 @@ async fn execute_legacy_action(
             let _ = c.ensure_proxy_running().await;
             match c.mihomo.lock().await.switch_to_next_fast_node().await {
                 Ok((node, ms)) => {
+                    c.record_switched_fast_node(&node).await;
                     c.logger.ok("PROXY", format!("随身助手自动切换节点 -> {} ({}ms)", node, ms));
                     ("proxy_heal(ok)".into(), Some(format!("已为您切换到更快的合规线路：{}（{} ms）。", node, ms)))
                 }
-                Err(e) => ("proxy_heal(warn)".into(), Some(format!("切线遇到提示：{}。建议打开设置刷新订阅。", e))),
+                Err(e) => ("proxy_heal(warn)".into(), Some(format!("切线遇到提示：{}。建议打开线路页或设置刷新订阅。", e))),
             }
         }
         "proxy_speedtest" => {
@@ -2873,9 +2873,16 @@ async fn execute_legacy_action(
                 let _ = st.save();
             }
             let preset = c.preset.read().await.clone();
-            let mut m = c.mihomo.lock().await;
-            if m.is_running() {
-                let _ = m.reload(&preset, mode).await;
+            let mut reloaded = false;
+            {
+                let mut m = c.mihomo.lock().await;
+                if m.is_running() {
+                    let _ = m.reload(&preset, mode).await;
+                    reloaded = true;
+                }
+            }
+            if reloaded {
+                c.restore_saved_node_if_manual().await;
             }
             c.logger.ok("PROXY", format!("随身助手切换分流模式 -> {:?}", mode));
             (format!("proxy_routing_mode({})", mode_str), Some(format!("已将分流规则切换为「{}」并生效。", cn)))
@@ -2942,18 +2949,6 @@ async fn execute_legacy_action(
             });
             ("account_login".into(), Some("已为您打开共用 Google 登录窗口，登录完成后会自动识别邮箱并同步全部窗体。".into()))
         }
-        "desktop_restore" => {
-            let install_dir = c.install_dir.clone();
-            let bid = action.get("backup_id").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
-            match tokio::task::spawn_blocking(move || restore_desktop_backup(&install_dir, bid.as_deref())).await {
-                Ok(Ok(res)) => {
-                    c.logger.ok("DESKTOP", &res.summary);
-                    ("desktop_restore(ok)".into(), Some(res.summary))
-                }
-                Ok(Err(e)) => ("desktop_restore(err)".into(), Some(format!("还原桌面布置提示：{}", e))),
-                Err(e) => ("desktop_restore(err)".into(), Some(format!("还原桌面任务异常：{}", e))),
-            }
-        }
         "run_diag" => {
             c.emit(AppEvent::UiControl {
                 navigate: None,
@@ -2972,6 +2967,7 @@ async fn execute_legacy_action(
             if let Ok(port) = c.ensure_proxy_running().await {
                 let _ = enable_system_proxy(port, &c.proxy_backup_path());
                 if let Ok((node, ms)) = c.mihomo.lock().await.switch_to_next_fast_node().await {
+                    c.record_switched_fast_node(&node).await;
                     detail = format!("已完成全自动修复并切至高速节点 {}（{} ms）", node, ms);
                 }
             }
@@ -3029,17 +3025,12 @@ async fn execute_legacy_action(
             }
         }
         "open_folder" => {
-            let target = action.get("target").and_then(|v| v.as_str()).unwrap_or("outputs");
-            let state = c.local_state.read().await.clone();
+            let target = action.get("target").and_then(|v| v.as_str()).unwrap_or("workspace");
             let dir = match target {
                 "workspace" => {
                     let ws_name = c.preset.read().await.family_workspace_name.clone();
                     ensure_family_workspace(&c.install_dir, &ws_name)
                 }
-                "projects" => resolve_output_dir(&c.install_dir, &state, OutputKind::Projects, None),
-                "summaries" => resolve_output_dir(&c.install_dir, &state, OutputKind::Summaries, None),
-                "converted" => resolve_output_dir(&c.install_dir, &state, OutputKind::Converted, None),
-                "outputs" => c.install_dir.join("outputs"),
                 "logs" => c.logger.log_dir(),
                 _ => c.install_dir.clone(),
             };
@@ -3087,15 +3078,6 @@ async fn execute_legacy_action(
         "launch_agy" => {
             c.emit(AppEvent::LaunchAgy);
             ("launch_agy".into(), Some("正在为您打开 Antigravity 桌面端并进入家庭工作区。".into()))
-        }
-        "prepare_converter_tools" => {
-            let proxy_port = c.active_proxy_port().await;
-            let _ = c.converter.prepare_tools_bg(
-                vec!["ffmpeg".into(), "pandoc".into()],
-                proxy_port,
-                c.progress.clone(),
-            );
-            ("prepare_converter_tools".into(), Some("已在后台为您准备格式转换组件，顶部会显示实时进度。".into()))
         }
         _ => (format!("unknown({})", kind), None),
     }
@@ -3269,36 +3251,10 @@ fn match_local_control_actions(raw: &str) -> (Vec<serde_json::Value>, Vec<String
     } else if raw.contains("关闭设置") || raw.contains("退出设置") {
         ui_tool = Some("close_settings");
         notes.push("已关闭设置页面".into());
-    } else if raw.contains("默认保存") || raw.contains("输出设置") || raw.contains("保存位置设置") {
-        ui_tool = Some("outputs");
-        notes.push("已打开默认产出位置设置".into());
-    } else if raw.contains("格式转换") || raw.contains("转格式") || raw.contains("转成pdf") || raw.contains("转pdf") || raw.contains("转mp3") || raw.contains("转mp4") || raw.contains("音频转换") || raw.contains("视频转换") {
-        ui_nav = Some("tools");
-        ui_tool = Some("format_convert");
-        notes.push("已打开格式转换面板，拖入或选择文件即可本地无广告转换".into());
-    } else if raw.contains("文档总结") || raw.contains("总结文档") || raw.contains("总结文件") || raw.contains("提炼文档") {
-        ui_nav = Some("tools");
-        ui_tool = Some("doc_summary");
-        notes.push("已打开文档总结上传窗，拖入文档即可由内部 AGY 静默提炼要点".into());
-    } else if raw.contains("整理桌面") || raw.contains("清理桌面") {
-        ui_nav = Some("tools");
-        ui_tool = Some("organize_desktop");
-        notes.push("已打开 AGY 智能桌面整理预览窗口".into());
-    } else if raw.contains("整理下载") || raw.contains("清理下载") {
-        ui_nav = Some("tools");
-        ui_tool = Some("organize_downloads");
-        notes.push("已打开下载文件夹整理预览窗口".into());
-    } else if raw.contains("文档管理") || raw.contains("会话管理") || raw.contains("会话列表") || raw.contains("找文件") || raw.contains("项目文件夹") || raw.contains("会话文件夹") {
-        ui_nav = Some("docs");
-        ui_tool = Some("doc_manager");
-        notes.push("已切换到「会话与文档」，双击任意目录或文件即可直达资源管理器".into());
     } else if raw.contains("监视窗") || raw.contains("监视") || raw.contains("打开了哪些窗") || raw.contains("多开管理") {
         ui_nav = Some("monitor");
         ui_spot = Some("nav-monitor");
         notes.push("已切换到「监视窗」".into());
-    } else if raw.contains("打开小工具") || raw.contains("小工具页") || raw == "小工具" {
-        ui_nav = Some("tools");
-        notes.push("已切换到「小工具」".into());
     } else if raw.contains("打开线路") || raw.contains("查看线路") || raw.contains("线路页") || raw == "线路" {
         ui_nav = Some("network");
         notes.push("已切换到「线路」页面".into());
@@ -3382,12 +3338,7 @@ fn match_local_control_actions(raw: &str) -> (Vec<serde_json::Value>, Vec<String
         actions.push(serde_json::json!({ "type": "open_browser", "url": u }));
     }
 
-    // 5. Desktop Backup Restore
-    if raw.contains("还原桌面") || raw.contains("恢复桌面") || raw.contains("撤销桌面整理") {
-        actions.push(serde_json::json!({ "type": "desktop_restore" }));
-    }
-
-    // 6. Proxy controls (Heal / Speedtest / Auto-route / Specific Region / Routing mode / Toggle)
+    // 5. Proxy controls (Heal / Speedtest / Auto-route / Specific Region / Routing mode / Toggle)
     if raw.contains("测速") {
         actions.push(serde_json::json!({ "type": "proxy_speedtest" }));
     } else if raw.contains("自动优选") || raw.contains("恢复自动线路") {
@@ -3437,20 +3388,14 @@ fn match_local_control_actions(raw: &str) -> (Vec<serde_json::Value>, Vec<String
         actions.push(serde_json::json!({ "type": "account_login" }));
     }
 
-    // 9. Output / Workspace / Log Folders
-    if raw.contains("打开输出目录") || raw.contains("打开产出目录") {
-        actions.push(serde_json::json!({ "type": "open_folder", "target": "outputs" }));
-    } else if raw.contains("打开总结目录") || raw.contains("总结在哪里") {
-        actions.push(serde_json::json!({ "type": "open_folder", "target": "summaries" }));
-    } else if raw.contains("打开转换目录") || raw.contains("转换的文件在哪") {
-        actions.push(serde_json::json!({ "type": "open_folder", "target": "converted" }));
-    } else if raw.contains("打开工作区") || raw.contains("家庭工作区") {
+    // 8. Workspace / Log Folders
+    if raw.contains("打开工作区") || raw.contains("家庭工作区") {
         actions.push(serde_json::json!({ "type": "open_folder", "target": "workspace" }));
     } else if raw.contains("打开日志") || raw.contains("日志目录") {
         actions.push(serde_json::json!({ "type": "open_folder", "target": "logs" }));
     }
 
-    // 10. Settings toggles
+    // 9. Settings toggles
     if raw.contains("开机自启") || raw.contains("开机启动") {
         let val = !(raw.contains("关闭") || raw.contains("取消"));
         actions.push(serde_json::json!({ "type": "toggle_setting", "key": "auto_start_on_login", "value": val }));
@@ -3460,14 +3405,19 @@ fn match_local_control_actions(raw: &str) -> (Vec<serde_json::Value>, Vec<String
         actions.push(serde_json::json!({ "type": "toggle_setting", "key": "minimize_to_tray", "value": val }));
     }
 
-    // 11. Updates & Tools & Antigravity Desktop
-    if raw.contains("立即更新") || raw.contains("一键更新") || raw.contains("马上升级") {
+    // 10. Updates & Antigravity Desktop
+    if low.contains("升级antigravity")
+        || low.contains("更新antigravity")
+        || low.contains("升级 antigravity")
+        || low.contains("更新 antigravity")
+        || low.contains("升级agy")
+        || low.contains("更新agy")
+    {
+        actions.push(serde_json::json!({ "op": "agy.update", "params": {} }));
+    } else if raw.contains("立即更新") || raw.contains("一键更新") || raw.contains("马上升级") {
         actions.push(serde_json::json!({ "type": "apply_update" }));
     } else if raw.contains("检查更新") || raw.contains("有没有更新") || raw.contains("新版本") {
         actions.push(serde_json::json!({ "type": "check_update" }));
-    }
-    if raw.contains("下载ffmpeg") || raw.contains("安装ffmpeg") || raw.contains("准备转换工具") {
-        actions.push(serde_json::json!({ "type": "prepare_converter_tools" }));
     }
     if let Some((_, followup_opt)) = extract_agy_followup_intent(raw) {
         if let Some(task) = followup_opt {
@@ -3740,20 +3690,12 @@ fn humanize_action_trace(executed: &[String]) -> String {
                     "theme:dark" => push_unique("深色主题"),
                     "navigate:home" => push_unique("返回首页"),
                     "navigate:monitor" => push_unique("打开监视窗"),
-                    "navigate:docs" => push_unique("会话与文档"),
-                    "navigate:tools" => push_unique("打开小工具"),
                     "navigate:network" => push_unique("打开线路"),
-                    "tool:format_convert" => push_unique("打开格式转换"),
-                    "tool:organize_desktop" => push_unique("打开整理桌面"),
-                    "tool:organize_downloads" => push_unique("打开整理下载"),
-                    "tool:doc_summary" => push_unique("打开文档总结"),
                     "tool:study_notebook" => push_unique("建学习笔记本"),
                     "tool:workspace_upload" => push_unique("上传文件"),
-                    "tool:doc_manager" => push_unique("会话与文档"),
                     "tool:settings" => push_unique("打开设置"),
                     "tool:close_settings" => push_unique("关闭设置"),
                     "tool:diagnostics" => push_unique("一键体检"),
-                    "tool:outputs" => push_unique("保存位置"),
                     "tool:close_modals" => push_unique("关闭弹窗"),
                     _ => {}
                 }
@@ -3786,8 +3728,6 @@ fn humanize_action_trace(executed: &[String]) -> String {
             push_unique("下载更新");
         } else if tag.starts_with("launch_agy") {
             push_unique("打开 Antigravity");
-        } else if tag.starts_with("desktop_restore") {
-            push_unique("还原桌面");
         } else if tag.starts_with("open_folder") {
             push_unique("打开文件夹");
         } else if tag.starts_with("window_action") {
@@ -3798,8 +3738,6 @@ fn humanize_action_trace(executed: &[String]) -> String {
             push_unique("更新设置");
         } else if tag.starts_with("dismiss_quota") {
             push_unique("清除提示");
-        } else if tag.starts_with("prepare_converter_tools") || tag.starts_with("tool.converter_prepare") {
-            push_unique("准备转换组件");
         } else if tag.starts_with("proxy.select_node") {
             push_unique("切换线路节点");
         } else if tag.starts_with("proxy.list_nodes") {
@@ -3808,6 +3746,8 @@ fn humanize_action_trace(executed: &[String]) -> String {
             push_unique("刷新订阅");
         } else if tag.starts_with("agy.ask") {
             push_unique("打开 Antigravity 执行任务");
+        } else if tag.starts_with("agy.update") {
+            push_unique("升级 Antigravity");
         } else if tag.starts_with("agy.open_project") || tag.starts_with("agy.launch") {
             push_unique("打开项目");
         } else if tag.starts_with("agy.send_files") {
@@ -3899,10 +3839,6 @@ async fn handle_agent_assist(
 
     if let Some(agy_cli) = agy_cli_opt {
         let snap = c.snapshot().await;
-        let out_view = {
-            let st = c.local_state.read().await;
-            build_output_config_view(&c.install_dir, &st)
-        };
         let low_raw = raw.to_ascii_lowercase();
         let needs_cu_context = low_raw.contains("antigravity")
             || low_raw.contains("agy")
@@ -3960,12 +3896,9 @@ async fn handle_agent_assist(
             "open_windows": snap.windows.iter().map(|w| serde_json::json!({"id": w.id, "kind": w.kind, "title": w.title, "visible": w.visible})).collect::<Vec<_>>(),
             "update_available": snap.app_update.update_available,
             "latest_tag": snap.app_update.latest_tag,
+            "agy_version": snap.antigravity.version,
+            "agy_update_available": snap.agy_update_available,
             "quota_limited": snap.quota.limit_reached,
-            "outputs": {
-                "projects": out_view.projects_effective,
-                "summaries": out_view.summaries_effective,
-                "converted": out_view.converted_effective,
-            },
             "desktop_cu": cu_context,
         })
         .to_string();
@@ -4019,9 +3952,9 @@ async fn handle_agent_assist(
                 let err_low = err_str.to_ascii_lowercase();
                 c.logger.warn("AGY", format!("内部 agy 调用异常：{}", err_str));
                 let friendly_reply = if err_str.contains("超时") || err_low.contains("timeout") {
-                    "刚刚响应稍微慢了一点，请再试一次；像打开翻译、格式转换、整理桌面、换线路、调大字等常用操作随时都能秒执行。"
+                    "刚刚响应稍微慢了一点，请再试一次；像打开 Antigravity、翻译、换线路、调大字、一键体检等常用操作随时都能秒执行。"
                 } else {
-                    "随身助手刚才遇到一点小波动，您可以再发一次试试；常用功能（打开翻译、格式转换、整理桌面、换线路等）也可以直接点左侧菜单或继续吩咐我。"
+                    "随身助手刚才遇到一点小波动，您可以再发一次试试；常用功能（打开 Antigravity、翻译、换线路、一键体检等）也可以直接点左侧菜单或继续吩咐我。"
                 };
                 return Ok(ok_json(
                     AssistRes {
@@ -4066,7 +3999,7 @@ async fn handle_agent_assist(
     c.logger.info("AGY", "本机尚未安装内部 agy 命令行引擎，已暂存需求并提示一键开启直连");
     Ok(ok_json(
         AssistRes {
-            reply: "首次自由对话需要先启用一次随身助手内核（仅需点一次），常用指令（打开翻译、格式转换、整理桌面、换线路、调大字等）现在就能直接使用。".into(),
+            reply: "首次自由对话需要先启用一次随身助手内核（仅需点一次），常用指令（打开 Antigravity、翻译、换线路、调大字、一键体检等）现在就能直接使用。".into(),
             trace: String::new(),
             executed_actions: Vec::new(),
             need_agy_setup: true,
@@ -4076,53 +4009,7 @@ async fn handle_agent_assist(
     ))
 }
 
-// ==================== TOOLS, UPLOAD DROPZONE & DOCUMENT MANAGER ====================
-
-#[derive(Deserialize, Default)]
-struct OrganizePreviewReq {
-    source: Option<String>,
-}
-
-async fn handle_organize_preview(
-    State(c): State<Arc<DailyController>>,
-    headers: HeaderMap,
-    body: Option<Json<OrganizePreviewReq>>,
-) -> Result<Json<ApiResp<OrganizePreview>>, StatusCode> {
-    check_auth(&headers, &c.token)?;
-    let kind = body
-        .and_then(|b| b.0.source)
-        .unwrap_or_else(|| "desktop".to_string());
-    match tokio::task::spawn_blocking(move || preview_organize_folder(&kind)).await {
-        Ok(Ok(prev)) => Ok(ok_json(prev, None)),
-        Ok(Err(e)) => Ok(err_json(e.to_string())),
-        Err(e) => Ok(err_json(e.to_string())),
-    }
-}
-
-#[derive(Deserialize, Default)]
-struct OrganizeExecReq {
-    source: Option<String>,
-    categories: Option<Vec<String>>,
-}
-
-async fn handle_organize_exec(
-    State(c): State<Arc<DailyController>>,
-    headers: HeaderMap,
-    body: Option<Json<OrganizeExecReq>>,
-) -> Result<Json<ApiResp<OrganizeResult>>, StatusCode> {
-    check_auth(&headers, &c.token)?;
-    let req = body.map(|b| b.0).unwrap_or_default();
-    let kind = req.source.unwrap_or_else(|| "desktop".to_string());
-    let cats = req.categories;
-    match tokio::task::spawn_blocking(move || execute_organize_folder(&kind, cats.as_deref())).await {
-        Ok(Ok(res)) => {
-            c.logger.ok("TOOL", &res.summary);
-            Ok(ok_json(res.clone(), Some(res.summary)))
-        }
-        Ok(Err(e)) => Ok(err_json(e.to_string())),
-        Err(e) => Ok(err_json(e.to_string())),
-    }
-}
+// ==================== WORKSPACE FILE DISPATCH ====================
 
 #[derive(Deserialize, Default)]
 struct PickOnlyReq {
@@ -4268,55 +4155,10 @@ async fn handle_tool_run_with_files(
                     files.len()
                 )
             };
-            c.logger.ok("TOOL", &msg);
+            c.logger.ok("AGY", &msg);
             Ok(ok_json(
                 serde_json::json!({ "files": files, "staged_dir": staged_dir }),
                 Some(msg),
-            ))
-        }
-        "doc_summary" => {
-            if path_bufs.is_empty() {
-                return Ok(err_json("请先拖入或选择至少 1 份文档"));
-            }
-            let state = c.local_state.read().await.clone();
-            let proxy_port = match c.active_proxy_port().await {
-                Some(p) => Some(p),
-                None => c.ensure_proxy_running().await.ok(),
-            };
-            match c.summary_mgr.enqueue_summary(
-                state,
-                path_bufs,
-                req.instruction,
-                None,
-                proxy_port,
-                c.progress.clone(),
-            ) {
-                Ok(job) => {
-                    c.logger.ok("TOOL", format!("已提交静默文档总结任务 {}", job.job_id));
-                    Ok(ok_json(
-                        serde_json::to_value(&job).unwrap_or_default(),
-                        Some("已开始通过内部 AGY 静默总结文档...".into()),
-                    ))
-                }
-                Err(e) => Ok(err_json(e.to_string())),
-            }
-        }
-        "format_convert" => {
-            c.emit(AppEvent::UiControl {
-                navigate: Some("tools".into()),
-                theme: None,
-                scale: None,
-                spotlight_id: None,
-                open_tool: Some("format_convert".into()),
-                show_main: true,
-            });
-            Ok(ok_json(
-                serde_json::json!({
-                    "navigated": true,
-                    "open_tool": "format_convert",
-                    "paths": req.paths,
-                }),
-                Some("请在格式转换面板中选择目标格式后开始转换".into()),
             ))
         }
         "workspace_upload" => {
@@ -4331,7 +4173,7 @@ async fn handle_tool_run_with_files(
                 .unwrap_or("请帮我查看并协助处理这些放入工作区的文件。");
             match dispatch_files_to_antigravity(&c, &path_bufs, Some(final_instr)).await {
                 Ok((staged, msg)) => {
-                    c.logger.ok("TOOL", &msg);
+                    c.logger.ok("AGY", &msg);
                     Ok(ok_json(
                         serde_json::to_value(&staged).unwrap_or_default(),
                         Some(msg),
@@ -4340,624 +4182,7 @@ async fn handle_tool_run_with_files(
                 Err(e) => Ok(err_json(e.to_string())),
             }
         }
-        _ => Ok(err_json("不支持的上传工具类型")),
-    }
-}
-
-async fn handle_explorer_catalog(
-    State(c): State<Arc<DailyController>>,
-    headers: HeaderMap,
-) -> Result<Json<ApiResp<Vec<CatalogLocation>>>, StatusCode> {
-    check_auth(&headers, &c.token)?;
-    let install_dir = c.install_dir.clone();
-    let ws_name = c.preset.read().await.family_workspace_name.clone();
-    let items = tokio::task::spawn_blocking(move || scan_workspace_catalog(&install_dir, &ws_name))
-        .await
-        .unwrap_or_default();
-    Ok(ok_json(items, None))
-}
-
-#[derive(Deserialize)]
-struct ExplorerListReq {
-    path: String,
-    #[serde(default)]
-    show_hidden: bool,
-}
-
-async fn handle_explorer_list(
-    State(c): State<Arc<DailyController>>,
-    headers: HeaderMap,
-    Json(req): Json<ExplorerListReq>,
-) -> Result<Json<ApiResp<DirectoryListing>>, StatusCode> {
-    check_auth(&headers, &c.token)?;
-    let target = PathBuf::from(req.path.trim());
-    if target.as_os_str().is_empty() {
-        return Ok(err_json("目录路径不能为空"));
-    }
-    let show_hidden = req.show_hidden;
-    let listing = tokio::task::spawn_blocking(move || list_directory_contents(&target, show_hidden))
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    Ok(ok_json(listing, None))
-}
-
-#[derive(Deserialize)]
-struct ExplorerRevealReq {
-    path: String,
-}
-
-async fn handle_explorer_reveal(
-    State(c): State<Arc<DailyController>>,
-    headers: HeaderMap,
-    Json(req): Json<ExplorerRevealReq>,
-) -> Result<Json<ApiResp<bool>>, StatusCode> {
-    check_auth(&headers, &c.token)?;
-    let p = PathBuf::from(req.path.trim());
-    if p.as_os_str().is_empty() || !p.exists() {
-        return Ok(err_json("目标路径不存在或已被移动"));
-    }
-    reveal_path_in_explorer(&p);
-    Ok(ok_json(true, Some("已在系统资源管理器中打开".into())))
-}
-
-#[derive(Deserialize)]
-struct ToolRunReq {
-    tool: String,
-}
-
-async fn handle_tool_run(
-    State(c): State<Arc<DailyController>>,
-    headers: HeaderMap,
-    Json(req): Json<ToolRunReq>,
-) -> Result<Json<ApiResp<serde_json::Value>>, StatusCode> {
-    check_auth(&headers, &c.token)?;
-    match req.tool.as_str() {
-        "organize_desktop" | "organize_downloads" => {
-            let kind = if req.tool == "organize_downloads" { "downloads" } else { "desktop" };
-            match tokio::task::spawn_blocking(move || execute_organize_folder(kind, None)).await {
-                Ok(Ok(res)) => {
-                    c.logger.ok("TOOL", &res.summary);
-                    if res.moved_count > 0 {
-                        open_folder_in_explorer(Path::new(&res.target_dir));
-                    }
-                    Ok(ok_json(serde_json::to_value(&res).unwrap_or_default(), Some(res.summary)))
-                }
-                Ok(Err(e)) => Ok(err_json(e.to_string())),
-                Err(e) => Ok(err_json(e.to_string())),
-            }
-        }
-        "doc_summary" => {
-            let picked = tokio::task::spawn_blocking(|| {
-                pick_files_dialog("选择需要总结要点的文档（PDF / Word / TXT / Markdown）")
-            })
-            .await
-            .unwrap_or_default();
-            if picked.is_empty() {
-                return Ok(err_json("已取消选择文件"));
-            }
-            let state = c.local_state.read().await.clone();
-            let proxy_port = match c.active_proxy_port().await {
-                Some(p) => Some(p),
-                None => c.ensure_proxy_running().await.ok(),
-            };
-            match c.summary_mgr.enqueue_summary(
-                state,
-                picked,
-                None,
-                None,
-                proxy_port,
-                c.progress.clone(),
-            ) {
-                Ok(job) => {
-                    c.logger.ok("TOOL", format!("已启动静默文档总结任务 {}", job.job_id));
-                    Ok(ok_json(
-                        serde_json::to_value(&job).unwrap_or_default(),
-                        Some("已开始通过内部 AGY 静默总结文档".into()),
-                    ))
-                }
-                Err(e) => Ok(err_json(e.to_string())),
-            }
-        }
-        "format_convert" => {
-            c.emit(AppEvent::UiControl {
-                navigate: Some("tools".into()),
-                theme: None,
-                scale: None,
-                spotlight_id: None,
-                open_tool: Some("format_convert".into()),
-                show_main: true,
-            });
-            Ok(ok_json(
-                serde_json::json!({ "navigated": true, "open_tool": "format_convert" }),
-                Some("已打开格式转换面板".into()),
-            ))
-        }
-        "study_notebook" => {
-            let _ = c.ensure_proxy_running().await;
-            let (acc_id, acc_win_label) = {
-                let st = c.local_state.read().await;
-                let acc = st.active_account();
-                (acc.id.clone(), c.format_account_for_window(&st, &acc))
-            };
-            let picked = tokio::task::spawn_blocking(|| pick_files_dialog("选择要导入学习笔记本的文件（可多选，也可直接取消空白打开）"))
-                .await
-                .unwrap_or_default();
-            let mut files = Vec::new();
-            if !picked.is_empty() {
-                let ws_name = c.preset.read().await.family_workspace_name.clone();
-                let ws = ensure_family_workspace(&c.install_dir, &ws_name);
-                if let Ok(staged) = stage_files_for_workspace(&ws, &picked, Some("学习笔记本资料")) {
-                    files = staged.files;
-                    open_folder_in_explorer(Path::new(&staged.staged_dir));
-                }
-            }
-            c.emit(AppEvent::SpawnNotebook {
-                title: Some("学习笔记本".into()),
-                files: files.clone(),
-                account_id: Some(acc_id),
-                account_label: Some(acc_win_label),
-            });
-            c.logger.ok("TOOL", format!("打开学习笔记本（准备 {} 份文件）", files.len()));
-            Ok(ok_json(
-                serde_json::json!({ "files": files }),
-                Some("已新开独立 NotebookLM 学习窗体".into()),
-            ))
-        }
-        "translate" => {
-            let _ = c.ensure_proxy_running().await;
-            let (acc_id, acc_win_label) = {
-                let st = c.local_state.read().await;
-                let acc = st.active_account();
-                (acc.id.clone(), c.format_account_for_window(&st, &acc))
-            };
-            c.emit(AppEvent::OpenTranslate {
-                text: None,
-                toggle: true,
-                always_on_top: None,
-                account_id: acc_id,
-                account_label: acc_win_label,
-            });
-            c.logger.info("TOOL", "已切换贴靠谷歌翻译侧窗");
-            Ok(ok_json(serde_json::json!({ "opened": true }), Some("已切换谷歌翻译侧窗".into())))
-        }
-        "youtube" => {
-            let _ = c.ensure_proxy_running().await;
-            let (acc_id, acc_win_label) = {
-                let st = c.local_state.read().await;
-                let acc = st.active_account();
-                (acc.id.clone(), c.format_account_for_window(&st, &acc))
-            };
-            c.emit(AppEvent::OpenBrowser {
-                url: "https://www.youtube.com".to_string(),
-                title: Some("YouTube".to_string()),
-                account_id: acc_id,
-                account_label: acc_win_label,
-            });
-            c.logger.info("TOOL", "已在共用 Cookie 内置浏览器中打开 YouTube");
-            Ok(ok_json(
-                serde_json::json!({ "opened": true, "url": "https://www.youtube.com" }),
-                Some("已在共用浏览器中打开 YouTube".into()),
-            ))
-        }
-        _ => Ok(err_json("未知的小工具标识")),
-    }
-}
-
-// ==================== R2 FORMAT CONVERTER ROUTES ====================
-
-async fn handle_converter_status(
-    State(c): State<Arc<DailyController>>,
-    headers: HeaderMap,
-) -> Result<Json<ApiResp<ConverterStatus>>, StatusCode> {
-    check_auth(&headers, &c.token)?;
-    Ok(ok_json(c.converter.status(), None))
-}
-
-#[derive(Deserialize, Default)]
-struct PrepareToolsReq {
-    #[serde(default)]
-    tools: Vec<String>,
-}
-
-async fn handle_converter_prepare(
-    State(c): State<Arc<DailyController>>,
-    headers: HeaderMap,
-    body: Option<Json<PrepareToolsReq>>,
-) -> Result<Json<ApiResp<ConverterStatus>>, StatusCode> {
-    check_auth(&headers, &c.token)?;
-    let tools = body.map(|b| b.0.tools).unwrap_or_default();
-    let proxy_port = match c.active_proxy_port().await {
-        Some(p) => Some(p),
-        None => c.ensure_proxy_running().await.ok(),
-    };
-    let status = c
-        .converter
-        .prepare_tools_bg(tools, proxy_port, c.progress.clone());
-    c.logger.info("TOOL", "已启动转换引擎后台静默准备");
-    Ok(ok_json(status, Some("正在后台静默准备转换引擎...".into())))
-}
-
-#[derive(Deserialize)]
-struct ConvertReq {
-    paths: Vec<String>,
-    target_format: String,
-    output_dir: Option<String>,
-    quality: Option<String>,
-}
-
-async fn handle_converter_convert(
-    State(c): State<Arc<DailyController>>,
-    headers: HeaderMap,
-    Json(req): Json<ConvertReq>,
-) -> Result<Json<ApiResp<ConverterJob>>, StatusCode> {
-    check_auth(&headers, &c.token)?;
-    let path_bufs: Vec<PathBuf> = req
-        .paths
-        .iter()
-        .map(|s| PathBuf::from(s.trim()))
-        .filter(|p| !p.as_os_str().is_empty())
-        .collect();
-    let state = c.local_state.read().await.clone();
-    let override_dir = req
-        .output_dir
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from);
-    let out_dir = resolve_output_dir(
-        &c.install_dir,
-        &state,
-        OutputKind::Converted,
-        override_dir.as_deref(),
-    );
-    let proxy_port = match c.active_proxy_port().await {
-        Some(p) => Some(p),
-        None => c.ensure_proxy_running().await.ok(),
-    };
-    match c.converter.enqueue_convert(
-        path_bufs,
-        req.target_format,
-        out_dir,
-        req.quality,
-        proxy_port,
-        c.progress.clone(),
-    ) {
-        Ok(job) => {
-            c.logger.ok(
-                "TOOL",
-                format!("已创建格式转换任务 {} -> .{}", job.job_id, job.target_format),
-            );
-            Ok(ok_json(job, Some("已开始格式转换（缺失组件将自动静默准备）".into())))
-        }
-        Err(e) => Ok(err_json(e.to_string())),
-    }
-}
-
-#[derive(Deserialize)]
-struct JobIdQuery {
-    id: String,
-}
-
-async fn handle_converter_job(
-    State(c): State<Arc<DailyController>>,
-    headers: HeaderMap,
-    Query(q): Query<JobIdQuery>,
-) -> Result<Json<ApiResp<ConverterJob>>, StatusCode> {
-    check_auth(&headers, &c.token)?;
-    match c.converter.get_job(&q.id) {
-        Some(job) => Ok(ok_json(job, None)),
-        None => Ok(err_json("未找到对应的转换任务")),
-    }
-}
-
-async fn handle_converter_jobs(
-    State(c): State<Arc<DailyController>>,
-    headers: HeaderMap,
-) -> Result<Json<ApiResp<Vec<ConverterJob>>>, StatusCode> {
-    check_auth(&headers, &c.token)?;
-    Ok(ok_json(c.converter.list_jobs(), None))
-}
-
-// ==================== R3 AGY DESKTOP ORGANIZER ROUTES ====================
-
-#[derive(Deserialize, Default)]
-struct DesktopAnalyzeReq {
-    use_agy: Option<bool>,
-}
-
-async fn handle_desktop_analyze(
-    State(c): State<Arc<DailyController>>,
-    headers: HeaderMap,
-    body: Option<Json<DesktopAnalyzeReq>>,
-) -> Result<Json<ApiResp<DesktopOrganizePlan>>, StatusCode> {
-    check_auth(&headers, &c.token)?;
-    let use_agy = body.and_then(|b| b.0.use_agy).unwrap_or(true);
-    let proxy_port = c.active_proxy_port().await;
-    let install_dir = c.install_dir.clone();
-    match tokio::task::spawn_blocking(move || analyze_desktop(&install_dir, proxy_port, use_agy))
-        .await
-    {
-        Ok(plan) => {
-            c.logger.info(
-                "TOOL",
-                format!(
-                    "桌面整理分析完成 ({})：{} 个项目 -> {} 个文件夹",
-                    plan.analysis_source,
-                    plan.total_items_scanned,
-                    plan.folders.len()
-                ),
-            );
-            Ok(ok_json(plan, None))
-        }
-        Err(e) => Ok(err_json(format!("桌面分析异常：{}", e))),
-    }
-}
-
-#[derive(Deserialize)]
-struct DesktopApplyReq {
-    plan: DesktopOrganizePlan,
-}
-
-async fn handle_desktop_apply(
-    State(c): State<Arc<DailyController>>,
-    headers: HeaderMap,
-    Json(mut req): Json<DesktopApplyReq>,
-) -> Result<Json<ApiResp<DesktopApplyResult>>, StatusCode> {
-    check_auth(&headers, &c.token)?;
-    let Some(real_desktop) = dirs::desktop_dir() else {
-        return Ok(err_json("无效的桌面目录"));
-    };
-    let Ok(canon_real) = std::fs::canonicalize(&real_desktop) else {
-        return Ok(err_json("无效的桌面目录"));
-    };
-    let req_dir_str = req.plan.desktop_dir.trim();
-    if req_dir_str.is_empty() {
-        return Ok(err_json("无效的桌面目录"));
-    }
-    let Ok(canon_plan) = std::fs::canonicalize(req_dir_str) else {
-        return Ok(err_json("无效的桌面目录"));
-    };
-    if canon_plan != canon_real {
-        return Ok(err_json("无效的桌面目录"));
-    }
-    req.plan.desktop_dir = real_desktop.display().to_string();
-
-    let install_dir = c.install_dir.clone();
-    match tokio::task::spawn_blocking(move || apply_desktop_plan(&install_dir, req.plan)).await {
-        Ok(Ok(res)) => {
-            c.logger.ok("TOOL", &res.summary);
-            Ok(ok_json(res.clone(), Some(res.summary)))
-        }
-        Ok(Err(e)) => Ok(err_json(e.to_string())),
-        Err(e) => Ok(err_json(format!("执行桌面整理异常：{}", e))),
-    }
-}
-
-async fn handle_desktop_backups(
-    State(c): State<Arc<DailyController>>,
-    headers: HeaderMap,
-) -> Result<Json<ApiResp<Vec<DesktopBackupSummary>>>, StatusCode> {
-    check_auth(&headers, &c.token)?;
-    let install_dir = c.install_dir.clone();
-    let list = tokio::task::spawn_blocking(move || list_desktop_backups(&install_dir))
-        .await
-        .unwrap_or_default();
-    Ok(ok_json(list, None))
-}
-
-#[derive(Deserialize, Default)]
-struct DesktopRestoreReq {
-    backup_id: Option<String>,
-}
-
-async fn handle_desktop_restore(
-    State(c): State<Arc<DailyController>>,
-    headers: HeaderMap,
-    body: Option<Json<DesktopRestoreReq>>,
-) -> Result<Json<ApiResp<DesktopRestoreResult>>, StatusCode> {
-    check_auth(&headers, &c.token)?;
-    let backup_id = body.and_then(|b| b.0.backup_id);
-    let install_dir = c.install_dir.clone();
-    match tokio::task::spawn_blocking(move || {
-        restore_desktop_backup(&install_dir, backup_id.as_deref())
-    })
-    .await
-    {
-        Ok(Ok(res)) => {
-            c.logger.ok("TOOL", &res.summary);
-            Ok(ok_json(res.clone(), Some(res.summary)))
-        }
-        Ok(Err(e)) => Ok(err_json(e.to_string())),
-        Err(e) => Ok(err_json(format!("恢复桌面备份异常：{}", e))),
-    }
-}
-
-async fn handle_desktop_pick_icon(
-    State(c): State<Arc<DailyController>>,
-    headers: HeaderMap,
-) -> Result<Json<ApiResp<String>>, StatusCode> {
-    check_auth(&headers, &c.token)?;
-    let install_dir = c.install_dir.clone();
-    let res = tokio::task::spawn_blocking(move || {
-        let mut dlg = rfd::FileDialog::new().set_title("选择自定义文件夹图标");
-        #[cfg(target_os = "windows")]
-        {
-            dlg = dlg.add_filter(
-                "图标与图片 (*.ico;*.png;*.exe;*.dll)",
-                &["ico", "png", "exe", "dll"],
-            );
-        }
-        #[cfg(target_os = "macos")]
-        {
-            dlg = dlg.add_filter("图标与图片 (*.icns;*.png)", &["icns", "png"]);
-        }
-        let Some(picked) = dlg.pick_file() else {
-            return Ok(None);
-        };
-        prepare_custom_icon(&install_dir, &picked).map(Some)
-    })
-    .await;
-
-    match res {
-        Ok(Ok(Some(path))) => Ok(ok_json(
-            path.display().to_string(),
-            Some("已选择并准备好自定义文件夹图标".into()),
-        )),
-        Ok(Ok(None)) => Ok(err_json("未选择图标文件")),
-        Ok(Err(e)) => Ok(err_json(e.to_string())),
-        Err(e) => Ok(err_json(format!("选择图标异常：{}", e))),
-    }
-}
-
-// ==================== R4 OUTPUT DIR & ASYNC SUMMARY ROUTES ====================
-
-async fn handle_outputs_config(
-    State(c): State<Arc<DailyController>>,
-    headers: HeaderMap,
-) -> Result<Json<ApiResp<OutputConfigView>>, StatusCode> {
-    check_auth(&headers, &c.token)?;
-    let st = c.local_state.read().await.clone();
-    Ok(ok_json(build_output_config_view(&c.install_dir, &st), None))
-}
-
-#[derive(Deserialize, Default)]
-struct SetOutputDirReq {
-    kind: Option<String>,
-    path: Option<String>,
-    #[serde(default)]
-    pick: bool,
-    #[serde(default)]
-    reset: bool,
-}
-
-async fn handle_outputs_set_dir(
-    State(c): State<Arc<DailyController>>,
-    headers: HeaderMap,
-    Json(req): Json<SetOutputDirReq>,
-) -> Result<Json<ApiResp<OutputConfigView>>, StatusCode> {
-    check_auth(&headers, &c.token)?;
-    let kind = req
-        .kind
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("global")
-        .to_ascii_lowercase();
-
-    if req.reset {
-        let mut st = c.local_state.write().await;
-        match kind.as_str() {
-            "projects" => st.custom_output_projects = None,
-            "summaries" => st.custom_output_summaries = None,
-            "converted" => st.custom_output_converted = None,
-            "all" => {
-                st.custom_output_dir = None;
-                st.custom_output_projects = None;
-                st.custom_output_summaries = None;
-                st.custom_output_converted = None;
-            }
-            _ => st.custom_output_dir = None,
-        }
-        let _ = st.save();
-        let view = build_output_config_view(&c.install_dir, &st);
-        c.logger.info("CORE", format!("已恢复默认产出保存目录 ({})", kind));
-        return Ok(ok_json(view, Some("已恢复安装目录内的默认保存文件夹".into())));
-    }
-
-    let chosen: Option<PathBuf> = if req.pick {
-        tokio::task::spawn_blocking(|| pick_folder_with_title("选择默认保存文件夹"))
-            .await
-            .ok()
-            .flatten()
-    } else {
-        req.path
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(PathBuf::from)
-    };
-
-    let Some(dir) = chosen else {
-        return Ok(err_json("未选择文件夹"));
-    };
-    if let Err(e) = std::fs::create_dir_all(&dir) {
-        return Ok(err_json(format!("无法创建或使用该文件夹：{}", e)));
-    }
-
-    let mut st = c.local_state.write().await;
-    match kind.as_str() {
-        "projects" => st.custom_output_projects = Some(dir.clone()),
-        "summaries" => st.custom_output_summaries = Some(dir.clone()),
-        "converted" => st.custom_output_converted = Some(dir.clone()),
-        _ => st.custom_output_dir = Some(dir.clone()),
-    }
-    let _ = st.save();
-    let view = build_output_config_view(&c.install_dir, &st);
-    c.logger.ok(
-        "CORE",
-        format!("已设置默认保存目录 ({}) -> {}", kind, dir.display()),
-    );
-    Ok(ok_json(
-        view,
-        Some(format!("已更新默认保存路径：{}", dir.display())),
-    ))
-}
-
-#[derive(Deserialize)]
-struct SummaryRunReq {
-    paths: Vec<String>,
-    instruction: Option<String>,
-    output_dir: Option<String>,
-}
-
-async fn handle_summary_run(
-    State(c): State<Arc<DailyController>>,
-    headers: HeaderMap,
-    Json(req): Json<SummaryRunReq>,
-) -> Result<Json<ApiResp<SummaryJob>>, StatusCode> {
-    check_auth(&headers, &c.token)?;
-    let path_bufs: Vec<PathBuf> = req
-        .paths
-        .iter()
-        .map(|s| PathBuf::from(s.trim()))
-        .filter(|p| !p.as_os_str().is_empty())
-        .collect();
-    let override_dir = req
-        .output_dir
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from);
-    let state = c.local_state.read().await.clone();
-    let proxy_port = match c.active_proxy_port().await {
-        Some(p) => Some(p),
-        None => c.ensure_proxy_running().await.ok(),
-    };
-    match c.summary_mgr.enqueue_summary(
-        state,
-        path_bufs,
-        req.instruction,
-        override_dir,
-        proxy_port,
-        c.progress.clone(),
-    ) {
-        Ok(job) => {
-            c.logger.ok("TOOL", format!("已启动静默文档总结任务 {}", job.job_id));
-            Ok(ok_json(job, Some("已开始通过内部 AGY 静默总结文档...".into())))
-        }
-        Err(e) => Ok(err_json(e.to_string())),
-    }
-}
-
-async fn handle_summary_job(
-    State(c): State<Arc<DailyController>>,
-    headers: HeaderMap,
-    Query(q): Query<JobIdQuery>,
-) -> Result<Json<ApiResp<SummaryJob>>, StatusCode> {
-    check_auth(&headers, &c.token)?;
-    match c.summary_mgr.get_job(&q.id) {
-        Some(job) => Ok(ok_json(job, None)),
-        None => Ok(err_json("未找到对应的总结任务")),
+        _ => Ok(err_json("不支持的上传类型")),
     }
 }
 
@@ -5025,8 +4250,9 @@ async fn handle_diag_fix(
             if let Err(e) = c.ensure_proxy_running().await {
                 return Ok(err_json(e.to_string()));
             }
-            if let Err(e) = c.mihomo.lock().await.switch_to_next_fast_node().await {
-                return Ok(err_json(e.to_string()));
+            match c.mihomo.lock().await.switch_to_next_fast_node().await {
+                Ok((node, _)) => c.record_switched_fast_node(&node).await,
+                Err(e) => return Ok(err_json(e.to_string())),
             }
         }
         "sync_sys_proxy" => {
@@ -5056,7 +4282,9 @@ async fn handle_diag_fix(
             let _ = c.refresh_subscription(true).await;
             if let Ok(port) = c.ensure_proxy_running().await {
                 let _ = enable_system_proxy(port, &c.proxy_backup_path());
-                let _ = c.mihomo.lock().await.switch_to_next_fast_node().await;
+                if let Ok((node, _)) = c.mihomo.lock().await.switch_to_next_fast_node().await {
+                    c.record_switched_fast_node(&node).await;
+                }
             }
         }
         _ => {}
@@ -5148,6 +4376,9 @@ async fn handle_open_folder(
             ensure_family_workspace(&c.install_dir, &ws_name)
         }
         Some("logs") => c.logger.log_dir(),
+        Some(custom) if !custom.trim().is_empty() && Path::new(custom.trim()).is_dir() => {
+            PathBuf::from(custom.trim())
+        }
         _ => c.install_dir.clone(),
     };
     open_folder_in_explorer(&target);
@@ -6848,6 +6079,7 @@ fn main() {
                 rt.spawn(async move {
                     if c.ensure_proxy_running().await.is_ok() {
                         if let Ok((n, ms)) = c.mihomo.lock().await.switch_to_next_fast_node().await {
+                            c.record_switched_fast_node(&n).await;
                             c.logger.ok("PROXY", format!("托盘切线 -> {} ({}ms)", n, ms));
                         }
                     }
@@ -6903,29 +6135,9 @@ async fn start_daily_server(c: Arc<DailyController>) -> Result<u16> {
         .route("/api/auth/remote-start", post(handle_remote_start))
         .route("/api/auth/remote-submit", post(handle_remote_submit))
         .route("/api/auth/remote-cancel", post(handle_remote_cancel))
-        .route("/api/tools/run", post(handle_tool_run))
-        .route("/api/tools/organize-preview", post(handle_organize_preview))
-        .route("/api/tools/organize-exec", post(handle_organize_exec))
         .route("/api/tools/run-with-files", post(handle_tool_run_with_files))
-        .route("/api/tools/converter/status", get(handle_converter_status))
-        .route("/api/tools/converter/prepare", post(handle_converter_prepare))
-        .route("/api/tools/converter/convert", post(handle_converter_convert))
-        .route("/api/tools/converter/job", get(handle_converter_job))
-        .route("/api/tools/converter/jobs", get(handle_converter_jobs))
-        .route("/api/tools/desktop/analyze", post(handle_desktop_analyze))
-        .route("/api/tools/desktop/apply", post(handle_desktop_apply))
-        .route("/api/tools/desktop/backups", get(handle_desktop_backups))
-        .route("/api/tools/desktop/restore", post(handle_desktop_restore))
-        .route("/api/tools/desktop/pick-icon", post(handle_desktop_pick_icon))
-        .route("/api/tools/summary/run", post(handle_summary_run))
-        .route("/api/tools/summary/job", get(handle_summary_job))
-        .route("/api/outputs/config", get(handle_outputs_config))
-        .route("/api/outputs/set-dir", post(handle_outputs_set_dir))
         .route("/api/files/pick-only", post(handle_pick_files_only))
         .route("/api/files/pick-stage", post(handle_pick_and_stage_files))
-        .route("/api/explorer/catalog", get(handle_explorer_catalog))
-        .route("/api/explorer/list", post(handle_explorer_list))
-        .route("/api/explorer/reveal", post(handle_explorer_reveal))
         .route("/api/diagnostics/run", post(handle_diag_run))
         .route("/api/diagnostics/fix", post(handle_diag_fix))
         .route("/api/logs", get(handle_logs_get))
@@ -7031,6 +6243,23 @@ async fn start_daily_server(c: Arc<DailyController>) -> Result<u16> {
                 consecutive_fail = 0;
                 continue;
             };
+
+            // Self-check Windows/macOS system proxy so external resets never leave proxy silently bypassed
+            let expected_proxy = format!("127.0.0.1:{}", p);
+            if let Ok(cur_sys) = read_current_system_proxy() {
+                if !cur_sys.enabled || !cur_sys.server.contains(&expected_proxy) {
+                    let procs = detect_running_processes();
+                    if procs.other_proxies.is_empty()
+                        && enable_system_proxy(p, &wd.proxy_backup_path()).is_ok()
+                    {
+                        wd.logger.warn(
+                            "PROXY",
+                            format!("检测到系统代理被外部重置，已自动恢复托管 (127.0.0.1:{})", p),
+                        );
+                    }
+                }
+            }
+
             if quick_probe_google(p).await.is_some() {
                 consecutive_fail = 0;
             } else {
@@ -7039,6 +6268,7 @@ async fn start_daily_server(c: Arc<DailyController>) -> Result<u16> {
                     consecutive_fail = 0;
                     wd.logger.warn("PROXY", "连续探活超时，后台自动切换更快合规节点...");
                     if let Ok((node, ms)) = wd.mihomo.lock().await.switch_to_next_fast_node().await {
+                        wd.record_switched_fast_node(&node).await;
                         wd.logger.ok("PROXY", format!("后台自愈完成 -> {} ({}ms)", node, ms));
                     }
                 }
@@ -7094,12 +6324,6 @@ fn run_headless_smoke(exe: PathBuf) -> Result<()> {
             .route("/api/cu/windows", get(handle_cu_windows))
             .route("/api/agent/quota", post(handle_agent_quota))
             .route("/api/update/status", get(handle_update_status))
-            .route("/api/explorer/catalog", get(handle_explorer_catalog))
-            .route("/api/tools/organize-preview", post(handle_organize_preview))
-            .route("/api/outputs/config", get(handle_outputs_config))
-            .route("/api/tools/converter/status", get(handle_converter_status))
-            .route("/api/tools/converter/jobs", get(handle_converter_jobs))
-            .route("/api/tools/desktop/backups", get(handle_desktop_backups))
             .with_state(ctrl.clone());
         tokio::spawn(async move {
             let _ = axum::serve(listener, app).await;
@@ -7123,7 +6347,7 @@ fn run_headless_smoke(exe: PathBuf) -> Result<()> {
             bail!("Daily status failed: {}", body);
         }
 
-        // 3. Offline checks for Logs, Windows, Quota, Outputs, Converter, Desktop Backups, Catalog & UI Control
+        // 3. Offline checks for Logs, Windows, Quota, Engineering Schema, CU Windows & UI Control
         let logs: serde_json::Value = client
             .get(format!("http://127.0.0.1:{}/api/logs", port))
             .header("X-Easy2AGY-Token", &ctrl.token)
@@ -7158,65 +6382,41 @@ fn run_headless_smoke(exe: PathBuf) -> Result<()> {
             bail!("Quota endpoint failed");
         }
 
-        let out_cfg: serde_json::Value = client
-            .get(format!("http://127.0.0.1:{}/api/outputs/config", port))
+        let schema: serde_json::Value = client
+            .get(format!("http://127.0.0.1:{}/api/engineering/schema", port))
             .header("X-Easy2AGY-Token", &ctrl.token)
             .send()
             .await?
             .json()
             .await?;
-        if out_cfg["ok"].as_bool() != Some(true) || out_cfg["data"]["summaries_effective"].as_str().is_none() {
-            bail!("Outputs config endpoint failed");
+        let ops_arr = schema["data"]["ops"]
+            .as_array()
+            .ok_or_else(|| anyhow::anyhow!("Engineering schema missing ops"))?;
+        if ops_arr.len() < 42 {
+            bail!("Expected >=42 focused ops, got {}", ops_arr.len());
+        }
+        for op in ops_arr {
+            let name = op["op"].as_str().unwrap_or("");
+            if name.starts_with("tool.") || name.starts_with("explorer.") || name.starts_with("outputs.") {
+                bail!("Removed op still present in engineering schema: {}", name);
+            }
         }
 
-        let conv_status: serde_json::Value = client
-            .get(format!("http://127.0.0.1:{}/api/tools/converter/status", port))
+        let cu_wins: serde_json::Value = client
+            .get(format!("http://127.0.0.1:{}/api/cu/windows", port))
             .header("X-Easy2AGY-Token", &ctrl.token)
             .send()
             .await?
             .json()
             .await?;
-        if conv_status["ok"].as_bool() != Some(true) || conv_status["data"]["tools"].as_array().is_none() {
-            bail!("Converter status endpoint failed");
-        }
-
-        let conv_jobs: serde_json::Value = client
-            .get(format!("http://127.0.0.1:{}/api/tools/converter/jobs", port))
-            .header("X-Easy2AGY-Token", &ctrl.token)
-            .send()
-            .await?
-            .json()
-            .await?;
-        if conv_jobs["ok"].as_bool() != Some(true) {
-            bail!("Converter jobs endpoint failed");
-        }
-
-        let desk_backups: serde_json::Value = client
-            .get(format!("http://127.0.0.1:{}/api/tools/desktop/backups", port))
-            .header("X-Easy2AGY-Token", &ctrl.token)
-            .send()
-            .await?
-            .json()
-            .await?;
-        if desk_backups["ok"].as_bool() != Some(true) {
-            bail!("Desktop backups endpoint failed");
-        }
-
-        let cat: serde_json::Value = client
-            .get(format!("http://127.0.0.1:{}/api/explorer/catalog", port))
-            .header("X-Easy2AGY-Token", &ctrl.token)
-            .send()
-            .await?
-            .json()
-            .await?;
-        if cat["ok"].as_bool() != Some(true) {
-            bail!("Explorer catalog endpoint failed");
+        if cu_wins["ok"].as_bool() != Some(true) {
+            bail!("CU windows endpoint failed");
         }
 
         let ui_ctrl: serde_json::Value = client
             .post(format!("http://127.0.0.1:{}/api/agent/ui/control", port))
             .header("X-Easy2AGY-Token", &ctrl.token)
-            .json(&serde_json::json!({"navigate": "home", "open_tool": "format_convert"}))
+            .json(&serde_json::json!({"navigate": "network"}))
             .send()
             .await?
             .json()
@@ -7225,19 +6425,16 @@ fn run_headless_smoke(exe: PathBuf) -> Result<()> {
             bail!("UI control endpoint failed");
         }
 
-        // 4. End-to-end Floating Helper internal control verification (single + compound commands!)
+        // 4. End-to-end Floating Helper internal control verification (focused AGY & proxy commands)
         for cmd_text in [
             "帮我把字放大并切到浅色主题",
             "帮我把字体调小",
             "帮我打开翻译窗翻译 Hello",
-            "帮我打开格式转换",
-            "帮我打开文档总结",
-            "帮我整理桌面",
             "帮我打开设置",
-            "帮我打开会话管理",
+            "帮我打开线路",
+            "帮我打开监视窗",
             "帮我打开YouTube",
             "帮我体检一下",
-            "帮我打开监视窗",
             "帮我问问 Gemini 今天天气",
         ] {
             let resp: serde_json::Value = client
@@ -7276,31 +6473,18 @@ fn run_headless_smoke(exe: PathBuf) -> Result<()> {
         }
 
         let emitted_count = captured_events.lock().map(|g| g.len()).unwrap_or(0);
-        if emitted_count < 10 {
-            bail!("Expected >=10 emitted AppEvents from floating helper controls, got {}", emitted_count);
-        }
-
-        let org_prev: serde_json::Value = client
-            .post(format!("http://127.0.0.1:{}/api/tools/organize-preview", port))
-            .header("X-Easy2AGY-Token", &ctrl.token)
-            .json(&serde_json::json!({"source": "desktop"}))
-            .send()
-            .await?
-            .json()
-            .await?;
-        if org_prev["ok"].as_bool() != Some(true) {
-            bail!("Organize preview endpoint failed");
+        if emitted_count < 8 {
+            bail!("Expected >=8 emitted AppEvents from floating helper controls, got {}", emitted_count);
         }
 
         println!(
-            "APP_SMOKE_OK version={} port={} agy_installed={} logs={} windows={} catalog={} tools={} helper_events={}",
+            "APP_SMOKE_OK version={} port={} agy_installed={} logs={} windows={} ops={} helper_events={}",
             body["data"]["app_version"],
             port,
             body["data"]["antigravity"]["installed"],
             logs["data"].as_array().map(|a| a.len()).unwrap_or(0),
             wins["data"].as_array().map(|a| a.len()).unwrap_or(0),
-            cat["data"].as_array().map(|a| a.len()).unwrap_or(0),
-            conv_status["data"]["tools"].as_array().map(|a| a.len()).unwrap_or(0),
+            ops_arr.len(),
             emitted_count,
         );
         Ok(())

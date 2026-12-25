@@ -256,7 +256,7 @@ impl MihomoManager {
             .timeout(Duration::from_secs(2))
             .build()?;
         let url = format!("http://127.0.0.1:{}/version", self.api_port);
-        for _ in 0..40 {
+        for _ in 0..80 {
             if !self.is_running() {
                 let tail = std::fs::read_to_string(&log_path).unwrap_or_default();
                 let short_tail: String = tail.lines().rev().take(6).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(" | ");
@@ -275,7 +275,7 @@ impl MihomoManager {
                     return Ok(());
                 }
             }
-            tokio::time::sleep(Duration::from_millis(250)).await;
+            tokio::time::sleep(Duration::from_millis(120)).await;
         }
 
         bail!("加速内核启动超时，请点击「一键体检与修复」查看详情。");
@@ -657,6 +657,42 @@ impl MihomoManager {
 
         self.select_proxy("AI-Select", &chosen.0).await?;
         Ok(chosen)
+    }
+
+    /// Quietly warm up `AI-Auto` node delays right after startup so the Home pill and Proxy panel
+    /// immediately show real millisecond latencies without waiting for a manual speedtest.
+    pub async fn warm_up_ai_auto_delays(&mut self) -> usize {
+        if !self.is_running() {
+            return 0;
+        }
+        let Ok(client) = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(7))
+            .build()
+        else {
+            return 0;
+        };
+        let group_url = format!(
+            "http://127.0.0.1:{}/group/AI-Auto/delay?url=https%3A%2F%2Fwww.gstatic.com%2Fgenerate_204&timeout=3500",
+            self.api_port
+        );
+        let mut alive = 0usize;
+        if let Ok(resp) = client
+            .get(&group_url)
+            .header("Authorization", format!("Bearer {}", self.api_secret))
+            .send()
+            .await
+        {
+            if let Ok(map) = resp.json::<HashMap<String, u64>>().await {
+                for (k, d) in map {
+                    if d > 0 {
+                        self.last_delays.insert(k, d);
+                        alive += 1;
+                    }
+                }
+            }
+        }
+        alive
     }
 
     /// Reset selection back to automatic fastest non-HK mode (`AI-Auto`).
@@ -1150,10 +1186,13 @@ pub fn render_mihomo_config(
         "  - IP-CIDR6,::1/128,DIRECT,no-resolve".to_string(),
         "  - IP-CIDR6,fc00::/7,DIRECT,no-resolve".to_string(),
         "  - DOMAIN-SUFFIX,local,DIRECT".to_string(),
-        // Antigravity, Google, Gemini, AI services, GitHub, and key developer/research domains
+        // Antigravity, Google, Gemini, NotebookLM, AI services, GitHub, and key developer/research domains
         "  - DOMAIN-SUFFIX,antigravity.google,AI-Select".to_string(),
         "  - DOMAIN-SUFFIX,gemini.google,AI-Select".to_string(),
+        "  - DOMAIN-SUFFIX,notebooklm.google,AI-Select".to_string(),
         "  - DOMAIN-SUFFIX,labs.google,AI-Select".to_string(),
+        "  - DOMAIN-SUFFIX,deepmind.google,AI-Select".to_string(),
+        "  - DOMAIN-SUFFIX,ai.google.dev,AI-Select".to_string(),
         "  - DOMAIN-SUFFIX,ai.studio,AI-Select".to_string(),
         "  - DOMAIN-SUFFIX,google.com,AI-Select".to_string(),
         "  - DOMAIN-SUFFIX,googleapis.com,AI-Select".to_string(),
@@ -1167,20 +1206,22 @@ pub fn render_mihomo_config(
         "  - DOMAIN-SUFFIX,1e100.net,AI-Select".to_string(),
         "  - DOMAIN-SUFFIX,withgoogle.com,AI-Select".to_string(),
         "  - DOMAIN-SUFFIX,deepmind.com,AI-Select".to_string(),
-        "  - DOMAIN-SUFFIX,deepmind.google,AI-Select".to_string(),
         "  - DOMAIN-SUFFIX,gmail.com,AI-Select".to_string(),
         "  - DOMAIN-SUFFIX,youtube.com,AI-Select".to_string(),
         "  - DOMAIN-SUFFIX,youtu.be,AI-Select".to_string(),
         "  - DOMAIN-SUFFIX,ytimg.com,AI-Select".to_string(),
         "  - DOMAIN-SUFFIX,google-analytics.com,AI-Select".to_string(),
         "  - DOMAIN-SUFFIX,g.co,AI-Select".to_string(),
+        "  - DOMAIN-SUFFIX,g.page,AI-Select".to_string(),
         "  - DOMAIN-SUFFIX,goo.gl,AI-Select".to_string(),
+        "  - DOMAIN-SUFFIX,goog,AI-Select".to_string(),
         "  - DOMAIN-SUFFIX,android.com,AI-Select".to_string(),
         "  - DOMAIN-SUFFIX,chromium.org,AI-Select".to_string(),
         "  - DOMAIN-SUFFIX,recaptcha.net,AI-Select".to_string(),
         "  - DOMAIN-SUFFIX,pki.goog,AI-Select".to_string(),
         "  - DOMAIN-SUFFIX,firebaseio.com,AI-Select".to_string(),
         "  - DOMAIN-SUFFIX,firebaseapp.com,AI-Select".to_string(),
+        "  - DOMAIN-SUFFIX,cloudflare-dns.com,AI-Select".to_string(),
         // AI & Dev ecosystems
         "  - DOMAIN-SUFFIX,anthropic.com,AI-Select".to_string(),
         "  - DOMAIN-SUFFIX,claude.ai,AI-Select".to_string(),
@@ -1380,6 +1421,7 @@ proxy-groups:
     url: https://www.gstatic.com/generate_204
     interval: 180
     tolerance: 50
+    lazy: false
 
   - name: AI-Fallback
     type: fallback
@@ -1388,6 +1430,7 @@ proxy-groups:
     exclude-filter: '{exclude_filter}'
     url: https://www.gstatic.com/generate_204
     interval: 180
+    lazy: false
 
   - name: AI-All
     type: url-test
@@ -1516,6 +1559,8 @@ proxies:
         let social_yaml = render_mihomo_config(17890, 17899, "secret", &preset, RoutingMode::RuleSocial);
         assert!(social_yaml.contains("instagram.com,AI-Select"));
         assert!(social_yaml.contains("youtube.com,AI-Select"));
+        assert!(social_yaml.contains("notebooklm.google,AI-Select"));
+        assert!(social_yaml.contains("lazy: false"));
         assert!(social_yaml.contains("MATCH,DIRECT"));
     }
 

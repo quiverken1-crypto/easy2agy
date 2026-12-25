@@ -14,7 +14,6 @@ use easy2agy::config::{InstallPointer, LocalState, PresetConfig};
 use easy2agy::mihomo::{
     fetch_and_save_subscription, set_progress, MihomoManager, ProgressState,
 };
-use easy2agy::outputs::ensure_output_dirs;
 use easy2agy::uninstall::{
     resolve_isolated_install_dir, stop_easy2agy_and_mihomo_under_dir, write_managed_marker,
     MARKER_FILE_NAME,
@@ -449,7 +448,6 @@ async fn handle_install(
             }
             Err(e) => {
                 set_progress(&st.progress, false, "", "", 0).await;
-                let _ = ensure_output_dirs(&install_dir);
                 let _ = ensure_family_workspace_with_options(
                     &install_dir,
                     &preset.family_workspace_name,
@@ -479,7 +477,6 @@ async fn handle_install(
 
     // 5. Refresh workspace AGENTS.md (non-destructive), shortcuts, and login auto-start
     set_progress(&st.progress, true, "步骤 5/5：刷新快捷方式与工作区协同配置", "即将完成...", 96).await;
-    let _ = ensure_output_dirs(&install_dir);
     let _ = ensure_family_workspace_with_options(
         &install_dir,
         &preset.family_workspace_name,
