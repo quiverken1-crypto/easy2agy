@@ -1075,7 +1075,10 @@ mod platform_impl {
         let mut res = RunningProcesses::default();
         if let Ok(o) = Command::new("ps").args(["-A", "-o", "comm="]).output() {
             let text = String::from_utf8_lossy(&o.stdout).to_ascii_lowercase();
-            if text.contains("antigravity") {
+            if text
+                .lines()
+                .any(|l| l.trim().ends_with("antigravity") && !l.contains("antigravity-tools"))
+            {
                 res.antigravity_running = true;
             }
             for (k, label) in [

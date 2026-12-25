@@ -52,6 +52,7 @@ pub fn detect_local_antigravity(
         }
         if let Some(local) = dirs::data_local_dir() {
             candidates.push(local.join("Programs").join("antigravity").join("Antigravity.exe"));
+            candidates.push(local.join("antigravity").join("Antigravity.exe"));
         }
         if let Some(proto_exe) = find_antigravity_in_protocol_registry() {
             candidates.push(proto_exe);
@@ -1114,7 +1115,9 @@ pub fn launch_antigravity(exe_path: &Path, proxy_port: Option<u16>, workspace_di
         }
         if let Some(ws) = workspace_dir {
             if ws.exists() {
-                cmd.arg(ws);
+                // Set working directory to family workspace without passing a positional folder arg
+                // (Google Antigravity 2.x loads projects from ~/.gemini/config/projects & app_storage.json;
+                // passing a positional directory path is unnecessary and can confuse Electron cold start).
                 cmd.current_dir(ws);
             }
         }

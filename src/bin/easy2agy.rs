@@ -1270,10 +1270,32 @@ async fn launch_or_drive_antigravity(
         35,
     )
     .await;
-    let proxy_port = c.ensure_proxy_running().await.ok();
+    let proxy_port = match c.active_proxy_port().await {
+        Some(p) => Some(p),
+        None => {
+            let has_cached = {
+                let m = c.mihomo.lock().await;
+                std::fs::metadata(m.provider_path())
+                    .map(|meta| meta.len() > 200)
+                    .unwrap_or(false)
+            };
+            if has_cached {
+                tokio::time::timeout(Duration::from_secs(3), c.ensure_proxy_running())
+                    .await
+                    .ok()
+                    .and_then(|r| r.ok())
+            } else {
+                None
+            }
+        }
+    };
     let state = c.local_state.read().await.clone();
     let preset = c.preset.read().await.clone();
     let local_agy = detect_local_antigravity(state.agy_install_dir.as_deref(), Some(&c.install_dir));
+    if !local_agy.installed && cu::find_antigravity_desktop_window().is_none() {
+        set_progress(&c.progress, false, "", "", 0).await;
+        bail!("尚未检测到 Antigravity 客户端，请先点击首页「安装并打开 Antigravity」自动安装");
+    }
     let ws = ensure_family_workspace(&c.install_dir, &preset.family_workspace_name);
     let _ = register_family_workspace_project_with_options(
         &ws,
@@ -3857,7 +3879,7 @@ async fn handle_agent_assist(
             tokio::task::spawn_blocking(move || {
                 let wins = cu::list_desktop_windows();
                 let target = if raw_c.to_ascii_lowercase().contains("antigravity") {
-                    wins.iter().find(|w| w.process_name.to_ascii_lowercase().contains("antigravity")).cloned()
+                    cu::find_antigravity_desktop_window()
                 } else {
                     wins.iter().find(|w| w.foreground).cloned()
                 };

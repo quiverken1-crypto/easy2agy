@@ -103,17 +103,30 @@ pub fn find_window(
         .filter(|s| !s.is_empty())
         .map(|s| s.to_lowercase());
 
-    wins.into_iter().find(|w| {
-        let proc_ok = proc_q
-            .as_deref()
-            .map(|p| w.process_name.to_ascii_lowercase().contains(p))
-            .unwrap_or(true);
-        let title_ok = title_q
-            .as_deref()
-            .map(|t| w.title.to_lowercase().contains(t))
-            .unwrap_or(true);
-        proc_ok && title_ok && (proc_q.is_some() || title_q.is_some())
-    })
+    let mut matches: Vec<DesktopWindowInfo> = wins
+        .into_iter()
+        .filter(|w| {
+            let proc_ok = proc_q
+                .as_deref()
+                .map(|p| w.process_name.to_ascii_lowercase().contains(p))
+                .unwrap_or(true);
+            let title_ok = title_q
+                .as_deref()
+                .map(|t| w.title.to_lowercase().contains(t))
+                .unwrap_or(true);
+            proc_ok && title_ok && (proc_q.is_some() || title_q.is_some())
+        })
+        .collect();
+
+    if let Some(ref p) = proc_q {
+        let p_exe = format!("{}.exe", p);
+        matches.sort_by_key(|w| {
+            let pl = w.process_name.to_ascii_lowercase();
+            let exact = pl == *p || pl == p_exe;
+            (!exact, w.minimized, !w.foreground, -(w.width as i64 * w.height as i64))
+        });
+    }
+    matches.into_iter().next()
 }
 
 pub fn focus_window(hwnd: isize) -> Result<()> {
@@ -288,6 +301,49 @@ pub fn set_clipboard_files_hdrop(paths: &[PathBuf]) -> Result<()> {
     }
 }
 
+/// Strictly match ONLY the real Google Antigravity Desktop main window (`Antigravity.exe`).
+/// Never matches:
+/// - Easy2AGY itself (`w.pid == self_pid` or title `"Antigravity AI 助手"`),
+/// - Third-party companion apps (`antigravity-tools.exe`, `Antigravity Tools`),
+/// - Background/IPC/tray helper windows (`Chrome_WidgetWin_0`, `Electron_NotifyIconHostWindow`, `OleDdeWndClass`, IME).
+pub fn is_real_antigravity_desktop_window(w: &DesktopWindowInfo, self_pid: u32) -> bool {
+    if w.pid == self_pid {
+        return false;
+    }
+    let proc_low = w.process_name.trim().to_ascii_lowercase();
+    if proc_low != "antigravity.exe" && proc_low != "antigravity" {
+        return false;
+    }
+    let cls_low = w.class_name.trim().to_ascii_lowercase();
+    if cls_low.contains("widgetwin_0")
+        || cls_low.contains("notifyicon")
+        || cls_low.contains("dde")
+        || cls_low.contains("power")
+        || cls_low == "ime"
+        || cls_low.contains("msctfime")
+    {
+        return false;
+    }
+    if !w.minimized && (w.width < 200 || w.height < 150) {
+        return false;
+    }
+    true
+}
+
+/// Find the real Google Antigravity Desktop top-level window (including when minimized to taskbar).
+pub fn find_antigravity_desktop_window() -> Option<DesktopWindowInfo> {
+    let self_pid = std::process::id();
+    let mut matches: Vec<DesktopWindowInfo> = list_desktop_windows()
+        .into_iter()
+        .filter(|w| is_real_antigravity_desktop_window(w, self_pid))
+        .collect();
+    matches.sort_by_key(|w| {
+        let is_main_cls = w.class_name.eq_ignore_ascii_case("Chrome_WidgetWin_1");
+        (!is_main_cls, w.minimized, !w.foreground, -(w.width as i64 * w.height as i64))
+    });
+    matches.into_iter().next()
+}
+
 /// Locate the running Antigravity Desktop window, focus its real `ComboBox`/`Edit` chat composer,
 /// place the staged files onto clipboard (`CF_HDROP`), and paste (`Ctrl+V`) so files attach directly in chat.
 pub fn paste_files_into_antigravity(paths: &[PathBuf]) -> Result<CuActionResult> {
@@ -295,9 +351,7 @@ pub fn paste_files_into_antigravity(paths: &[PathBuf]) -> Result<CuActionResult>
     if valid.is_empty() {
         bail!("没有可粘贴到 Antigravity 的文件");
     }
-    let Some(win_info) = find_window(None, Some("antigravity"), None)
-        .or_else(|| find_window(None, None, Some("Antigravity")))
-    else {
+    let Some(win_info) = find_antigravity_desktop_window() else {
         bail!("未检测到已打开的 Antigravity 桌面端窗口");
     };
 
@@ -335,9 +389,7 @@ pub fn select_antigravity_project_with_id(
     project_name: &str,
     open_new_chat: bool,
 ) -> Result<CuActionResult> {
-    let Some(win_info) = find_window(None, Some("antigravity"), None)
-        .or_else(|| find_window(None, None, Some("Antigravity")))
-    else {
+    let Some(win_info) = find_antigravity_desktop_window() else {
         bail!("未检测到已打开的 Antigravity 桌面端窗口");
     };
     let _ = focus_window(win_info.hwnd);
@@ -371,14 +423,14 @@ pub fn drive_antigravity_task(
 ) -> Result<CuActionResult> {
     #[cfg(target_os = "windows")]
     {
-        let find_agy = || {
-            find_window(None, Some("antigravity"), None)
-                .or_else(|| find_window(None, None, Some("Antigravity")))
-        };
+        let valid_files: Vec<PathBuf> = files.iter().filter(|p| p.exists()).cloned().collect();
+        let clean_prompt = prompt.map(str::trim).filter(|s| !s.is_empty());
+        let want_followup = clean_prompt.is_some() || !valid_files.is_empty();
 
-        let existing = find_agy();
+        let existing = find_antigravity_desktop_window();
         let win_info = if let Some(w) = existing {
             let _ = focus_window(w.hwnd);
+            std::thread::sleep(std::time::Duration::from_millis(180));
             win::wake_chromium_accessibility(w.hwnd);
             w
         } else {
@@ -391,16 +443,32 @@ pub fn drive_antigravity_task(
             let start = std::time::Instant::now();
             let mut hwnd_first_seen: Option<std::time::Instant> = None;
             let mut ready_win: Option<DesktopWindowInfo> = None;
+            let mut tried_deeplink_wake = false;
             while start.elapsed() < std::time::Duration::from_secs(18) {
-                std::thread::sleep(std::time::Duration::from_millis(450));
-                if let Some(w) = find_agy() {
+                std::thread::sleep(std::time::Duration::from_millis(400));
+                if let Some(w) = find_antigravity_desktop_window() {
                     let seen_at = *hwnd_first_seen.get_or_insert_with(std::time::Instant::now);
+                    let _ = focus_window(w.hwnd);
                     win::wake_chromium_accessibility(w.hwnd);
-                    let probe = win::find_antigravity_composer_rect(w.hwnd);
-                    if probe.is_some() || seen_at.elapsed() >= std::time::Duration::from_secs(8) {
-                        ready_win = Some(w);
-                        break;
+                    if !want_followup {
+                        if seen_at.elapsed() >= std::time::Duration::from_millis(900) {
+                            ready_win = Some(w);
+                            break;
+                        }
+                    } else {
+                        let probe = win::find_antigravity_composer_rect(w.hwnd);
+                        if probe.is_some() || seen_at.elapsed() >= std::time::Duration::from_secs(8) {
+                            ready_win = Some(w);
+                            break;
+                        }
                     }
+                } else if !tried_deeplink_wake && start.elapsed() >= std::time::Duration::from_secs(4) {
+                    tried_deeplink_wake = true;
+                    let _ = crate::antigravity::open_antigravity_deeplink(
+                        exe_path,
+                        proxy_port,
+                        "antigravity://open",
+                    );
                 }
             }
             let Some(w) = ready_win else {
@@ -409,10 +477,6 @@ pub fn drive_antigravity_task(
             let _ = focus_window(w.hwnd);
             w
         };
-
-        let valid_files: Vec<PathBuf> = files.iter().filter(|p| p.exists()).cloned().collect();
-        let clean_prompt = prompt.map(str::trim).filter(|s| !s.is_empty());
-        let want_followup = clean_prompt.is_some() || !valid_files.is_empty();
 
         // Step B: If purely opening Antigravity and it's already in the target project, keep ongoing chat intact.
         if !want_followup && win::is_antigravity_already_in_project(win_info.hwnd, project_name) {
@@ -664,7 +728,8 @@ mod win {
         }
         let width = rect.right - rect.left;
         let height = rect.bottom - rect.top;
-        if width < 20 || height < 20 {
+        let minimized = IsIconic(hwnd) != 0;
+        if !minimized && (width < 20 || height < 20) {
             return 1;
         }
         let mut tbuf = vec![0u16; (title_len + 1) as usize];
@@ -693,7 +758,7 @@ mod win {
             y: rect.top,
             width,
             height,
-            minimized: IsIconic(hwnd) != 0,
+            minimized,
             foreground: hwnd == ctx.fg,
         });
         1
@@ -1975,5 +2040,36 @@ mod tests {
     #[test]
     fn list_desktop_windows_does_not_panic() {
         let _ = list_desktop_windows();
+    }
+
+    #[test]
+    fn real_antigravity_matcher_rejects_self_and_tools_and_accepts_minimized() {
+        let mk = |pid, proc_name: &str, title: &str, cls: &str, w, h, min| DesktopWindowInfo {
+            hwnd: 1234,
+            pid,
+            process_name: proc_name.into(),
+            title: title.into(),
+            class_name: cls.into(),
+            x: 0,
+            y: 0,
+            width: w,
+            height: h,
+            minimized: min,
+            foreground: false,
+        };
+        let self_pid = 9999;
+        // Easy2AGY itself (same PID or wrong process name, even with "Antigravity" in title) -> REJECT
+        assert!(!is_real_antigravity_desktop_window(&mk(self_pid, "Easy2AGY.exe", "Antigravity AI 助手", "Window Class", 900, 650, false), self_pid));
+        assert!(!is_real_antigravity_desktop_window(&mk(1001, "Easy2AGY.exe", "Antigravity AI 助手", "Window Class", 900, 650, false), self_pid));
+        // Third-party Antigravity Tools -> REJECT
+        assert!(!is_real_antigravity_desktop_window(&mk(2000, "antigravity-tools.exe", "Antigravity Tools", "Tauri Window", 1000, 700, false), self_pid));
+        assert!(!is_real_antigravity_desktop_window(&mk(2000, "antigravity-tools.exe", "com.lbjlaq.antigravity-tools-siw", "com.lbjlaq.antigravity-tools-sic", 500, 400, false), self_pid));
+        // Hidden/helper Chromium & tray windows inside real Antigravity.exe -> REJECT
+        assert!(!is_real_antigravity_desktop_window(&mk(3000, "Antigravity.exe", "Antigravity", "Chrome_WidgetWin_0", 1200, 800, false), self_pid));
+        assert!(!is_real_antigravity_desktop_window(&mk(3000, "Antigravity.exe", "", "Electron_NotifyIconHostWindow", 100, 100, false), self_pid));
+        assert!(!is_real_antigravity_desktop_window(&mk(3000, "Antigravity.exe", "DDE Server Window", "OleDdeWndClass", 500, 400, false), self_pid));
+        // Real Antigravity.exe main window (normal AND minimized with tiny GetWindowRect!) -> ACCEPT
+        assert!(is_real_antigravity_desktop_window(&mk(3000, "Antigravity.exe", "Antigravity", "Chrome_WidgetWin_1", 1280, 800, false), self_pid));
+        assert!(is_real_antigravity_desktop_window(&mk(3000, "Antigravity.exe", "Antigravity", "Chrome_WidgetWin_1", 160, 28, true), self_pid));
     }
 }
