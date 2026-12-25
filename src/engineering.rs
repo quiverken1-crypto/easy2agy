@@ -65,6 +65,7 @@ pub const ENGINEERING_OPS: &[EngineeringOpSpec] = &[
     // Antigravity Desktop Integration
     EngineeringOpSpec { op: "agy.launch", category: "agy", target: "internal", description: "注册家庭工作区项目并打开 Antigravity 桌面端", params: "{}" },
     EngineeringOpSpec { op: "agy.open_project", category: "agy", target: "internal", description: "确保项目有效注册并切换到「我的AI工作区」", params: "{}" },
+    EngineeringOpSpec { op: "agy.ask", category: "agy", target: "computer_use", description: "打开并置前 Antigravity 桌面端，进入家庭工作区项目，自动将后续任务指令（及可选文件）填入消息输入框并提交执行", params: "{ prompt: string, files?: string[], project_name?: string, submit?: bool }" },
     EngineeringOpSpec { op: "agy.send_files", category: "agy", target: "internal", description: "把文件暂存并连同说明与内容直接送入 Antigravity 聊天框", params: "{ paths: string[], instruction? }" },
     // Computer-Use (External Apps & Antigravity GUI)
     EngineeringOpSpec { op: "cu.list_windows", category: "computer_use", target: "computer_use", description: "枚举桌面所有可见窗口（hwnd/pid/进程/坐标）", params: "{}" },
@@ -111,11 +112,12 @@ mod tests {
     fn schema_exposes_all_core_and_cu_ops() {
         let j = engineering_schema_json();
         let count = j["count"].as_u64().unwrap_or(0);
-        assert!(count >= 45, "Expected >=45 engineering ops, got {}", count);
+        assert!(count >= 58, "Expected >=58 engineering ops, got {}", count);
         let ops = j["ops"].as_array().unwrap();
         assert!(ops.iter().any(|o| o["op"] == "window.close"));
         assert!(ops.iter().any(|o| o["op"] == "proxy.select_node"));
         assert!(ops.iter().any(|o| o["op"] == "agy.open_project"));
+        assert!(ops.iter().any(|o| o["op"] == "agy.ask"));
         assert!(ops.iter().any(|o| o["op"] == "agy.send_files"));
         assert!(ops.iter().any(|o| o["op"] == "cu.click_element"));
         assert!(ops.iter().any(|o| o["op"] == "cu.screenshot"));

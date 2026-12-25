@@ -8,10 +8,10 @@ use axum::routing::{get, post};
 use axum::Router;
 use chrono::Utc;
 use easy2agy::antigravity::{
-    build_antigravity_open_deeplink, build_staged_files_prompt, compare_semver,
+    build_staged_files_prompt, compare_semver,
     detect_agy_quota_from_logs, detect_local_antigravity, download_and_install_antigravity,
     ensure_family_workspace, ensure_family_workspace_isolated, fetch_latest_official_release,
-    launch_antigravity, open_antigravity_deeplink, register_family_workspace_project_with_options,
+    launch_antigravity, register_family_workspace_project_with_options,
     write_local_bridge_manifest, AgyQuotaStatus, AntigravityLocalInfo, AntigravityReleaseInfo,
 };
 use easy2agy::computer_use as cu;
@@ -1161,20 +1161,57 @@ async fn handle_update_apply(
 
 // ==================== ANTIGRAVITY & AUTH ====================
 
+async fn launch_or_drive_antigravity(
+    c: &Arc<DailyController>,
+    prompt: Option<String>,
+    files: Vec<PathBuf>,
+    submit: bool,
+) -> Result<String> {
+    let proxy_port = c.ensure_proxy_running().await.ok();
+    let state = c.local_state.read().await.clone();
+    let preset = c.preset.read().await.clone();
+    let local_agy = detect_local_antigravity(state.agy_install_dir.as_deref(), Some(&c.install_dir));
+    let ws = ensure_family_workspace(&c.install_dir, &preset.family_workspace_name);
+    let _ = register_family_workspace_project_with_options(
+        &ws,
+        &preset.family_workspace_name,
+        true,
+    );
+    let exe_opt = local_agy.exe_path.map(PathBuf::from);
+    let ws_name = preset.family_workspace_name.clone();
+    let cache_dir = c.install_dir.join("data").join("cu_cache");
+    let res = tokio::task::spawn_blocking(move || {
+        cu::drive_antigravity_task(
+            exe_opt.as_deref(),
+            proxy_port,
+            &ws,
+            easy2agy::antigravity::EASY2AGY_PROJECT_ID,
+            &ws_name,
+            prompt.as_deref(),
+            &files,
+            submit,
+            Some(&cache_dir),
+        )
+    })
+    .await
+    .map_err(|e| anyhow::anyhow!("唤起 Antigravity 任务异常：{}", e))??;
+    c.logger.ok("AGY", format!("{} ({})", res.detail, res.method));
+    Ok(res.detail)
+}
+
 async fn handle_agy_launch(
     State(c): State<Arc<DailyController>>,
     headers: HeaderMap,
 ) -> Result<Json<ApiResp<DailyStatus>>, StatusCode> {
     check_auth(&headers, &c.token)?;
-    let port = match c.ensure_proxy_running().await {
-        Ok(p) => p,
-        Err(e) => return Ok(err_json(e.to_string())),
-    };
     let state = c.local_state.read().await.clone();
-    let preset = c.preset.read().await.clone();
-    let mut local_agy =
+    let local_agy =
         detect_local_antigravity(state.agy_install_dir.as_deref(), Some(&c.install_dir));
     if !local_agy.installed {
+        let port = match c.ensure_proxy_running().await {
+            Ok(p) => p,
+            Err(e) => return Ok(err_json(e.to_string())),
+        };
         match download_and_install_antigravity(
             &c.install_dir,
             &c.current_exe,
@@ -1184,8 +1221,7 @@ async fn handle_agy_launch(
         .await
         {
             Ok(info) => {
-                local_agy = info;
-                if let Some(ref p) = local_agy.exe_path {
+                if let Some(ref p) = info.exe_path {
                     if let Some(parent) = Path::new(p).parent() {
                         let mut st = c.local_state.write().await;
                         st.agy_install_dir = Some(parent.to_path_buf());
@@ -1196,25 +1232,12 @@ async fn handle_agy_launch(
             Err(e) => return Ok(err_json(e.to_string())),
         }
     }
-    let ws = ensure_family_workspace(&c.install_dir, &preset.family_workspace_name);
-    let _ = register_family_workspace_project_with_options(&ws, &preset.family_workspace_name, true);
-    let Some(exe) = local_agy.exe_path else {
-        return Ok(err_json("未找到 Antigravity 客户端，请在设置里点击一键体检修复"));
-    };
-    let already_running = cu::find_window(None, Some("antigravity"), None).is_some();
-    match launch_antigravity(Path::new(&exe), port, Some(&ws)) {
-        Ok(_) => {
-            if already_running {
-                let ws_name = preset.family_workspace_name.clone();
-                tokio::spawn(async move {
-                    tokio::time::sleep(Duration::from_millis(800)).await;
-                    let _ = tokio::task::spawn_blocking(move || cu::select_antigravity_project(&ws_name)).await;
-                });
-            }
-            c.logger.ok("AGY", format!("已启动 Antigravity 桌面端（项目：{}）", preset.family_workspace_name));
-            Ok(ok_json(c.snapshot().await, Some(format!("已打开 Antigravity（项目：{}）", preset.family_workspace_name))))
+    match launch_or_drive_antigravity(&c, None, Vec::new(), false).await {
+        Ok(detail) => Ok(ok_json(c.snapshot().await, Some(detail))),
+        Err(e) => {
+            c.logger.warn("AGY", format!("启动 Antigravity 失败：{}", e));
+            Ok(err_json(e.to_string()))
         }
-        Err(e) => Ok(err_json(e.to_string())),
     }
 }
 
@@ -1274,7 +1297,7 @@ async fn handle_browser_login(
         detect_local_antigravity(state.agy_install_dir.as_deref(), Some(&c.install_dir));
     if let Some(exe) = local_agy.exe_path {
         let ws = ensure_family_workspace(&c.install_dir, &preset.family_workspace_name);
-        let _ = launch_antigravity(Path::new(&exe), port, Some(&ws));
+        let _ = launch_antigravity(Path::new(&exe), Some(port), Some(&ws));
         return Ok(ok_json(c.snapshot().await, Some("已打开客户端，在客户端内点 Sign in 登录即可".into())));
     }
     Ok(err_json("尚未安装 Antigravity 客户端，请先点击打开 Antigravity 自动安装"))
@@ -2321,8 +2344,60 @@ async fn execute_engineering_op(
             let entries = c.logger.recent(Some(level), limit.clamp(1, 200));
             ("logs.query".into(), Some(format!("已返回 {} 条日志。", entries.len())), serde_json::to_value(&entries).ok())
         }
-        "agy.launch" | "agy.open_project" => {
+        "agy.ask" => {
+            let prompt = params
+                .get("prompt")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let files: Vec<PathBuf> = params
+                .get("files")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|x| x.as_str()).map(PathBuf::from).collect())
+                .unwrap_or_default();
+            let submit = params.get("submit").and_then(|v| v.as_bool()).unwrap_or(true);
             let ws_name = c.preset.read().await.family_workspace_name.clone();
+            let ctrl = c.clone();
+            tokio::spawn(async move {
+                if let Err(e) = launch_or_drive_antigravity(&ctrl, prompt, files, submit).await {
+                    ctrl.logger.warn("AGY", format!("执行 agy.ask 失败：{}", e));
+                }
+            });
+            (
+                "agy.ask".into(),
+                Some(format!("已打开 Antigravity「{}」并自动填入后续任务执行。", ws_name)),
+                Some(serde_json::json!({
+                    "project_id": easy2agy::antigravity::EASY2AGY_PROJECT_ID,
+                    "project_name": ws_name,
+                    "submitted": submit,
+                })),
+            )
+        }
+        "agy.launch" | "agy.open_project" => {
+            let prompt_opt = params
+                .get("prompt")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let ws_name = c.preset.read().await.family_workspace_name.clone();
+            if let Some(p) = prompt_opt {
+                let ctrl = c.clone();
+                tokio::spawn(async move {
+                    if let Err(e) = launch_or_drive_antigravity(&ctrl, Some(p), Vec::new(), true).await {
+                        ctrl.logger.warn("AGY", format!("打开 Antigravity 并执行任务失败：{}", e));
+                    }
+                });
+                return (
+                    "agy.ask".into(),
+                    Some(format!("已打开 Antigravity「{}」并自动填入后续任务执行。", ws_name)),
+                    Some(serde_json::json!({
+                        "project_id": easy2agy::antigravity::EASY2AGY_PROJECT_ID,
+                        "project_name": ws_name,
+                    })),
+                );
+            }
             let ws = ensure_family_workspace(&c.install_dir, &ws_name);
             let _ = register_family_workspace_project_with_options(&ws, &ws_name, true);
             c.emit(AppEvent::LaunchAgy);
@@ -3055,6 +3130,96 @@ fn extract_first_url(raw: &str) -> Option<String> {
 
 /// Fast local intent extractor covering all core internal controls (works in 0ms even offline / without agy CLI).
 /// Returns `(actions, friendly_reply_parts)` when matched.
+fn extract_agy_followup_intent(raw: &str) -> Option<(bool, Option<String>)> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let low = trimmed.to_lowercase();
+    let prefixes = [
+        "打开antigravity",
+        "打开 antigravity",
+        "启动antigravity",
+        "启动 antigravity",
+        "唤起antigravity",
+        "唤起 antigravity",
+        "打开agy",
+        "打开 agy",
+        "启动agy",
+        "启动 agy",
+        "唤起agy",
+        "唤起 agy",
+        "让antigravity",
+        "让 antigravity",
+        "用antigravity",
+        "用 antigravity",
+        "交给antigravity",
+        "交给 antigravity",
+        "在antigravity",
+        "在 antigravity",
+        "让agy",
+        "让 agy",
+        "用agy",
+        "用 agy",
+        "交给agy",
+        "交给 agy",
+        "在agy",
+        "在 agy",
+        "启动主程序",
+        "打开桌面端",
+        "打开我的项目",
+        "打开工作区项目",
+    ];
+
+    let mut matched_end: Option<usize> = None;
+    for kw in prefixes {
+        if let Some(pos) = low.find(kw) {
+            // Avoid accidentally matching unrelated words before the trigger if not a polite prefix
+            let before = trimmed[..pos].trim();
+            let before_ok = before.is_empty()
+                || before.ends_with("帮我")
+                || before.ends_with("给我")
+                || before.ends_with("请")
+                || before.ends_with("麻烦")
+                || before.ends_with("可以")
+                || before.ends_with("先")
+                || before.ends_with("去")
+                || before.ends_with('，')
+                || before.ends_with(',');
+            if before_ok || kw.contains("agy") || kw.contains("antigravity") {
+                matched_end = Some(pos + kw.len());
+                break;
+            }
+        }
+    }
+    let end_byte = matched_end?;
+    let mut tail = trimmed.get(end_byte..).unwrap_or("").trim().to_string();
+    // Strip leading punctuation and connector phrases like "，并帮我" / "，顺便" / "去" / "里"
+    for lead in [
+        "，", ",", "。", ":", "：", "；", ";", " ", "并", "然后", "顺便", "接着", "再",
+        "直接", "去", "里", "里面", "中", "桌面端", "客户端", "主程序",
+    ] {
+        loop {
+            let next = tail.trim_start_matches(lead).trim().to_string();
+            if next == tail {
+                break;
+            }
+            tail = next;
+        }
+    }
+    let clean_tail = tail.trim();
+    if clean_tail.is_empty()
+        || matches!(
+            clean_tail,
+            "项目" | "工作区" | "软件" | "窗口" | "一下" | "吧" | "啊" | "呢"
+        )
+    {
+        Some((true, None))
+    } else {
+        Some((true, Some(clean_tail.to_string())))
+    }
+}
+
 fn match_local_control_actions(raw: &str) -> (Vec<serde_json::Value>, Vec<String>) {
     let low = raw.to_ascii_lowercase();
     let mut actions: Vec<serde_json::Value> = Vec::new();
@@ -3304,8 +3469,15 @@ fn match_local_control_actions(raw: &str) -> (Vec<serde_json::Value>, Vec<String
     if raw.contains("下载ffmpeg") || raw.contains("安装ffmpeg") || raw.contains("准备转换工具") {
         actions.push(serde_json::json!({ "type": "prepare_converter_tools" }));
     }
-    if low.contains("打开agy") || low.contains("打开 antigravity") || raw.contains("启动主程序") || raw.contains("打开桌面端") || raw.contains("打开我的项目") || raw.contains("打开工作区项目") {
-        actions.push(serde_json::json!({ "op": "agy.open_project", "params": {} }));
+    if let Some((_, followup_opt)) = extract_agy_followup_intent(raw) {
+        if let Some(task) = followup_opt {
+            actions.push(serde_json::json!({
+                "op": "agy.ask",
+                "params": { "prompt": task, "submit": true }
+            }));
+        } else {
+            actions.push(serde_json::json!({ "op": "agy.open_project", "params": {} }));
+        }
     }
     if (raw.contains("看看") || raw.contains("列出") || raw.contains("有哪些")) && (raw.contains("窗口") || raw.contains("软件") || raw.contains("应用")) && !raw.contains("监视") {
         actions.push(serde_json::json!({ "op": "cu.list_windows", "params": {} }));
@@ -3634,6 +3806,8 @@ fn humanize_action_trace(executed: &[String]) -> String {
             push_unique("查看节点");
         } else if tag.starts_with("proxy.refresh_subscription") {
             push_unique("刷新订阅");
+        } else if tag.starts_with("agy.ask") {
+            push_unique("打开 Antigravity 执行任务");
         } else if tag.starts_with("agy.open_project") || tag.starts_with("agy.launch") {
             push_unique("打开项目");
         } else if tag.starts_with("agy.send_files") {
@@ -3682,9 +3856,12 @@ async fn handle_agent_assist(
     let has_explicit_gemini = local_actions
         .iter()
         .any(|a| a.get("type").and_then(|v| v.as_str()) == Some("open_gemini"));
+    let has_explicit_agy_task = local_actions
+        .iter()
+        .any(|a| matches!(a.get("op").and_then(|v| v.as_str()), Some("agy.ask" | "agy.open_project")));
     let agy_cli_opt = find_agy_cli(&c.install_dir);
 
-    if !local_actions.is_empty() && (has_explicit_gemini || !looks_like_question_or_open_ended(raw) || agy_cli_opt.is_none()) {
+    if !local_actions.is_empty() && (has_explicit_gemini || has_explicit_agy_task || !looks_like_question_or_open_ended(raw) || agy_cli_opt.is_none()) {
         let mut traces = Vec::new();
         let mut replies = local_notes;
         for act in &local_actions {
@@ -3728,6 +3905,7 @@ async fn handle_agent_assist(
         };
         let low_raw = raw.to_ascii_lowercase();
         let needs_cu_context = low_raw.contains("antigravity")
+            || low_raw.contains("agy")
             || raw.contains("点击")
             || raw.contains("按钮")
             || raw.contains("屏幕")
@@ -3859,10 +4037,32 @@ async fn handle_agent_assist(
         }
     }
 
-    // Internal `agy` CLI not downloaded yet — hand off cleanly + offer 1-click CLI setup (never wrongly open Gemini!)
+    // Internal `agy` CLI not downloaded yet — hand off cleanly + auto-drive Antigravity Desktop if installed!
     let _ = copy_text_to_clipboard(raw);
     let brief_path = ws.join("待处理文件").join("随身助手最新需求.txt");
     let _ = std::fs::write(&brief_path, raw);
+    let state_now = c.local_state.read().await.clone();
+    let local_agy_now = detect_local_antigravity(state_now.agy_install_dir.as_deref(), Some(&c.install_dir));
+    if local_agy_now.installed {
+        let ctrl = c.clone();
+        let task_text = raw.to_string();
+        tokio::spawn(async move {
+            if let Err(e) = launch_or_drive_antigravity(&ctrl, Some(task_text), Vec::new(), true).await {
+                ctrl.logger.warn("AGY", format!("无 CLI 兜底打开 Antigravity 失败：{}", e));
+            }
+        });
+        c.logger.ok("AGY", "未安装内部 agy CLI，已直接打开 Antigravity 桌面端填入并执行需求");
+        return Ok(ok_json(
+            AssistRes {
+                reply: "已为您打开 Antigravity 桌面端「我的AI工作区」，并将需求自动填入消息框发送。也可点击下方启用轻量直连内核。".into(),
+                trace: "已执行：打开 Antigravity 执行任务".into(),
+                executed_actions: vec!["agy.ask".into()],
+                need_agy_setup: true,
+                open_agy_desktop: false,
+            },
+            None,
+        ));
+    }
     c.logger.info("AGY", "本机尚未安装内部 agy 命令行引擎，已暂存需求并提示一键开启直连");
     Ok(ok_json(
         AssistRes {
@@ -3989,38 +4189,19 @@ async fn dispatch_files_to_antigravity(
         .filter(|p| p.exists())
         .collect();
     let prompt_text = build_staged_files_prompt(&staged_dir, &staged_paths, instruction);
-    let deeplink = build_antigravity_open_deeplink(&prompt_text);
     let _ = copy_text_to_clipboard(&prompt_text);
 
-    let proxy_port = c.ensure_proxy_running().await.ok();
-    let state = c.local_state.read().await.clone();
-    let local_agy = detect_local_antigravity(state.agy_install_dir.as_deref(), Some(&c.install_dir));
-    let exe_opt = local_agy.exe_path.as_deref().map(Path::new);
-
-    let was_running = cu::find_window(None, Some("antigravity"), None).is_some();
-    if let Err(e) = open_antigravity_deeplink(exe_opt, proxy_port, &deeplink) {
-        c.logger.warn("AGY", format!("深度链接打开提示（改用常规启动）：{}", e));
-        if let Some(exe) = exe_opt {
-            let _ = launch_antigravity(exe, proxy_port.unwrap_or(17890), Some(&ws));
+    let ctrl = c.clone();
+    let files_bg = staged_paths.clone();
+    let prompt_bg = prompt_text.clone();
+    tokio::spawn(async move {
+        if let Err(e) = launch_or_drive_antigravity(&ctrl, Some(prompt_bg), files_bg, true).await {
+            ctrl.logger.warn("AGY", format!("送入文件到 Antigravity 失败：{}", e));
         }
-    }
-
-    if !staged_paths.is_empty() {
-        let paths_bg = staged_paths.clone();
-        let logger_bg = c.logger.clone();
-        let wait_ms = if was_running { 900 } else { 2800 };
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(wait_ms)).await;
-            match tokio::task::spawn_blocking(move || cu::paste_files_into_antigravity(&paths_bg)).await {
-                Ok(Ok(res)) => logger_bg.ok("AGY", res.detail),
-                Ok(Err(e)) => logger_bg.warn("AGY", format!("自动粘贴附件提示：{}", e)),
-                Err(e) => logger_bg.warn("AGY", format!("自动粘贴附件任务异常：{}", e)),
-            }
-        });
-    }
+    });
 
     let msg = format!(
-        "已将 {} 份文件及说明直接送入 Antigravity「{}」聊天框，请直接在 Antigravity 中查看或发送",
+        "正在将 {} 份文件及说明送入 Antigravity「{}」聊天框并自动发送",
         staged.files.len(),
         ws_name
     );
@@ -4791,13 +4972,10 @@ async fn handle_pick_and_stage_files(
     if picked.is_empty() {
         return Ok(err_json("未选择文件"));
     }
-    let ws_name = c.preset.read().await.family_workspace_name.clone();
-    let ws = ensure_family_workspace(&c.install_dir, &ws_name);
-    match stage_files_for_workspace(&ws, &picked, Some("请帮我查看并处理这些文件")) {
-        Ok(res) => {
-            c.logger.ok("AGY", &res.summary);
-            c.emit(AppEvent::LaunchAgy);
-            Ok(ok_json(res, Some("文件已转入家庭工作区，正在打开 Antigravity".into())))
+    match dispatch_files_to_antigravity(&c, &picked, Some("请帮我查看并处理这些文件")).await {
+        Ok((res, msg)) => {
+            c.logger.ok("AGY", &msg);
+            Ok(ok_json(res, Some(msg)))
         }
         Err(e) => Ok(err_json(e.to_string())),
     }
@@ -6659,31 +6837,8 @@ fn main() {
             Event::UserEvent(AppEvent::LaunchAgy) => {
                 let c = ctrl_loop.clone();
                 rt.spawn(async move {
-                    if let Ok(port) = c.ensure_proxy_running().await {
-                        let st = c.local_state.read().await.clone();
-                        let preset = c.preset.read().await.clone();
-                        let info = detect_local_antigravity(
-                            st.agy_install_dir.as_deref(),
-                            Some(&c.install_dir),
-                        );
-                        if let Some(exe) = info.exe_path {
-                            let ws = ensure_family_workspace(&c.install_dir, &preset.family_workspace_name);
-                            let _ = register_family_workspace_project_with_options(
-                                &ws,
-                                &preset.family_workspace_name,
-                                true,
-                            );
-                            let already_running = cu::find_window(None, Some("antigravity"), None).is_some();
-                            let _ = launch_antigravity(Path::new(&exe), port, Some(&ws));
-                            if already_running {
-                                let ws_name = preset.family_workspace_name.clone();
-                                tokio::spawn(async move {
-                                    tokio::time::sleep(Duration::from_millis(800)).await;
-                                    let _ = tokio::task::spawn_blocking(move || cu::select_antigravity_project(&ws_name)).await;
-                                });
-                            }
-                            c.logger.ok("AGY", format!("已唤起 Antigravity 桌面端（项目：{}）", preset.family_workspace_name));
-                        }
+                    if let Err(e) = launch_or_drive_antigravity(&c, None, Vec::new(), false).await {
+                        c.logger.warn("AGY", format!("唤起 Antigravity 桌面端失败：{}", e));
                     }
                 });
             }
@@ -7152,4 +7307,24 @@ fn run_headless_smoke(exe: PathBuf) -> Result<()> {
     });
     let _ = std::fs::remove_dir_all(&smoke_dir_cleanup);
     res
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extract_agy_followup_intent_cases() {
+        assert_eq!(extract_agy_followup_intent("打开 agy"), Some((true, None)));
+        assert_eq!(extract_agy_followup_intent("打开antigravity"), Some((true, None)));
+        assert_eq!(
+            extract_agy_followup_intent("帮我打开 agy 写一份周报"),
+            Some((true, Some("写一份周报".to_string())))
+        );
+        assert_eq!(
+            extract_agy_followup_intent("让 Antigravity 帮我分析桌面的报告"),
+            Some((true, Some("帮我分析桌面的报告".to_string())))
+        );
+        assert_eq!(extract_agy_followup_intent("帮我切换日本节点"), None);
+    }
 }

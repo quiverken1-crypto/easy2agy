@@ -53,6 +53,11 @@ pub fn detect_local_antigravity(
         if let Some(local) = dirs::data_local_dir() {
             candidates.push(local.join("Programs").join("antigravity").join("Antigravity.exe"));
         }
+        if let Some(proto_exe) = find_antigravity_in_protocol_registry() {
+            candidates.push(proto_exe);
+        }
+        candidates.push(PathBuf::from(r"C:\Program Files\Antigravity\Antigravity.exe"));
+        candidates.push(PathBuf::from(r"C:\Program Files (x86)\Antigravity\Antigravity.exe"));
 
         let (reg_path, reg_ver) = find_antigravity_in_registry();
         if let Some(rp) = reg_path {
@@ -107,6 +112,49 @@ pub fn detect_local_antigravity(
             }
         }
         AntigravityLocalInfo::default()
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn find_antigravity_in_protocol_registry() -> Option<PathBuf> {
+    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ};
+    use winreg::RegKey;
+    let subkey = r"Software\Classes\antigravity\shell\open\command";
+    for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+        let hive = RegKey::predef(root);
+        if let Ok(k) = hive.open_subkey_with_flags(subkey, KEY_READ) {
+            if let Ok(cmd) = k.get_value::<String, _>("") {
+                if let Some(exe) = parse_command_exe_path(&cmd) {
+                    if exe.exists() {
+                        return Some(exe);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+pub fn parse_command_exe_path(cmd: &str) -> Option<PathBuf> {
+    let trimmed = cmd.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let path_str = if let Some(rest) = trimmed.strip_prefix('"') {
+        rest.split('"').next()?
+    } else {
+        let low = trimmed.to_ascii_lowercase();
+        if let Some(pos) = low.find(".exe") {
+            &trimmed[..pos + 4]
+        } else {
+            trimmed.split_whitespace().next()?
+        }
+    };
+    let clean = path_str.trim();
+    if clean.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(clean))
     }
 }
 
@@ -685,7 +733,16 @@ pub fn update_app_storage_json_for_project(
 }
 
 pub fn build_antigravity_open_deeplink(prompt: &str) -> String {
-    let encoded: String = url::form_urlencoded::byte_serialize(prompt.trim().as_bytes()).collect();
+    let trimmed = prompt.trim();
+    let max_chars = 450usize;
+    let safe_prompt = if trimmed.chars().count() > max_chars {
+        let mut s: String = trimmed.chars().take(max_chars).collect();
+        s.push_str("...");
+        s
+    } else {
+        trimmed.to_string()
+    };
+    let encoded: String = url::form_urlencoded::byte_serialize(safe_prompt.as_bytes()).collect();
     format!("antigravity://open?prompt={}", encoded)
 }
 
@@ -981,23 +1038,25 @@ fn read_file_tail(path: &Path, max_bytes: u64) -> Result<Vec<u8>> {
     Ok(buf)
 }
 
-pub fn launch_antigravity(exe_path: &Path, proxy_port: u16, workspace_dir: Option<&Path>) -> Result<()> {
+pub fn launch_antigravity(exe_path: &Path, proxy_port: Option<u16>, workspace_dir: Option<&Path>) -> Result<()> {
     if !exe_path.exists() {
         bail!("未找到 Antigravity 客户端，请先点击安装或一键体检修复。");
     }
-    let proxy_url = format!("http://127.0.0.1:{}", proxy_port);
 
     #[cfg(target_os = "windows")]
     {
         let mut cmd = Command::new(exe_path);
         // Enable Chromium accessibility tree so UI Automation / Computer-Use can locate elements inside Antigravity
-        cmd.arg("--force-renderer-accessibility")
-            .env("HTTP_PROXY", &proxy_url)
-            .env("HTTPS_PROXY", &proxy_url)
-            .env("ALL_PROXY", &proxy_url)
-            .env("http_proxy", &proxy_url)
-            .env("https_proxy", &proxy_url)
-            .env("NO_PROXY", "localhost,127.0.0.1,::1,*.local");
+        cmd.arg("--force-renderer-accessibility");
+        if let Some(port) = proxy_port {
+            let proxy_url = format!("http://127.0.0.1:{}", port);
+            cmd.env("HTTP_PROXY", &proxy_url)
+                .env("HTTPS_PROXY", &proxy_url)
+                .env("ALL_PROXY", &proxy_url)
+                .env("http_proxy", &proxy_url)
+                .env("https_proxy", &proxy_url)
+                .env("NO_PROXY", "localhost,127.0.0.1,::1,*.local");
+        }
         if let Some(ws) = workspace_dir {
             if ws.exists() {
                 cmd.arg(ws);
@@ -1017,11 +1076,14 @@ pub fn launch_antigravity(exe_path: &Path, proxy_port: u16, workspace_dir: Optio
                 cmd.arg(ws);
             }
         }
-        cmd.env("HTTP_PROXY", &proxy_url)
-            .env("HTTPS_PROXY", &proxy_url)
-            .env("ALL_PROXY", &proxy_url)
-            .env("NO_PROXY", "localhost,127.0.0.1,::1,*.local")
-            .spawn()
+        if let Some(port) = proxy_port {
+            let proxy_url = format!("http://127.0.0.1:{}", port);
+            cmd.env("HTTP_PROXY", &proxy_url)
+                .env("HTTPS_PROXY", &proxy_url)
+                .env("ALL_PROXY", &proxy_url)
+                .env("NO_PROXY", "localhost,127.0.0.1,::1,*.local");
+        }
+        cmd.spawn()
             .with_context(|| format!("无法启动 Antigravity：{}", exe_path.display()))?;
     }
 
@@ -1092,5 +1154,30 @@ mod tests {
         assert!(dl.starts_with("antigravity://open?prompt="));
         assert!(!dl.contains(' '));
         assert!(dl.contains('%'));
+    }
+
+    #[test]
+    fn parse_command_exe_path_handles_quoted_and_unquoted() {
+        let quoted = r#""C:\Users\ken\AppData\Local\Programs\antigravity\Antigravity.exe" "%1""#;
+        assert_eq!(
+            parse_command_exe_path(quoted),
+            Some(PathBuf::from(r"C:\Users\ken\AppData\Local\Programs\antigravity\Antigravity.exe"))
+        );
+        let unquoted = r"C:\Program Files\Antigravity\Antigravity.exe %1";
+        assert_eq!(
+            parse_command_exe_path(unquoted),
+            Some(PathBuf::from(r"C:\Program Files\Antigravity\Antigravity.exe"))
+        );
+        assert_eq!(parse_command_exe_path("   "), None);
+    }
+
+    #[test]
+    fn deeplink_caps_long_chinese_prompts() {
+        let long_prompt: String = "帮".repeat(1200);
+        let dl = build_antigravity_open_deeplink(&long_prompt);
+        assert!(dl.starts_with("antigravity://open?prompt="));
+        assert!(dl.ends_with("..."));
+        // 450 Chinese chars * 9 bytes percent-encoded + prefix + "..." < 4200
+        assert!(dl.len() < 4200, "Expected capped deeplink len < 4200, got {}", dl.len());
     }
 }

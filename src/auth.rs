@@ -682,7 +682,8 @@ pub async fn query_internal_agy_plan(
         1. 严禁调用任何终端/Shell/文件/网络工具！只输出一行严格 JSON：{{\"actions\":[...],\"reply\":\"简短中文答复\"}}。\n\
         2. 绝不擅自输出 window.open_gemini / open_gemini，除非用户明确说出 Gemini / 杰米尼 / 侧窗 / 定时任务。\n\
         3. 如果只是普通问答，输出 {{\"actions\":[],\"reply\":\"你的回答\"}}；如需操作，把动作按顺序放入 actions 数组（支持多动作连发，优先使用 {{\"op\":\"domain.method\",\"params\":{{...}}}} 格式）。\n\
-        4. 操作 Antigravity 或外部桌面软件时，优先使用 agy.*（打开项目/发送文件）或 cu.*（UIA 元素定位点击 + 虚拟输入 + 视觉截图坐标辅助）。\n\
+        4. 只要用户希望打开 Antigravity 或在 Antigravity 中完成后续任务（如写代码、写文档、分析项目/资料，或提到「打开 agy / 用 agy / 让 Antigravity / 交给 agy」），必须输出 {{\"op\":\"agy.ask\",\"params\":{{\"prompt\":\"具体任务指令\",\"submit\":true}}}}（有文件路径时使用 agy.send_files），不要仅做文字回答。\n\
+        5. 操作其他外部桌面软件时，优先使用 cu.*（UIA 元素定位点击 + 虚拟输入 + 视觉截图坐标辅助）。\n\
         【当前软件与桌面实时状态】\n\
         {state}\n\
         【全部可用工程接口与 Computer-Use 动作】\n\

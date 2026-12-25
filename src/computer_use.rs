@@ -288,7 +288,7 @@ pub fn set_clipboard_files_hdrop(paths: &[PathBuf]) -> Result<()> {
     }
 }
 
-/// Locate the running Antigravity Desktop window, focus its chat composer (if exposed via UIA),
+/// Locate the running Antigravity Desktop window, focus its real `ComboBox`/`Edit` chat composer,
 /// place the staged files onto clipboard (`CF_HDROP`), and paste (`Ctrl+V`) so files attach directly in chat.
 pub fn paste_files_into_antigravity(paths: &[PathBuf]) -> Result<CuActionResult> {
     let valid: Vec<PathBuf> = paths.iter().filter(|p| p.exists()).cloned().collect();
@@ -304,11 +304,10 @@ pub fn paste_files_into_antigravity(paths: &[PathBuf]) -> Result<CuActionResult>
     #[cfg(target_os = "windows")]
     {
         let _ = focus_window(win_info.hwnd);
-        std::thread::sleep(std::time::Duration::from_millis(180));
-        // Best-effort focus on composer Edit/Document if accessibility tree is present
-        let _ = win::focus_composer_if_available(win_info.hwnd);
+        std::thread::sleep(std::time::Duration::from_millis(160));
+        let _ = win::focus_antigravity_composer(win_info.hwnd);
         win::set_clipboard_files_hdrop(&valid)?;
-        std::thread::sleep(std::time::Duration::from_millis(80));
+        std::thread::sleep(std::time::Duration::from_millis(90));
         let keys = vec!["ctrl".to_string(), "v".to_string()];
         win::send_hotkey(Some(win_info.hwnd), &keys)?;
         Ok(CuActionResult {
@@ -325,15 +324,198 @@ pub fn paste_files_into_antigravity(paths: &[PathBuf]) -> Result<CuActionResult>
     }
 }
 
-/// Best-effort UIA selection of a project name inside the running Antigravity Desktop window.
+/// Best-effort UIA navigation to a project chat inside the running Antigravity Desktop window.
+/// Matches `?project=<project_id>` hyperlinks directly instead of merely toggling the sidebar accordion.
 pub fn select_antigravity_project(project_name: &str) -> Result<CuActionResult> {
+    select_antigravity_project_with_id(Some(crate::antigravity::EASY2AGY_PROJECT_ID), project_name, false)
+}
+
+pub fn select_antigravity_project_with_id(
+    project_id: Option<&str>,
+    project_name: &str,
+    open_new_chat: bool,
+) -> Result<CuActionResult> {
     let Some(win_info) = find_window(None, Some("antigravity"), None)
         .or_else(|| find_window(None, None, Some("Antigravity")))
     else {
         bail!("未检测到已打开的 Antigravity 桌面端窗口");
     };
     let _ = focus_window(win_info.hwnd);
-    click_element_in_window(win_info.hwnd, Some(project_name), None, None, None, false)
+    #[cfg(target_os = "windows")]
+    {
+        win::open_antigravity_project_chat(win_info.hwnd, project_id, project_name, open_new_chat)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (project_id, open_new_chat);
+        click_element_in_window(win_info.hwnd, Some(project_name), None, None, None, false)
+    }
+}
+
+/// Unified end-to-end Antigravity Desktop task driver:
+/// 1. Ensures Antigravity is running and brought to foreground reliably (cold-launch polling up to 18s).
+/// 2. Opens the project chat via real `?project=<id>` Hyperlink `InvokePattern` (not accordion toggle).
+/// 3. Focuses the real `ComboBox` (`消息输入框`) composer via UIA + atomic snapback click.
+/// 4. Pastes optional `CF_HDROP` files and UTF-8 prompt text, then submits (or falls back to capped deeplink + diagnostic shot).
+#[allow(clippy::too_many_arguments)]
+pub fn drive_antigravity_task(
+    exe_path: Option<&Path>,
+    proxy_port: Option<u16>,
+    workspace_dir: &Path,
+    project_id: &str,
+    project_name: &str,
+    prompt: Option<&str>,
+    files: &[PathBuf],
+    auto_submit: bool,
+    cache_dir: Option<&Path>,
+) -> Result<CuActionResult> {
+    #[cfg(target_os = "windows")]
+    {
+        let find_agy = || {
+            find_window(None, Some("antigravity"), None)
+                .or_else(|| find_window(None, None, Some("Antigravity")))
+        };
+
+        let existing = find_agy();
+        let win_info = if let Some(w) = existing {
+            let _ = focus_window(w.hwnd);
+            win::wake_chromium_accessibility(w.hwnd);
+            w
+        } else {
+            if let Some(exe) = exe_path.filter(|p| p.exists()) {
+                crate::antigravity::launch_antigravity(exe, proxy_port, Some(workspace_dir))?;
+            } else {
+                crate::antigravity::open_antigravity_deeplink(None, proxy_port, "antigravity://open")?;
+            }
+
+            let start = std::time::Instant::now();
+            let mut hwnd_first_seen: Option<std::time::Instant> = None;
+            let mut ready_win: Option<DesktopWindowInfo> = None;
+            while start.elapsed() < std::time::Duration::from_secs(18) {
+                std::thread::sleep(std::time::Duration::from_millis(450));
+                if let Some(w) = find_agy() {
+                    let seen_at = *hwnd_first_seen.get_or_insert_with(std::time::Instant::now);
+                    win::wake_chromium_accessibility(w.hwnd);
+                    let probe = win::find_antigravity_composer_rect(w.hwnd);
+                    if probe.is_some() || seen_at.elapsed() >= std::time::Duration::from_secs(8) {
+                        ready_win = Some(w);
+                        break;
+                    }
+                }
+            }
+            let Some(w) = ready_win else {
+                bail!("已尝试启动 Antigravity 桌面端，但 18 秒内未检测到窗口就绪");
+            };
+            let _ = focus_window(w.hwnd);
+            w
+        };
+
+        let valid_files: Vec<PathBuf> = files.iter().filter(|p| p.exists()).cloned().collect();
+        let clean_prompt = prompt.map(str::trim).filter(|s| !s.is_empty());
+        let want_followup = clean_prompt.is_some() || !valid_files.is_empty();
+
+        // Step B: Navigate to project chat (or new chat) via real Hyperlink InvokePattern
+        if let Ok(nav) = win::open_antigravity_project_chat(
+            win_info.hwnd,
+            Some(project_id),
+            project_name,
+            want_followup,
+        ) {
+            if nav.ok && nav.method.starts_with("uia_") {
+                std::thread::sleep(std::time::Duration::from_millis(650));
+            }
+        }
+
+        // Step C: Pure open-project request finishes here
+        if !want_followup {
+            return Ok(CuActionResult {
+                ok: true,
+                method: "agy_open_project".into(),
+                detail: format!("已置前 Antigravity 并进入项目「{}」", project_name),
+                target_rect: Some([win_info.x, win_info.y, win_info.width, win_info.height]),
+            });
+        }
+
+        // Step D: Locate & focus real Antigravity composer (retry up to 3x after navigation)
+        let _ = focus_window(win_info.hwnd);
+        let mut composer_hit: Option<(i32, i32, [i32; 4])> = None;
+        for attempt in 0..3 {
+            if let Ok(Some(hit)) = win::focus_antigravity_composer(win_info.hwnd) {
+                composer_hit = Some(hit);
+                break;
+            }
+            if attempt < 2 {
+                std::thread::sleep(std::time::Duration::from_millis(450));
+            }
+        }
+
+        if let Some((_cx, cy, rect)) = composer_hit {
+            if !valid_files.is_empty() {
+                let _ = win::set_clipboard_files_hdrop(&valid_files);
+                std::thread::sleep(std::time::Duration::from_millis(90));
+                let _ = win::send_hotkey(Some(win_info.hwnd), &["ctrl".to_string(), "v".to_string()]);
+                std::thread::sleep(std::time::Duration::from_millis(450));
+            }
+            if let Some(p) = clean_prompt {
+                let _ = win::focus_antigravity_composer(win_info.hwnd);
+                crate::win_sys::copy_text_to_clipboard(p)?;
+                std::thread::sleep(std::time::Duration::from_millis(80));
+                let _ = win::send_hotkey(Some(win_info.hwnd), &["ctrl".to_string(), "v".to_string()]);
+                std::thread::sleep(std::time::Duration::from_millis(180));
+            }
+            if auto_submit {
+                let _ = win::click_antigravity_send_or_enter(win_info.hwnd, cy);
+            }
+            let detail = match (valid_files.len(), clean_prompt.is_some(), auto_submit) {
+                (n, true, true) if n > 0 => format!("已在 Antigravity「{}」粘贴 {} 份文件、填入指令并自动发送", project_name, n),
+                (n, true, false) if n > 0 => format!("已在 Antigravity「{}」粘贴 {} 份文件并填入指令", project_name, n),
+                (n, false, _) if n > 0 => format!("已在 Antigravity「{}」粘贴 {} 份文件", project_name, n),
+                (_, true, true) => format!("已在 Antigravity「{}」填入指令并自动发送", project_name),
+                _ => format!("已在 Antigravity「{}」填入指令", project_name),
+            };
+            return Ok(CuActionResult {
+                ok: true,
+                method: "agy_cu_drive".into(),
+                detail,
+                target_rect: Some(rect),
+            });
+        }
+
+        // Fallback: Composer wasn't exposed by UIA -> copy full prompt, open safe capped deeplink, optional diagnostic shot
+        if let Some(p) = clean_prompt {
+            let _ = crate::win_sys::copy_text_to_clipboard(p);
+            let dl = crate::antigravity::build_antigravity_open_deeplink(p);
+            let _ = crate::antigravity::open_antigravity_deeplink(exe_path, proxy_port, &dl);
+        }
+        if let Some(dir) = cache_dir {
+            let _ = std::fs::create_dir_all(dir);
+            prune_screenshot_cache(dir, 20);
+            let _ = win::capture_screenshot(dir, Some(win_info.hwnd), None, true);
+        }
+        Ok(CuActionResult {
+            ok: true,
+            method: "agy_deeplink_fallback".into(),
+            detail: format!("已唤起 Antigravity「{}」并通过深度链接填入任务（完整内容已复制到剪贴板）", project_name),
+            target_rect: Some([win_info.x, win_info.y, win_info.width, win_info.height]),
+        })
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (project_id, project_name, files, auto_submit, cache_dir);
+        if let Some(exe) = exe_path.filter(|p| p.exists()) {
+            let _ = crate::antigravity::launch_antigravity(exe, proxy_port, Some(workspace_dir));
+        }
+        if let Some(p) = prompt.map(str::trim).filter(|s| !s.is_empty()) {
+            let dl = crate::antigravity::build_antigravity_open_deeplink(p);
+            let _ = crate::antigravity::open_antigravity_deeplink(exe_path, proxy_port, &dl);
+        }
+        Ok(CuActionResult {
+            ok: true,
+            method: "agy_open_fallback".into(),
+            detail: "已唤起 Antigravity 桌面端".into(),
+            target_rect: None,
+        })
+    }
 }
 
 /// Prune old screenshots in `cu_cache`, keeping only the newest `keep_max` PNG files.
@@ -419,7 +601,8 @@ mod win {
     use std::io::Write;
     use windows_sys::Win32::Foundation::{BOOL, CloseHandle, HWND, LPARAM, POINT, RECT};
     use windows_sys::Win32::System::Threading::{
-        OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+        GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW,
+        PROCESS_QUERY_LIMITED_INFORMATION,
     };
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP,
@@ -431,13 +614,16 @@ mod win {
         GetSystemMetrics, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
         GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW, SendMessageTimeoutW,
         SetCursorPos, SetForegroundWindow, ShowWindow, SM_CXSCREEN, SM_CYSCREEN, SMTO_ABORTIFHUNG,
-        SW_RESTORE, WM_GETOBJECT, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-        WM_RBUTTONDOWN, WM_RBUTTONUP,
+        SW_RESTORE, SW_SHOW, WM_GETOBJECT, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+        WM_MOUSEMOVE, WM_RBUTTONDOWN, WM_RBUTTONUP,
     };
 
     #[link(name = "user32")]
     extern "system" {
         fn ScreenToClient(hwnd: HWND, lp_point: *mut POINT) -> BOOL;
+        fn AllowSetForegroundWindow(dw_process_id: u32) -> BOOL;
+        fn AttachThreadInput(id_attach: u32, id_attach_to: u32, f_attach: BOOL) -> BOOL;
+        fn BringWindowToTop(hwnd: HWND) -> BOOL;
     }
 
     struct EnumCtx {
@@ -540,8 +726,24 @@ mod win {
         unsafe {
             if IsIconic(h) != 0 {
                 ShowWindow(h, SW_RESTORE);
+            } else {
+                ShowWindow(h, SW_SHOW);
             }
+            AllowSetForegroundWindow(0xFFFF_FFFF);
+            let fg = GetForegroundWindow();
+            let cur_tid = GetCurrentThreadId();
+            let mut fg_pid = 0u32;
+            let fg_tid = if !fg.is_null() {
+                GetWindowThreadProcessId(fg, &mut fg_pid)
+            } else {
+                0
+            };
+            let attached = fg_tid != 0 && fg_tid != cur_tid && AttachThreadInput(cur_tid, fg_tid, 1) != 0;
+            BringWindowToTop(h);
             SetForegroundWindow(h);
+            if attached {
+                AttachThreadInput(cur_tid, fg_tid, 0);
+            }
         }
         Ok(())
     }
@@ -557,7 +759,7 @@ mod win {
         1
     }
 
-    fn wake_chromium_accessibility(hwnd: isize) {
+    pub fn wake_chromium_accessibility(hwnd: isize) {
         unsafe {
             let h = hwnd as HWND;
             let mut res: usize = 0;
@@ -977,19 +1179,31 @@ $all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System
 $q = ([string]$cfg.query).Trim().ToLower()
 $aidQ = ([string]$cfg.automation_id).Trim().ToLower()
 $target = $null
+$fallback = $null
 foreach ($el in $all) {
     $ct = $el.Current.ControlType.ProgrammaticName -replace '^ControlType\.', ''
-    if ($ct -notin @('Edit','Document','ComboBox')) { continue }
+    if ($ct -notin @('ComboBox','Edit','Document')) { continue }
     $nm = ([string]$el.Current.Name).ToLower()
     $aid = ([string]$el.Current.AutomationId).ToLower()
     if ($aidQ.Length -gt 0 -and $aid -eq $aidQ) { $target = $el; break }
-    if ($q.Length -gt 0 -and ($nm.Contains($q) -or $aid.Contains($q))) { $target = $el; break }
-    if ($q.Length -eq 0 -and $aidQ.Length -eq 0 -and $null -eq $target) { $target = $el }
+    if ($q.Length -gt 0 -and ($nm.Contains($q) -or $aid.Contains($q))) {
+        if ($ct -in @('ComboBox','Edit')) { $target = $el; break }
+        if ($null -eq $fallback) { $fallback = $el }
+        continue
+    }
+    if ($q.Length -eq 0 -and $aidQ.Length -eq 0) {
+        if ($ct -in @('ComboBox','Edit') -and $null -eq $target) { $target = $el }
+        elseif ($ct -eq 'Document' -and $null -eq $fallback) { $fallback = $el }
+    }
 }
+if ($null -eq $target) { $target = $fallback }
 if ($null -eq $target) {
     [PSCustomObject]@{ found = $false; set_ok = $false } | ConvertTo-Json -Compress
     exit 0
 }
+$r = $target.Current.BoundingRectangle
+$cx = if ([double]::IsInfinity($r.Width) -or [double]::IsNaN($r.Width) -or $r.Width -le 0) { 0 } else { [int]($r.X + $r.Width / 2) }
+$cy = if ([double]::IsInfinity($r.Height) -or [double]::IsNaN($r.Height) -or $r.Height -le 0) { 0 } else { [int]($r.Y + $r.Height / 2) }
 $setOk = $false
 try {
     $vp = $target.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
@@ -999,14 +1213,19 @@ try {
 if (-not $setOk) {
     try { $target.SetFocus() } catch {}
 }
-[PSCustomObject]@{ found = $true; set_ok = $setOk } | ConvertTo-Json -Compress
+[PSCustomObject]@{ found = $true; set_ok = $setOk; cx = $cx; cy = $cy } | ConvertTo-Json -Compress
 "#;
 
         let val = run_ps_json(ps, &req.to_string())?;
         if val.get("found").and_then(|v| v.as_bool()) != Some(true) {
             bail!("未在目标窗口中找到可输入的文本框");
         }
-        if val.get("set_ok").and_then(|v| v.as_bool()) == Some(true) {
+        let is_chrome = find_window(Some(hwnd), None, None)
+            .map(|w| w.class_name.starts_with("Chrome_WidgetWin"))
+            .unwrap_or(false);
+        let cx = val.get("cx").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+        let cy = val.get("cy").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+        if val.get("set_ok").and_then(|v| v.as_bool()) == Some(true) && !is_chrome {
             if press_enter {
                 let _ = send_hotkey(Some(hwnd), &["enter".to_string()]);
             }
@@ -1017,29 +1236,295 @@ if (-not $setOk) {
                 target_rect: None,
             });
         }
+        if cx > 0 && cy > 0 {
+            let _ = virtual_click_coords(Some(hwnd), cx, cy, "left", 1, "snapback");
+            std::thread::sleep(std::time::Duration::from_millis(60));
+        }
         type_text_into_window(Some(hwnd), text, press_enter)
     }
 
-    pub fn focus_composer_if_available(hwnd: isize) -> Result<()> {
+    pub fn find_antigravity_composer_rect(hwnd: isize) -> Option<(i32, i32, [i32; 4])> {
         wake_chromium_accessibility(hwnd);
         let req = serde_json::json!({ "hwnd": hwnd });
         let ps = r#"
 [Console]::InputEncoding = [System.Text.Encoding]::UTF8
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $cfg = ([Console]::In.ReadToEnd()) | ConvertFrom-Json
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 $root = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr][int64]$cfg.hwnd)
 $all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
-$best = $null
+$prio1 = $null
+$prio2 = $null
+$prio2Y = -1
 foreach ($el in $all) {
     $ct = $el.Current.ControlType.ProgrammaticName -replace '^ControlType\.', ''
-    if ($ct -in @('Edit','Document')) { $best = $el }
+    if ($ct -notin @('ComboBox','Edit')) { continue }
+    $r = $el.Current.BoundingRectangle
+    if ([double]::IsInfinity($r.Width) -or [double]::IsNaN($r.Width)) { continue }
+    if ($r.Width -le 180 -or $r.Height -le 12 -or $r.X -le 250) { continue }
+    $nm = ([string]$el.Current.Name).ToLower()
+    if ($nm.Contains('消息输入框') -or $nm.Contains('message') -or $nm.Contains('prompt') -or $nm.Contains('ask') -or $nm.Contains('输入')) {
+        $prio1 = $el
+        break
+    }
+    if ($r.Width -gt 200 -and $r.Y -gt $prio2Y) {
+        $prio2 = $el
+        $prio2Y = $r.Y
+    }
 }
-if ($null -ne $best) { try { $best.SetFocus() } catch {} }
-[PSCustomObject]@{ ok = ($null -ne $best) } | ConvertTo-Json -Compress
+$best = if ($null -ne $prio1) { $prio1 } else { $prio2 }
+if ($null -eq $best) {
+    [PSCustomObject]@{ found = $false } | ConvertTo-Json -Compress
+    exit 0
+}
+$br = $best.Current.BoundingRectangle
+[PSCustomObject]@{
+    found = $true
+    cx = [int]($br.X + $br.Width / 2)
+    cy = [int]($br.Y + $br.Height / 2)
+    rect = @([int]$br.X, [int]$br.Y, [int]$br.Width, [int]$br.Height)
+    name = [string]$best.Current.Name
+    control_type = ($best.Current.ControlType.ProgrammaticName -replace '^ControlType\.', '')
+} | ConvertTo-Json -Compress
 "#;
-        let _ = run_ps_json(ps, &req.to_string());
-        Ok(())
+        let val = run_ps_json(ps, &req.to_string()).ok()?;
+        if val.get("found").and_then(|v| v.as_bool()) != Some(true) {
+            return None;
+        }
+        let cx = val.get("cx").and_then(|v| v.as_i64())? as i32;
+        let cy = val.get("cy").and_then(|v| v.as_i64())? as i32;
+        let rect: [i32; 4] = val
+            .get("rect")
+            .and_then(|r| serde_json::from_value(r.clone()).ok())?;
+        Some((cx, cy, rect))
+    }
+
+    /// Locate Antigravity 2.0's real composer (`ComboBox` named `消息输入框` or bottom-most wide `Edit`/`ComboBox`),
+    /// call UIA `SetFocus`, AND perform a fast atomic Preserve-Cursor click so Chromium/Lexical gets real keyboard focus.
+    pub fn focus_antigravity_composer(hwnd: isize) -> Result<Option<(i32, i32, [i32; 4])>> {
+        wake_chromium_accessibility(hwnd);
+        let req = serde_json::json!({ "hwnd": hwnd });
+        let ps = r#"
+[Console]::InputEncoding = [System.Text.Encoding]::UTF8
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$cfg = ([Console]::In.ReadToEnd()) | ConvertFrom-Json
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+$root = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr][int64]$cfg.hwnd)
+$all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+$prio1 = $null
+$prio2 = $null
+$prio2Y = -1
+foreach ($el in $all) {
+    $ct = $el.Current.ControlType.ProgrammaticName -replace '^ControlType\.', ''
+    if ($ct -notin @('ComboBox','Edit')) { continue }
+    $r = $el.Current.BoundingRectangle
+    if ([double]::IsInfinity($r.Width) -or [double]::IsNaN($r.Width)) { continue }
+    if ($r.Width -le 180 -or $r.Height -le 12 -or $r.X -le 250) { continue }
+    $nm = ([string]$el.Current.Name).ToLower()
+    if ($nm.Contains('消息输入框') -or $nm.Contains('message') -or $nm.Contains('prompt') -or $nm.Contains('ask') -or $nm.Contains('输入')) {
+        $prio1 = $el
+        break
+    }
+    if ($r.Width -gt 200 -and $r.Y -gt $prio2Y) {
+        $prio2 = $el
+        $prio2Y = $r.Y
+    }
+}
+$best = if ($null -ne $prio1) { $prio1 } else { $prio2 }
+if ($null -eq $best) {
+    [PSCustomObject]@{ found = $false } | ConvertTo-Json -Compress
+    exit 0
+}
+try { $best.SetFocus() } catch {}
+$br = $best.Current.BoundingRectangle
+[PSCustomObject]@{
+    found = $true
+    cx = [int]($br.X + $br.Width / 2)
+    cy = [int]($br.Y + $br.Height / 2)
+    rect = @([int]$br.X, [int]$br.Y, [int]$br.Width, [int]$br.Height)
+    name = [string]$best.Current.Name
+    control_type = ($best.Current.ControlType.ProgrammaticName -replace '^ControlType\.', '')
+} | ConvertTo-Json -Compress
+"#;
+        let val = run_ps_json(ps, &req.to_string())?;
+        if val.get("found").and_then(|v| v.as_bool()) != Some(true) {
+            return Ok(None);
+        }
+        let cx = val.get("cx").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+        let cy = val.get("cy").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+        let rect: [i32; 4] = val
+            .get("rect")
+            .and_then(|r| serde_json::from_value(r.clone()).ok())
+            .unwrap_or([cx, cy, 0, 0]);
+        if cx > 0 && cy > 0 {
+            let _ = virtual_click_coords(Some(hwnd), cx, cy, "left", 1, "snapback");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        Ok(Some((cx, cy, rect)))
+    }
+
+    pub fn open_antigravity_project_chat(
+        hwnd: isize,
+        project_id: Option<&str>,
+        project_name: &str,
+        open_new_chat: bool,
+    ) -> Result<CuActionResult> {
+        wake_chromium_accessibility(hwnd);
+        let req = serde_json::json!({
+            "hwnd": hwnd,
+            "project_id": project_id.unwrap_or(""),
+            "project_name": project_name,
+            "open_new_chat": open_new_chat,
+        });
+        let ps = r#"
+[Console]::InputEncoding = [System.Text.Encoding]::UTF8
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$cfg = ([Console]::In.ReadToEnd()) | ConvertFrom-Json
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+$root = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr][int64]$cfg.hwnd)
+$all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+$pidQ = ([string]$cfg.project_id).Trim().ToLower()
+$pName = ([string]$cfg.project_name).Trim().ToLower()
+
+# Priority 1: Hyperlink with ValuePattern href containing ?project=<project_id>
+if ($pidQ.Length -gt 0) {
+    foreach ($el in $all) {
+        $ct = $el.Current.ControlType.ProgrammaticName -replace '^ControlType\.', ''
+        if ($ct -ne 'Hyperlink') { continue }
+        $href = ''
+        try {
+            $vp = $el.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+            $href = ([string]$vp.Current.Value).ToLower()
+        } catch {}
+        if ($href.Contains("project=$pidQ")) {
+            try {
+                $ip = $el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+                $ip.Invoke()
+                [PSCustomObject]@{ ok = $true; method = 'uia_project_href'; detail = '已直达项目新建对话' } | ConvertTo-Json -Compress
+                exit 0
+            } catch {}
+        }
+    }
+}
+
+# Priority 2: Sidebar Button matching project_name -> Hyperlink on same row matching new chat
+$rowY = -1
+if ($pName.Length -gt 0) {
+    foreach ($el in $all) {
+        $ct = $el.Current.ControlType.ProgrammaticName -replace '^ControlType\.', ''
+        if ($ct -ne 'Button') { continue }
+        $r = $el.Current.BoundingRectangle
+        if ($r.X -ge 550) { continue }
+        $nm = ([string]$el.Current.Name).ToLower()
+        if ($nm.Contains($pName)) {
+            $rowY = [int]$r.Y
+            break
+        }
+    }
+}
+if ($rowY -ge 0) {
+    foreach ($el in $all) {
+        $ct = $el.Current.ControlType.ProgrammaticName -replace '^ControlType\.', ''
+        if ($ct -ne 'Hyperlink') { continue }
+        $r = $el.Current.BoundingRectangle
+        if ($r.X -ge 550) { continue }
+        if ([Math]::Abs([int]$r.Y - $rowY) -lt 36) {
+            $nm = ([string]$el.Current.Name).ToLower()
+            if ($nm.Contains('新建对话') -or $nm.Contains('new conversation') -or $nm.Contains('new chat')) {
+                try {
+                    $ip = $el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+                    $ip.Invoke()
+                    [PSCustomObject]@{ ok = $true; method = 'uia_project_row_new_chat'; detail = '已在项目行打开新建对话' } | ConvertTo-Json -Compress
+                    exit 0
+                } catch {}
+            }
+        }
+    }
+}
+
+# Priority 3: Top-left New Chat hyperlink
+if ($cfg.open_new_chat) {
+    foreach ($el in $all) {
+        $ct = $el.Current.ControlType.ProgrammaticName -replace '^ControlType\.', ''
+        if ($ct -ne 'Hyperlink') { continue }
+        $r = $el.Current.BoundingRectangle
+        if ($r.X -lt 520 -and $r.Y -lt 220) {
+            $nm = ([string]$el.Current.Name).ToLower()
+            if ($nm.Contains('新建对话') -or $nm.Contains('new conversation') -or $nm.Contains('new chat')) {
+                try {
+                    $ip = $el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+                    $ip.Invoke()
+                    [PSCustomObject]@{ ok = $true; method = 'uia_new_chat'; detail = '已打开新建对话' } | ConvertTo-Json -Compress
+                    exit 0
+                } catch {}
+            }
+        }
+    }
+}
+
+[PSCustomObject]@{ ok = $false; method = 'none'; detail = '未找到匹配的项目新建对话入口' } | ConvertTo-Json -Compress
+"#;
+        let val = run_ps_json(ps, &req.to_string())?;
+        Ok(CuActionResult {
+            ok: val.get("ok").and_then(|v| v.as_bool()).unwrap_or(false),
+            method: val
+                .get("method")
+                .and_then(|v| v.as_str())
+                .unwrap_or("none")
+                .to_string(),
+            detail: val
+                .get("detail")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+            target_rect: None,
+        })
+    }
+
+    pub fn click_antigravity_send_or_enter(hwnd: isize, composer_y: i32) -> Result<CuActionResult> {
+        let req = serde_json::json!({ "hwnd": hwnd, "composer_y": composer_y });
+        let ps = r#"
+[Console]::InputEncoding = [System.Text.Encoding]::UTF8
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$cfg = ([Console]::In.ReadToEnd()) | ConvertFrom-Json
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+$root = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr][int64]$cfg.hwnd)
+$all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+$minY = [int]$cfg.composer_y - 60
+foreach ($el in $all) {
+    $ct = $el.Current.ControlType.ProgrammaticName -replace '^ControlType\.', ''
+    if ($ct -ne 'Button') { continue }
+    if (-not $el.Current.IsEnabled) { continue }
+    $r = $el.Current.BoundingRectangle
+    if ($r.X -le 400 -or $r.Y -lt $minY) { continue }
+    $nm = ([string]$el.Current.Name).ToLower()
+    if ($nm.Contains('语音') -or $nm.Contains('voice') -or $nm.Contains('取消') -or $nm.Contains('cancel') -or $nm.Contains('停止') -or $nm.Contains('stop')) { continue }
+    if ($nm.Contains('发送') -or $nm.Contains('send') -or $nm.Contains('提交') -or $nm.Contains('submit')) {
+        try {
+            $ip = $el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+            $ip.Invoke()
+            [PSCustomObject]@{ ok = $true; method = 'uia_send_invoke'; detail = '已点击发送按钮' } | ConvertTo-Json -Compress
+            exit 0
+        } catch {}
+    }
+}
+[PSCustomObject]@{ ok = $false; method = 'none' } | ConvertTo-Json -Compress
+"#;
+        if let Ok(val) = run_ps_json(ps, &req.to_string()) {
+            if val.get("ok").and_then(|v| v.as_bool()) == Some(true) {
+                return Ok(CuActionResult {
+                    ok: true,
+                    method: "uia_send_invoke".into(),
+                    detail: "已点击 Antigravity 发送按钮".into(),
+                    target_rect: None,
+                });
+            }
+        }
+        send_hotkey(Some(hwnd), &["enter".to_string()])
     }
 
     fn make_lparam(x: i32, y: i32) -> LPARAM {
