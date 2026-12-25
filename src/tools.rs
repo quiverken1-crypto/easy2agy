@@ -1010,8 +1010,8 @@ pub fn list_directory_contents(dir: &Path, show_hidden: bool) -> DirectoryListin
                     .to_ascii_lowercase()
             };
             let display_name = match name {
-                ".user_uploaded" => "用户上传的附件 (.user_uploaded)".to_string(),
-                "scratch" => "临时产出文件 (scratch)".to_string(),
+                ".user_uploaded" => "上传的附件".to_string(),
+                "scratch" => "临时产出文件".to_string(),
                 _ => name.to_string(),
             };
             let info = DirectoryEntryInfo {

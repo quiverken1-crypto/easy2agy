@@ -1108,7 +1108,7 @@ pub fn parse_agy_plan_json(
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| {
             format!(
-                "已由独立 AGY 智能分析完成：将 {} 个桌面项目归类到 {} 个文件夹，保留 {} 项在桌面。",
+                "已为您生成桌面整理方案：将 {} 项归类到 {} 个文件夹，保留 {} 项在桌面。",
                 move_total,
                 folders.len(),
                 kept_items.len()
@@ -1229,8 +1229,7 @@ pub fn build_local_fallback_plan(
         )
     } else {
         format!(
-            "已扫描 {} 个桌面项目：建议归类 {} 项到 {} 个文件夹，保留 {} 项在桌面。",
-            scanned.len(),
+            "已为您生成桌面整理方案：将 {} 项归类到 {} 个文件夹，保留 {} 项在桌面。",
             move_total,
             folders.len(),
             kept_items.len()

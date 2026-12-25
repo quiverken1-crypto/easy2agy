@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="icon" href="data:,">
 <title>安装 Antigravity AI 助手</title>
 <style>
 :root, [data-theme="dark"] {
@@ -70,6 +71,7 @@ body {
 .theme-pill {
   padding: 5px 11px; border-radius: 999px; border: 1px solid var(--border);
   background: var(--card); color: var(--fg-2); font-size: 12px; cursor: pointer;
+  white-space: nowrap; flex-shrink: 0;
 }
 .wrap { width: 100%; max-width: 540px; }
 .header { text-align: center; margin-bottom: 20px; }
@@ -89,6 +91,7 @@ body {
 .drive-chip {
   padding: 6px 11px; border-radius: 999px; border: 1px solid var(--border);
   background: var(--card-2); color: var(--fg-2); font-size: 12px; cursor: pointer; transition: all .14s;
+  white-space: nowrap; flex-shrink: 0;
 }
 .drive-chip:hover { color: var(--fg); border-color: var(--border-strong); }
 .drive-chip.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
@@ -103,6 +106,7 @@ body {
 .btn {
   padding: 9.5px 14px; border-radius: 11px; border: 1px solid var(--border-strong);
   background: var(--card-2); color: var(--fg); font-size: 13px; font-weight: 550; cursor: pointer;
+  white-space: nowrap; flex-shrink: 0;
 }
 .btn:hover { border-color: var(--accent); }
 .btn-primary {
@@ -147,6 +151,7 @@ body {
 .badge {
   font-size: 11.5px; padding: 4px 10px; border-radius: 999px;
   border: 1px solid var(--border); background: var(--card-2); color: var(--fg-2);
+  white-space: nowrap; flex-shrink: 0;
 }
 .badge.ok { color: var(--ok); border-color: rgba(52,211,153,0.28); background: var(--ok-soft); }
 
@@ -182,7 +187,7 @@ body {
       <path d="M5.4 25.4 C4.5 24.4 5.0 22.3 6.2 19.6 L11.5 8.9 C13.2 5.4 18.8 5.4 20.5 8.9 L25.8 19.6 C27.0 22.3 27.5 24.4 26.6 25.4 C25.6 26.5 23.4 25.9 21.8 23.9 L19.1 20.2 C17.5 18.0 14.5 18.0 12.9 20.2 L10.2 23.9 C8.6 25.9 6.4 26.5 5.4 25.4 Z" fill="url(#ag-su-2)"/>
     </svg>
     <div class="title" id="setupTitle">安装 Antigravity AI 助手</div>
-    <div class="sub" id="setupSub">选好存放位置，一键自动装好加速内核、规则分流与 Google Antigravity</div>
+    <div class="sub" id="setupSub">选好安装位置，一键自动装好，打开就能直接用</div>
   </div>
 
   <!-- Step 1: Pick folder -->
@@ -311,9 +316,9 @@ async function bootstrap() {
 
     const badges = [];
     if (d.has_preset) badges.push('<span class="badge ok">已内置家人专属订阅</span>');
-    if (d.has_embedded_mihomo) badges.push('<span class="badge ok">已内嵌离线加速内核</span>');
+    if (d.has_embedded_mihomo) badges.push('<span class="badge ok">内置离线加速 · 安装更稳</span>');
     if (d.existing_install_dir) badges.push('<span class="badge ok">检测到旧版 · 覆盖升级保留配置</span>');
-    badges.push('<span class="badge">自动隔离目录 · 安全可卸载</span>');
+    badges.push('<span class="badge">独立文件夹 · 卸载不误删</span>');
     document.getElementById('capBadges').innerHTML = badges.join('');
 
     const list = document.getElementById('driveList');

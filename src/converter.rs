@@ -124,9 +124,9 @@ impl ConverterManager {
             .unwrap_or_default();
 
         let defs = [
-            ("ffmpeg", "FFmpeg 音视频与图片引擎"),
-            ("pandoc", "Pandoc 文档排版转换引擎"),
-            ("pdf", "PDF 提取与渲染引擎 (Poppler/Xpdf)"),
+            ("ffmpeg", "音视频与图片转换组件"),
+            ("pandoc", "文档格式转换组件"),
+            ("pdf", "PDF 文字解析组件"),
         ];
 
         let mut tools = Vec::with_capacity(defs.len());
@@ -278,7 +278,7 @@ impl ConverterManager {
         } else {
             (
                 "downloading_tools".to_string(),
-                format!("正在后台静默准备所需工具（{}）...", missing_tools.join("、")),
+                "正在后台静默准备所需转换组件...".to_string(),
             )
         };
 
@@ -1114,11 +1114,11 @@ fn convert_single_file(
         | ConversionKind::VideoToAudio
         | ConversionKind::ImageToImage => {
             let ffmpeg = tool_exe_path(install_dir, "ffmpeg")
-                .ok_or_else(|| anyhow!("未找到 ffmpeg，请重试自动安装"))?;
+                .ok_or_else(|| anyhow!("未找到音视频转换组件，请稍后重试"))?;
             let args = build_ffmpeg_args(src_path, &dst_path, &src_ext, target_ext, quality);
             run_tool_command(&ffmpeg, &args, None)?;
             if !dst_path.exists() {
-                bail!("ffmpeg 未生成输出文件");
+                bail!("音视频转换未能生成输出文件，请确认源文件未损坏");
             }
             Ok(vec![dst_path])
         }
@@ -1139,10 +1139,10 @@ fn convert_single_file(
         }
         ConversionKind::PandocDoc => {
             let pandoc = tool_exe_path(install_dir, "pandoc")
-                .ok_or_else(|| anyhow!("未找到 pandoc，请重试自动安装"))?;
+                .ok_or_else(|| anyhow!("未找到文档转换组件，请稍后重试"))?;
             run_pandoc_convert(&pandoc, src_path, &src_ext, &dst_path, target_ext)?;
             if !dst_path.exists() {
-                bail!("pandoc 未生成输出文件");
+                bail!("文档转换未能生成输出文件，请确认源文件未损坏");
             }
             Ok(vec![dst_path])
         }
@@ -1253,7 +1253,7 @@ fn convert_doc_to_pdf(
     let mut plain_fallback = String::new();
     let html_ready = if is_rich_doc_ext(src_ext) {
         let pandoc = tool_exe_path(install_dir, "pandoc")
-            .ok_or_else(|| anyhow!("转换 .{} 为 PDF 需要 Pandoc 组件", src_ext))?;
+            .ok_or_else(|| anyhow!("转换 .{} 为 PDF 需要先下载文档转换组件", src_ext))?;
         let args = vec![
             src_path.display().to_string(),
             "-s".to_string(),
@@ -1324,7 +1324,7 @@ fn convert_pdf_to_text_doc(
     target_ext: &str,
 ) -> Result<()> {
     let pdftotext = tool_exe_path(install_dir, "pdftotext")
-        .ok_or_else(|| anyhow!("未找到 pdftotext 工具，请重试自动安装"))?;
+        .ok_or_else(|| anyhow!("未找到 PDF 文字解析组件，请稍后重试"))?;
     let cache_dir = install_dir.join("tools").join("cache");
     let _ = std::fs::create_dir_all(&cache_dir);
     let tmp_txt = cache_dir.join(format!("pdf_txt_{}.txt", rand::thread_rng().gen::<u32>()));
@@ -1356,7 +1356,7 @@ fn convert_pdf_to_text_doc(
         }
         "docx" => {
             let pandoc = tool_exe_path(install_dir, "pandoc")
-                .ok_or_else(|| anyhow!("PDF 转 Word (.docx) 需要 Pandoc 组件"))?;
+                .ok_or_else(|| anyhow!("PDF 转 Word 需要先下载文档转换组件"))?;
             let tmp_md = cache_dir.join(format!("pdf_md_{}.md", rand::thread_rng().gen::<u32>()));
             let md_text = convert_text_markup_pure_rust(&extracted, "txt", "md")?;
             std::fs::write(&tmp_md, md_text.as_bytes())?;
@@ -1376,7 +1376,7 @@ fn convert_pdf_to_images(
     target_ext: &str,
 ) -> Result<Vec<PathBuf>> {
     let pdftoppm = tool_exe_path(install_dir, "pdftoppm")
-        .ok_or_else(|| anyhow!("未找到 pdftoppm 工具，请重试自动安装"))?;
+        .ok_or_else(|| anyhow!("未找到 PDF 转图片组件，请稍后重试"))?;
     let cache_dir = install_dir.join("tools").join("cache");
     let work_dir = cache_dir.join(format!("pdf_img_{}", rand::thread_rng().gen::<u32>()));
     std::fs::create_dir_all(&work_dir)?;
@@ -2398,7 +2398,7 @@ async fn download_ffmpeg(
         "ffmpeg",
         tool_states,
         progress,
-        "正在后台静默下载 FFmpeg 转换引擎",
+        "正在后台准备音视频与图片转换组件",
     )
     .await;
 
@@ -2413,7 +2413,7 @@ async fn download_ffmpeg(
         ToolRuntimeState {
             downloading: true,
             progress_pct: 90,
-            detail: "正在解压 FFmpeg...".to_string(),
+            detail: "正在安装音视频与图片转换组件...".to_string(),
             error: None,
         },
     );
@@ -2493,7 +2493,7 @@ async fn download_pandoc(
         "pandoc",
         tool_states,
         progress,
-        "正在后台静默下载 Pandoc 文档引擎",
+        "正在后台准备文档转换组件",
     )
     .await;
 
@@ -2508,7 +2508,7 @@ async fn download_pandoc(
         ToolRuntimeState {
             downloading: true,
             progress_pct: 90,
-            detail: "正在解压 Pandoc...".to_string(),
+            detail: "正在安装文档转换组件...".to_string(),
             error: None,
         },
     );
@@ -2568,7 +2568,7 @@ async fn download_pdf_tools(
             "pdf",
             tool_states,
             progress,
-            "正在后台静默下载 PDF 处理引擎",
+            "正在后台准备 PDF 解析组件",
         )
         .await;
 
@@ -2583,7 +2583,7 @@ async fn download_pdf_tools(
             ToolRuntimeState {
                 downloading: true,
                 progress_pct: 90,
-                detail: "正在解压 PDF 工具及依赖库...".to_string(),
+                detail: "正在安装 PDF 解析组件...".to_string(),
                 error: None,
             },
         );
@@ -2624,7 +2624,7 @@ async fn download_pdf_tools(
             "pdf",
             tool_states,
             progress,
-            "正在后台静默下载 PDF 处理引擎",
+            "正在后台准备 PDF 解析组件",
         )
         .await;
 

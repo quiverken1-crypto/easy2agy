@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="icon" href="data:,">
 <title>安全卸载 Antigravity AI 助手</title>
 <style>
 :root, [data-theme="dark"] {
@@ -48,6 +49,7 @@ body {
   display: inline-block; font-size: 11.5px; font-weight: 600;
   padding: 3px 9px; border-radius: 999px; margin-bottom: 10px;
   background: var(--ok-soft); color: var(--ok);
+  white-space: nowrap;
 }
 .warn-box {
   padding: 10px 12px; border-radius: 10px; margin-bottom: 12px;
@@ -67,6 +69,7 @@ ul.items li { margin-bottom: 4px; }
   flex: 1; padding: 10.5px 14px; border-radius: 11px;
   border: 1px solid var(--border-strong); background: var(--card-2);
   color: var(--fg); font-size: 13.5px; font-weight: 600; cursor: pointer;
+  white-space: nowrap;
 }
 .btn-danger { background: var(--err); color: #fff; border-color: transparent; }
 .btn-danger:disabled { opacity: 0.55; cursor: not-allowed; }
@@ -87,7 +90,7 @@ ul.items li { margin-bottom: 4px; }
     </svg>
     <div>
       <div class="title">安全卸载 Antigravity AI 助手</div>
-      <div class="sub">严格白名单清理，自动恢复正常网络，绝不误删个人文件</div>
+      <div class="sub">只清理本助手程序并自动恢复正常网络，绝不误删您的个人文件</div>
     </div>
   </div>
 
@@ -148,8 +151,8 @@ async function loadPlan() {
     const p = await api('/api/uninstall/plan');
     document.getElementById('installDirText').textContent = p.install_dir;
     document.getElementById('verifyBadge').textContent = p.is_verified_managed_dir
-      ? '已校验专属隔离目录（三重防误删保护已启用）'
-      : '安全白名单模式（仅移除本助手已知文件）';
+      ? '已确认专属安装目录 · 您的个人文件受保护'
+      : '安全模式 · 仅移除本助手程序文件';
     document.getElementById('removeList').innerHTML = (p.will_remove_items || []).map(x => `<li>${x}</li>`).join('');
     if (p.workspace_exists) {
       document.getElementById('wsNote').textContent = `当前工作区含 ${p.workspace_file_count} 项文件，默认保留不删除`;

@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="icon" href="data:,">
 <title>Antigravity</title>
 <style>
 :root, [data-theme="dark"] {
@@ -192,7 +193,7 @@ button { font-family: inherit; }
 .view.home-center.active { display: flex; flex-direction: column; align-items: center; justify-content: center; }
 
 /* ===== VIEW 1: 开始 (Focused Hero) ===== */
-.home-focus { width: 100%; max-width: 540px; display: flex; flex-direction: column; align-items: center; }
+.home-focus { width: 100%; max-width: 560px; display: flex; flex-direction: column; align-items: center; }
 .hero-logo { width: 54px; height: 54px; margin-bottom: 12px; filter: drop-shadow(0 10px 26px rgba(49,134,255,0.3)); }
 .hero-title { font-size: 1.82rem; font-weight: 680; letter-spacing: -0.03em; white-space: nowrap; }
 .hero-status { margin-top: 7px; font-size: 0.82rem; color: var(--fg-2); display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
@@ -227,19 +228,24 @@ button { font-family: inherit; }
 }
 .drop-line:hover { background: var(--surface-hover); color: var(--fg); }
 
-.companion-row { width: 100%; margin-top: 12px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+@media (max-width: 840px) {
+  .canvas { padding: 22px 20px 72px; }
+}
+.companion-row { width: 100%; margin-top: 12px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 0.92fr) minmax(0, 1.18fr); gap: 10px; }
 .comp-btn {
-  display: flex; align-items: center; justify-content: space-between; gap: 6px;
-  padding: 12px 12px; border-radius: 15px; background: var(--surface);
+  display: flex; align-items: center; justify-content: space-between; gap: 5px;
+  padding: 11px 10px; border-radius: 15px; background: var(--surface);
   border: 1px solid var(--border); color: var(--fg); cursor: pointer; min-width: 0;
   white-space: nowrap; transition: all .14s;
 }
+[data-scale="large"] .comp-btn { padding: 10px 8px; gap: 4px; }
 .comp-btn:hover { background: var(--surface-2); border-color: var(--border-strong); transform: translateY(-1px); }
 .comp-btn.live { border-color: rgba(76,142,255,0.42); }
-.comp-left { display: flex; align-items: center; gap: 7px; font-size: 0.86rem; font-weight: 600; white-space: nowrap; min-width: 0; overflow: hidden; }
+.comp-left { display: flex; align-items: center; gap: 6px; font-size: 0.85rem; font-weight: 600; white-space: nowrap; min-width: 0; overflow: hidden; }
+[data-scale="large"] .comp-left { font-size: 0.8rem; gap: 5px; }
 .comp-left span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .comp-tag {
-  font-size: 0.7rem; font-weight: 600; padding: 2.5px 7.5px; border-radius: 999px;
+  font-size: 0.69rem; font-weight: 600; padding: 2px 6.5px; border-radius: 999px;
   background: var(--pill); color: var(--fg-2); white-space: nowrap; flex-shrink: 0; line-height: 1.25;
 }
 .comp-tag.live { background: var(--ok-soft); color: var(--ok); }
@@ -585,7 +591,18 @@ button { font-family: inherit; }
   background: var(--pill); color: var(--fg-2); white-space: nowrap; flex-shrink: 0;
 }
 .loc-item.active .loc-badge { background: rgba(76,142,255,0.2); color: var(--accent); }
-.loc-path { font-size: 0.7rem; color: var(--fg-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: ui-monospace, Consolas, monospace; }
+.desk-folder-card > summary {
+  list-style: none; cursor: pointer; user-select: none;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 9px 12px; background: var(--surface-2); font-size: 0.8rem; font-weight: 600; color: var(--fg-2);
+}
+.desk-folder-card > summary::-webkit-details-marker { display: none; }
+.desk-folder-card > summary:hover { color: var(--fg); }
+.desk-folder-sub {
+  font-size: 0.71rem; color: var(--fg-3); margin-top: 2px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.loc-path { font-size: 0.7rem; color: var(--fg-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .loc-meta { font-size: 0.7rem; color: var(--fg-2); display: flex; justify-content: space-between; gap: 6px; white-space: nowrap; }
 
 .doc-path-text {
@@ -880,9 +897,9 @@ button { font-family: inherit; }
 .hp-msg.ai { background: var(--surface); border: 1px solid var(--border); align-self: flex-start; }
 .hp-msg.me { background: var(--accent-soft); border: 1px solid rgba(76,142,255,0.28); align-self: flex-end; }
 .hp-trace {
-  font-family: ui-monospace, Consolas, monospace; font-size: 10.5px; line-height: 1.38; color: var(--accent);
-  background: var(--accent-soft); border: 1px solid rgba(76,142,255,0.22);
-  padding: 4.5px 8.5px; border-radius: 7px; align-self: flex-start;
+  font-family: inherit; font-size: 0.72rem; font-weight: 560; line-height: 1.3; color: var(--ok);
+  background: var(--ok-soft); border: 1px solid rgba(52,211,153,0.28);
+  padding: 3.5px 9px; border-radius: 999px; align-self: flex-start;
   max-width: 96%; word-break: break-word; flex-shrink: 0;
 }
 .hp-quick {
@@ -1028,7 +1045,7 @@ button { font-family: inherit; }
       <h1 class="hero-title">Antigravity</h1>
       <div class="hero-status">
         <span class="dot off" id="homeDot"></span>
-        <span id="homeStatusText">正在准备高速线路...</span>
+        <span id="homeStatusText">正在连接高速线路...</span>
       </div>
 
       <div class="hero-card">
@@ -1040,7 +1057,7 @@ button { font-family: inherit; }
         </div>
         <div class="drop-line" id="homeDropLine" onclick="openUploadModal('workspace_upload')">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-          <span>拖入文件，或点击打开上传窗</span>
+          <span>拖入文件直接处理，或点击选择文件</span>
         </div>
       </div>
 
@@ -1066,8 +1083,23 @@ button { font-family: inherit; }
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
             <span>NotebookLM</span>
           </span>
-          <span class="comp-tag" id="compNlmTag">+ 多开</span>
+          <span class="comp-tag" id="compNlmTag">多开</span>
         </button>
+      </div>
+
+      <!-- Quiet First-Run Google Sign-In Hint (Auto-hides once signed in) -->
+      <div class="inline-banner info" id="loginHintBanner">
+        <div class="banner-left">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/></svg>
+          <div style="min-width:0;">
+            <div class="banner-title">先登录一次 Google 账号，全部功能开箱即用</div>
+            <div class="banner-sub">登录一次后，Gemini、谷歌翻译和 NotebookLM 会自动同步登录</div>
+          </div>
+        </div>
+        <div class="banner-acts">
+          <button class="btn btn-p btn-sm" onclick="openAccountLogin()">立即登录</button>
+          <button class="btn btn-sm" onclick="dismissLoginHint()">稍后</button>
+        </div>
       </div>
 
       <!-- Quiet Inline AGY Quota Alert -->
@@ -1130,11 +1162,11 @@ button { font-family: inherit; }
     </div>
 
     <div class="browser-quick-bar">
-      <span class="browser-quick-label">+ 浏览器（共用 Google 登录）</span>
+      <span class="browser-quick-label">快捷网页</span>
       <button class="chip" onclick="openSharedBrowser('https://www.youtube.com', 'YouTube')">YouTube</button>
       <button class="chip" onclick="openSharedBrowser('https://www.google.com', 'Google 搜索')">Google 搜索</button>
-      <input class="browser-url-input" id="browserUrlInput" placeholder="输入网址 https://... 在共享窗体中打开" onkeydown="if(event.key==='Enter') openMonitorBrowserUrl()">
-      <button class="btn btn-sm" onclick="openMonitorBrowserUrl()">打开网址</button>
+      <input class="browser-url-input" id="browserUrlInput" placeholder="输入网址直接打开（共用 Google 登录）" onkeydown="if(event.key==='Enter') openMonitorBrowserUrl()">
+      <button class="btn btn-sm" onclick="openMonitorBrowserUrl()">打开</button>
     </div>
 
     <div class="square-grid" id="squareGrid"></div>
@@ -1176,11 +1208,13 @@ button { font-family: inherit; }
             <span class="doc-path-text" id="docCurPath" title="">选择左侧目录查看内部资料</span>
             <div style="display:flex;gap:5px;flex-shrink:0;">
               <button class="btn btn-sm hidden" id="btnDocUp" onclick="docGoUp()">上一级</button>
-              <button class="btn btn-sm" id="btnDocCopy" onclick="docCopyCurrentPath()">复制路径</button>
-              <button class="btn btn-p btn-sm" id="btnDocOpenExp" onclick="docRevealCurrent()">打开位置</button>
+              <button class="btn btn-sm" id="btnDocCopy" title="复制路径" aria-label="复制路径" onclick="docCopyCurrentPath()" style="padding:5px 7px;">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              </button>
+              <button class="btn btn-p btn-sm" id="btnDocOpenExp" onclick="docRevealCurrent()">在电脑中打开</button>
             </div>
           </div>
-          <div class="doc-hint-bar">双击左侧目录或右侧任意文件，直接打开对应系统资源管理器位置</div>
+          <div class="doc-hint-bar">单击文件夹进入查看 · 双击任意目录或文件在电脑中打开位置</div>
           <div class="doc-list" id="docEntryList"></div>
         </div>
       </div>
@@ -1193,50 +1227,44 @@ button { font-family: inherit; }
     <div id="toolHomeWrap">
       <div class="sec-head">
         <div class="sec-title">小工具</div>
-        <button class="btn btn-sm" onclick="openOutputSettings()">默认保存位置</button>
+        <button class="btn btn-sm" onclick="openOutputSettings()">保存位置</button>
       </div>
       <div class="tool-grid">
-        <button class="tool-tile featured" onclick="switchView('docs')">
-          <div class="tool-ico">
-            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="16" x2="13" y2="16"/></svg>
-          </div>
-          <div style="width:100%;"><div class="tool-name">会话与文档</div><div class="tool-cap">项目与会话目录 · 双击直达</div></div>
-        </button>
         <button class="tool-tile" onclick="openOrganizeModal('desktop')">
           <div class="tool-ico">
             <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
           </div>
-          <div style="width:100%;"><div class="tool-name">整理桌面</div><div class="tool-cap">AGY 智能归类 · 备份与还原</div></div>
+          <div style="width:100%;"><div class="tool-name">整理桌面</div><div class="tool-cap">智能归类 · 备份随时可还原</div></div>
         </button>
         <button class="tool-tile" onclick="openUploadModal('doc_summary')">
           <div class="tool-ico">
             <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
           </div>
-          <div style="width:100%;"><div class="tool-name">文档总结</div><div class="tool-cap">静默提炼要点并保存 Markdown</div></div>
+          <div style="width:100%;"><div class="tool-name">文档总结</div><div class="tool-cap">拖入文档 · 自动提炼重点</div></div>
         </button>
         <button class="tool-tile" onclick="openConverterModal()">
           <div class="tool-ico">
             <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
           </div>
-          <div style="width:100%;"><div class="tool-name">格式转换</div><div class="tool-cap">音视频图片文档 · 本地无广告</div></div>
+          <div style="width:100%;"><div class="tool-name">格式转换</div><div class="tool-cap">音视频图片文档 · 本地转换</div></div>
         </button>
         <button class="tool-tile" onclick="openUploadModal('study_notebook')">
           <div class="tool-ico">
             <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
           </div>
-          <div style="width:100%;"><div class="tool-name">建学习笔记本</div><div class="tool-cap">上传资料开 NotebookLM</div></div>
+          <div style="width:100%;"><div class="tool-name">建学习笔记本</div><div class="tool-cap">上传资料 · 打开 NotebookLM</div></div>
         </button>
         <button class="tool-tile" onclick="openTranslateWing(true)">
           <div class="tool-ico">
             <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8l6 6"/><path d="M4 14l6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="M22 22l-5-10-5 10"/><path d="M14 18h6"/></svg>
           </div>
-          <div style="width:100%;"><div class="tool-name">谷歌翻译</div><div class="tool-cap">主窗贴靠 · 一体化翻译</div></div>
+          <div style="width:100%;"><div class="tool-name">谷歌翻译</div><div class="tool-cap">主窗贴靠 · 随时对照翻译</div></div>
         </button>
         <button class="tool-tile" onclick="openSharedBrowser('https://www.youtube.com', 'YouTube')">
           <div class="tool-ico">
             <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polygon points="10 8 16 12 10 16 10 8" fill="currentColor" stroke="none"/></svg>
           </div>
-          <div style="width:100%;"><div class="tool-name">YouTube</div><div class="tool-cap">共享 Google 登录 · 外网视频</div></div>
+          <div style="width:100%;"><div class="tool-name">YouTube</div><div class="tool-cap">共享登录 · 直接看外网视频</div></div>
         </button>
       </div>
       <div class="inline-fb" id="toolFb" style="margin-top:16px;"></div>
@@ -1254,7 +1282,7 @@ button { font-family: inherit; }
         </div>
       </div>
       <div style="display:flex;gap:8px;">
-        <button class="btn" onclick="restoreAutoRoute()">恢复自动优选</button>
+        <button class="btn" id="btnAutoRoute" onclick="restoreAutoRoute()">已自动优选</button>
         <button class="btn btn-p" id="btnSpeedTest" onclick="testAllNodes()">一键测速</button>
       </div>
     </div>
@@ -1299,7 +1327,7 @@ button { font-family: inherit; }
       <div class="sec-head" style="margin-bottom:2px;">
         <div style="display:flex;align-items:center;gap:8px;">
           <span class="sec-title">设置</span>
-          <span class="nav-count" id="verTag">v3.0.0-beta.9</span>
+          <span class="nav-count" id="verTag"></span>
         </div>
         <button class="btn" onclick="toggleMaint(false)">返回</button>
       </div>
@@ -1345,46 +1373,12 @@ button { font-family: inherit; }
         </div>
         <div class="set-row">
           <div class="set-row-info">
-            <div class="set-row-title">家庭工作区</div>
-            <div class="set-row-sub">拖入助手的文档与待处理文件</div>
-          </div>
-          <button class="btn btn-sm" onclick="openFolder('workspace')">打开目录</button>
-        </div>
-      </div>
-
-      <!-- Group 2.5: Global Default Output Directories -->
-      <div class="set-card" id="outputConfigCard">
-        <div class="set-row">
-          <div class="set-row-info" style="flex:1;min-width:0;">
-            <div class="set-row-title">AGY 项目默认保存位置</div>
-            <div class="set-row-sub" id="outPathProjects" title="">读取中...</div>
+            <div class="set-row-title">我的文件与产出</div>
+            <div class="set-row-sub">拖入的资料、文档总结与格式转换结果都在这里</div>
           </div>
           <div class="set-row-acts">
-            <button class="btn btn-sm" onclick="openOutputKindDir('projects')">打开</button>
-            <button class="btn btn-sm" onclick="pickOutputKindDir('projects')">选择目录</button>
-            <button class="btn btn-sm" onclick="resetOutputKindDir('projects')">恢复默认</button>
-          </div>
-        </div>
-        <div class="set-row">
-          <div class="set-row-info" style="flex:1;min-width:0;">
-            <div class="set-row-title">文档总结默认保存位置</div>
-            <div class="set-row-sub" id="outPathSummaries" title="">读取中...</div>
-          </div>
-          <div class="set-row-acts">
-            <button class="btn btn-sm" onclick="openOutputKindDir('summaries')">打开</button>
-            <button class="btn btn-sm" onclick="pickOutputKindDir('summaries')">选择目录</button>
-            <button class="btn btn-sm" onclick="resetOutputKindDir('summaries')">恢复默认</button>
-          </div>
-        </div>
-        <div class="set-row">
-          <div class="set-row-info" style="flex:1;min-width:0;">
-            <div class="set-row-title">格式转换默认保存位置</div>
-            <div class="set-row-sub" id="outPathConverted" title="">读取中...</div>
-          </div>
-          <div class="set-row-acts">
-            <button class="btn btn-sm" onclick="openOutputKindDir('converted')">打开</button>
-            <button class="btn btn-sm" onclick="pickOutputKindDir('converted')">选择目录</button>
-            <button class="btn btn-sm" onclick="resetOutputKindDir('converted')">恢复默认</button>
+            <button class="btn btn-sm" onclick="openFolder('workspace')">工作区</button>
+            <button class="btn btn-sm" onclick="openFolder('outputs')">产出目录</button>
           </div>
         </div>
       </div>
@@ -1393,7 +1387,7 @@ button { font-family: inherit; }
       <div class="set-card">
         <div class="set-row">
           <div class="set-row-info">
-            <div class="set-row-title">异常修复与卸载</div>
+            <div class="set-row-title">遇到问题？一键体检与修复</div>
             <div class="set-row-sub">连不上或打不开时可一键体检修复</div>
           </div>
           <div class="set-row-acts">
@@ -1404,6 +1398,49 @@ button { font-family: inherit; }
         </div>
         <div class="diag-list hidden" id="diagList"></div>
       </div>
+
+      <!-- Collapsed Custom Output Folder Drawer -->
+      <details class="adv-details" id="outputConfigDetails" ontoggle="if(this.open) loadOutputConfig()">
+        <summary>
+          <span>自定义文件保存位置（默认分类存在本软件目录）</span>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="6 9 12 15 18 9"/></svg>
+        </summary>
+        <div class="adv-body" id="outputConfigCard" style="padding:0;">
+          <div class="set-row">
+            <div class="set-row-info" style="flex:1;min-width:0;">
+              <div class="set-row-title">AI 项目默认保存位置</div>
+              <div class="set-row-sub" id="outPathProjects" title="">读取中...</div>
+            </div>
+            <div class="set-row-acts">
+              <button class="btn btn-sm" onclick="openOutputKindDir('projects')">打开</button>
+              <button class="btn btn-sm" onclick="pickOutputKindDir('projects')">换目录</button>
+              <button class="btn btn-sm" onclick="resetOutputKindDir('projects')">恢复默认</button>
+            </div>
+          </div>
+          <div class="set-row">
+            <div class="set-row-info" style="flex:1;min-width:0;">
+              <div class="set-row-title">文档总结默认保存位置</div>
+              <div class="set-row-sub" id="outPathSummaries" title="">读取中...</div>
+            </div>
+            <div class="set-row-acts">
+              <button class="btn btn-sm" onclick="openOutputKindDir('summaries')">打开</button>
+              <button class="btn btn-sm" onclick="pickOutputKindDir('summaries')">换目录</button>
+              <button class="btn btn-sm" onclick="resetOutputKindDir('summaries')">恢复默认</button>
+            </div>
+          </div>
+          <div class="set-row">
+            <div class="set-row-info" style="flex:1;min-width:0;">
+              <div class="set-row-title">格式转换默认保存位置</div>
+              <div class="set-row-sub" id="outPathConverted" title="">读取中...</div>
+            </div>
+            <div class="set-row-acts">
+              <button class="btn btn-sm" onclick="openOutputKindDir('converted')">打开</button>
+              <button class="btn btn-sm" onclick="pickOutputKindDir('converted')">换目录</button>
+              <button class="btn btn-sm" onclick="resetOutputKindDir('converted')">恢复默认</button>
+            </div>
+          </div>
+        </div>
+      </details>
 
       <!-- Collapsed Maintainer Drawer (Zero visual burden for family) -->
       <details class="adv-details" id="advDetails" ontoggle="if(this.open) loadLogs()">
@@ -1491,9 +1528,9 @@ button { font-family: inherit; }
     <div class="tool-modal wide">
       <div class="tm-head">
         <div style="display:flex;align-items:center;gap:10px;min-width:0;">
-          <span class="tm-title" id="orgModalTitle">整理桌面 · AGY 智能预览</span>
+          <span class="tm-title" id="orgModalTitle">整理桌面</span>
           <div style="display:flex;gap:5px;flex-shrink:0;" id="orgSourceSwitch">
-            <button class="chip active" id="orgSrcDesktop" onclick="openOrganizeModal('desktop')">桌面 (AGY)</button>
+            <button class="chip active" id="orgSrcDesktop" onclick="openOrganizeModal('desktop')">桌面</button>
             <button class="chip" id="orgSrcDownloads" onclick="openOrganizeModal('downloads')">下载</button>
           </div>
         </div>
@@ -1541,8 +1578,8 @@ button { font-family: inherit; }
           <span style="font-size:0.74rem;color:var(--fg-2);white-space:nowrap;">保存位置：</span>
           <span class="conv-out-path" id="uploadOutDirText" title="">默认总结目录</span>
           <div style="display:flex;gap:5px;flex-shrink:0;">
-            <button class="btn btn-sm" onclick="pickSummaryOutDir()">选择目录</button>
-            <button class="btn btn-sm" onclick="resetSummaryOutDir()">恢复默认</button>
+            <button class="btn btn-sm" onclick="pickSummaryOutDir()">换目录</button>
+            <button class="btn btn-sm hidden" id="btnSummaryResetOut" onclick="resetSummaryOutDir()">恢复默认</button>
           </div>
         </div>
 
@@ -1557,6 +1594,7 @@ button { font-family: inherit; }
       <div class="tm-foot">
         <button class="btn btn-sm" onclick="closeUploadModal()">取消</button>
         <div style="display:flex;gap:7px;">
+          <button class="btn btn-sm hidden" id="btnUploadOpenFile" onclick="revealUploadFile()">定位文件</button>
           <button class="btn btn-sm hidden" id="btnUploadOpenStaged" onclick="revealUploadStaged()">打开目录</button>
           <button class="btn btn-p btn-sm" id="btnUploadSubmit" onclick="submitUploadModal()">开始处理</button>
         </div>
@@ -1575,9 +1613,9 @@ button { font-family: inherit; }
         <!-- Tool Readiness Bar -->
         <div class="conv-tools-bar">
           <div class="conv-tools-list" id="convToolStatusList">
-            <span class="conv-tool-pill">检测工具中...</span>
+            <span style="display:inline-flex;align-items:center;gap:6px;font-size:0.75rem;color:var(--fg-2);"><span class="dot off"></span><span>正在检查转换组件...</span></span>
           </div>
-          <button class="btn btn-sm" id="btnConvPrepare" onclick="prepareConverterTools()">准备转换工具</button>
+          <button class="btn btn-sm hidden" id="btnConvPrepare" onclick="prepareConverterTools()">提前下载组件</button>
         </div>
 
         <!-- Dropzone & Picker -->
@@ -1618,8 +1656,8 @@ button { font-family: inherit; }
           <span style="font-size:0.74rem;color:var(--fg-2);white-space:nowrap;">输出文件夹：</span>
           <span class="conv-out-path" id="convOutDirText" title="">默认转换目录</span>
           <div style="display:flex;gap:5px;flex-shrink:0;">
-            <button class="btn btn-sm" onclick="pickConverterOutputDir()">选择目录</button>
-            <button class="btn btn-sm" onclick="resetConverterOutputDir()">恢复默认</button>
+            <button class="btn btn-sm" onclick="pickConverterOutputDir()">换目录</button>
+            <button class="btn btn-sm hidden" id="btnConvResetOut" onclick="resetConverterOutputDir()">恢复默认</button>
           </div>
         </div>
 
@@ -1649,23 +1687,21 @@ button { font-family: inherit; }
         <div class="hp-title">
           <svg width="16" height="16" viewBox="0 0 32 32" fill="none"><path d="M5.4 25.4 C4.5 24.4 5.0 22.3 6.2 19.6 L11.5 8.9 C13.2 5.4 18.8 5.4 20.5 8.9 L25.8 19.6 C27.0 22.3 27.5 24.4 26.6 25.4 C25.6 26.5 23.4 25.9 21.8 23.9 L19.1 20.2 C17.5 18.0 14.5 18.0 12.9 20.2 L10.2 23.9 C8.6 25.9 6.4 26.5 5.4 25.4 Z" fill="url(#ag-g)"/></svg>
           <span>随身助手</span>
-          <span class="hp-pill" id="hpStatusPill">连接 AGY</span>
+          <span class="hp-pill" id="hpStatusPill">随时待命</span>
         </div>
         <button class="btn btn-sm" onclick="toggleHelpFloat(false)">收起</button>
       </div>
       <div class="hp-body" id="hpBody">
-        <div class="hp-msg ai">我是连接内部 Antigravity 的随身助手：直接说你的需求我来帮办；如果专门想问 Gemini，只要说「帮我问问 Gemini ...」就行。</div>
+        <div class="hp-msg ai">有什么需要帮忙的，直接打字或点左侧麦克风说就行。专门想问 Gemini 时说「问问 Gemini ...」。</div>
       </div>
       <div class="hp-quick">
-        <button class="hp-chip" onclick="sendHelpPreset('把我的文件导进一个新的学习笔记本')">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-          <span>导文件开笔记本</span>
-        </button>
-        <button class="hp-chip" onclick="sendHelpPreset('帮我问问 Gemini 今天适合做什么家常菜')">
+        <button class="hp-chip" onclick="sendHelpPreset('帮我整理桌面')">整理桌面</button>
+        <button class="hp-chip" onclick="sendHelpPreset('帮我打开格式转换')">格式转换</button>
+        <button class="hp-chip" onclick="sendHelpPreset('帮我换一条更快的线路')">换快线路</button>
+        <button class="hp-chip" onclick="prefillGeminiHelp()">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M12 2C12.8 7.5 16.5 11.2 22 12C16.5 12.8 12.8 16.5 12 22C11.2 16.5 7.5 12.8 2 12C7.5 11.2 11.2 7.5 12 2Z" fill="url(#gg)"/></svg>
           <span>问问 Gemini</span>
         </button>
-        <button class="hp-chip" onclick="sendHelpPreset('帮我换一条更快的线路')">换快线路</button>
       </div>
       <div class="hp-input-row">
         <button class="mic-btn" id="hpMic" title="语音输入" onclick="toggleHelpVoice()">
@@ -1861,7 +1897,7 @@ function inferCC(name) {
 
 function renderAll() {
   if (!st) return;
-  document.getElementById('verTag').textContent = 'v' + (st.app_version || '3.0.0-beta.9');
+  document.getElementById('verTag').textContent = st.app_version ? 'v' + st.app_version : '';
   if (st.app_title) document.getElementById('brandTitle').textContent = st.app_title.replace(/AI\s*助手/i, '').trim() || 'Antigravity';
 
   const m = st.mihomo || {};
@@ -1878,10 +1914,15 @@ function renderAll() {
     railDot.className = 'dot off';
     homeDot.className = 'dot off';
     document.getElementById('railNetText').textContent = '待连接';
-    document.getElementById('homeStatusText').textContent = '等待加速引擎启动或订阅配置';
+    document.getElementById('homeStatusText').textContent = '线路待连接 · 点左侧「线路」查看';
   }
 
   document.getElementById('routeNavBadge').textContent = st.auto_route_mode ? '自动' : '手动';
+  const btnAuto = document.getElementById('btnAutoRoute');
+  if (btnAuto) {
+    btnAuto.textContent = st.auto_route_mode ? '已自动优选' : '恢复自动优选';
+    btnAuto.disabled = !!st.auto_route_mode;
+  }
   document.getElementById('btnLaunchLabel').textContent = (st.antigravity && st.antigravity.installed) ? '打开 Antigravity' : '安装并打开 Antigravity';
 
   // Switches
@@ -1923,7 +1964,7 @@ function renderAll() {
 
   document.getElementById('compNlm').classList.toggle('live', nlmList.length > 0);
   const nTag = document.getElementById('compNlmTag');
-  nTag.textContent = nlmList.length > 0 ? `${nlmList.length} 窗` : '+ 多开';
+  nTag.textContent = nlmList.length > 0 ? `${nlmList.length} 窗` : '多开';
   nTag.className = 'comp-tag' + (nlmList.length > 0 ? ' live' : '');
 
   // Quota alert
@@ -1971,7 +2012,12 @@ function renderAll() {
   const hpPill = document.getElementById('hpStatusPill');
   if (hpPill) {
     const cliReady = !!(st.auth_status && st.auth_status.cli_installed && st.auth_status.signed_in);
-    hpPill.textContent = cliReady ? '内部 AGY 就绪' : '快捷直控';
+    hpPill.textContent = cliReady ? '随时待命' : '快捷直控';
+  }
+  const loginBanner = document.getElementById('loginHintBanner');
+  if (loginBanner) {
+    const signed = !!st.active_account_signed_in;
+    loginBanner.classList.toggle('show', !signed && !loginHintDismissed);
   }
   renderRemoteAuth(st.remote_login);
 
@@ -2067,7 +2113,7 @@ function renderNodes() {
           <span class="cc-pill">${cc}</span>
           <div style="text-align:left;min-width:0;">
             <div class="node-title-row"><span>${esc(n.name)}</span>${n.region_supported ? '' : '<span class="hk-tag">AI 受限</span>'}</div>
-            <div style="font-size:0.71rem;color:var(--fg-3);">${esc(n.node_type || 'Proxy')}</div>
+            <div style="font-size:0.71rem;color:var(--fg-3);">${isAct ? '当前使用中' : n.region_supported ? '支持 Google 与 AI' : '该地区不支持 Google AI'}</div>
           </div>
         </div>
         ${msHtml}
@@ -2226,6 +2272,12 @@ async function runTool(tool) {
     showFb(j.message || '已执行', 'toolFb');
     setTimeout(pollStatus, 300);
   } catch (e) { if (!e.message.includes('取消')) showFb(e.message, 'toolFb'); }
+}
+let loginHintDismissed = false;
+function dismissLoginHint() {
+  loginHintDismissed = true;
+  const el = document.getElementById('loginHintBanner');
+  if (el) el.classList.remove('show');
 }
 async function dismissQuota() {
   try {
@@ -2674,8 +2726,11 @@ function renderOutputConfig() {
 }
 function openOutputSettings() {
   toggleMaint(true);
+  const det = document.getElementById('outputConfigDetails');
+  if (det) det.open = true;
+  loadOutputConfig();
   setTimeout(() => {
-    const card = document.getElementById('outputConfigCard');
+    const card = document.getElementById('outputConfigDetails') || document.getElementById('outputConfigCard');
     if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }, 60);
 }
@@ -2740,6 +2795,18 @@ let deskOrgState = {
   busy: false
 };
 
+function deskKindLabel(kind) {
+  switch (kind) {
+    case 'app': return '软件';
+    case 'doc': return '文档';
+    case 'image': return '图片';
+    case 'media': return '影音';
+    case 'archive': return '压缩包';
+    case 'folder': return '文件夹';
+    default: return '文件';
+  }
+}
+
 function openOrganizeModal(source = 'desktop') {
   orgState.source = source || 'desktop';
   document.getElementById('orgModal').classList.add('open');
@@ -2747,7 +2814,7 @@ function openOrganizeModal(source = 'desktop') {
   document.getElementById('orgSrcDesktop').classList.toggle('active', orgState.source === 'desktop');
   document.getElementById('orgSrcDownloads').classList.toggle('active', orgState.source === 'downloads');
   if (orgState.source === 'desktop') {
-    document.getElementById('orgModalTitle').textContent = '整理桌面 · AGY 智能预览';
+    document.getElementById('orgModalTitle').textContent = '整理桌面';
     loadDesktopBackups();
     analyzeDesktop(true);
   } else {
@@ -2775,12 +2842,15 @@ async function analyzeDesktop(useAgy = true) {
   deskOrgState.iconPickerFolderId = null;
   const body = document.getElementById('orgModalBody');
   const foot = document.getElementById('orgModalFoot');
-  body.innerHTML = `<div style="padding:26px;text-align:center;color:var(--fg-2);font-size:0.82rem;">${useAgy ? '正在调用内部 AGY CLI 分析桌面软件与文件（静默进行，不会移动任何文件）...' : '正在本地扫描桌面文件清单...'}</div>`;
+  body.innerHTML = `<div style="padding:26px;text-align:center;color:var(--fg-2);font-size:0.82rem;">${useAgy ? '正在智能分析桌面文件与软件，请稍候（仅生成预览，不会移动任何文件）...' : '正在扫描桌面文件清单...'}</div>`;
   foot.innerHTML = `<button class="btn btn-sm" onclick="closeOrganizeModal()">取消</button><div></div>`;
   try {
     const j = await api('/api/tools/desktop/analyze', 'POST', { use_agy: !!useAgy });
     deskOrgState.plan = j.data;
     deskOrgState.expandedFolderIds = new Set();
+    if (j.data && Array.isArray(j.data.folders) && j.data.folders.length > 0) {
+      deskOrgState.expandedFolderIds.add(j.data.folders[0].id);
+    }
     deskOrgState.busy = false;
     renderDesktopOrganizer();
   } catch (e) {
@@ -2871,30 +2941,29 @@ function renderDesktopOrganizer() {
   const backups = deskOrgState.backups || [];
   if (backups.length) {
     backupHtml = `
-      <div class="desk-bar">
-        <span style="font-size:0.75rem;font-weight:600;color:var(--fg-2);white-space:nowrap;">历史布置备份</span>
+      <div class="desk-bar" style="background:var(--ok-soft);border-color:rgba(52,211,153,0.28);">
+        <span style="font-size:0.75rem;font-weight:620;color:var(--ok);white-space:nowrap;">随时可撤回</span>
         <select class="desk-select" id="deskBackupSelect" onchange="deskOrgState.selectedBackupId=this.value">
-          ${backups.map(b => `<option value="${esc(b.id)}" ${b.id === deskOrgState.selectedBackupId ? 'selected' : ''}>${esc(b.created_at)} · ${b.moved_count} 项 (${esc(b.id)})</option>`).join('')}
+          ${backups.map(b => `<option value="${esc(b.id)}" ${b.id === deskOrgState.selectedBackupId ? 'selected' : ''}>${esc(b.created_at)} · 备份了 ${b.moved_count} 项</option>`).join('')}
         </select>
         <button class="btn btn-sm" onclick="restoreDesktopBackup()">一键还原桌面</button>
       </div>`;
   } else {
     backupHtml = `
       <div class="desk-bar">
-        <span style="font-size:0.75rem;color:var(--fg-3);white-space:nowrap;">执行整理前会自动保存桌面布置与文件位置备份</span>
-        <button class="btn btn-sm" onclick="loadDesktopBackups()">刷新备份</button>
+        <span style="font-size:0.75rem;color:var(--fg-3);">整理前会自动备份原桌面布局，随时可一键还原</span>
       </div>`;
   }
 
   if (!p) {
     if (!deskOrgState.busy) {
-      body.innerHTML = backupHtml + `<div style="padding:18px;text-align:center;color:var(--fg-2);font-size:0.82rem;">点击「智能分析桌面」生成桌面整理预览</div>`;
+      body.innerHTML = backupHtml + `<div style="padding:18px;text-align:center;color:var(--fg-2);font-size:0.82rem;">点击「重新分析」生成桌面整理预览</div>`;
     }
     return;
   }
 
   const isAgy = p.analysis_source === 'agy_cli';
-  const sourceBadge = `<span class="desk-badge${isAgy ? '' : ' local'}">${isAgy ? 'AGY CLI 智能分析' : '本地规则分析'}</span>`;
+  const sourceBadge = `<span class="desk-badge${isAgy ? '' : ' local'}">${isAgy ? '智能整理方案' : '快速分类方案'}</span>`;
 
   let html = `
     <div class="desk-bar">
@@ -2902,48 +2971,35 @@ function renderDesktopOrganizer() {
         ${sourceBadge}
         <span style="font-size:0.76rem;color:var(--fg-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(p.summary)}">${esc(p.summary)}</span>
       </div>
-      <button class="btn btn-sm" onclick="analyzeDesktop(true)">智能分析桌面</button>
+      <button class="btn btn-sm" onclick="analyzeDesktop(true)">重新分析</button>
     </div>
     ${backupHtml}`;
 
-  // Kept items directly on desktop
+  // Folders preview FIRST so user sees proposed layout immediately
   const kept = p.kept_items || [];
-  const folderOptions = (p.folders || []).map(f => `<option value="${esc(f.id)}">${esc(f.name)}</option>`).join('');
-  html += `
-    <div class="desk-folder-card">
-      <div class="desk-folder-head">
-        <span style="font-size:0.81rem;font-weight:620;white-space:nowrap;">保留在桌面根目录（不移动）</span>
-        <span class="nav-count">${kept.length} 项</span>
-      </div>
-      <div class="org-file-list" style="max-height:130px;overflow-y:auto;">
-        ${kept.length ? kept.map(it => `
-          <div class="desk-item-row">
-            <span class="desk-item-name" title="${esc(it.src_path)}">${esc(it.name)}${it.app_target ? ` (${esc(it.app_target)})` : ''}</span>
-            <div class="desk-item-acts">
-              <span class="org-file-meta">${esc(it.item_kind)}</span>
-              ${folderOptions ? `<select class="desk-move-sel" onchange="if(this.value){ moveKeptToFolder(${JSON.stringify(it.id).replace(/"/g,'&quot;')}, this.value); }"><option value="">移入文件夹...</option>${folderOptions}</select>` : ''}
-            </div>
-          </div>`).join('')
-          : `<div class="desk-item-row"><span style="color:var(--fg-3);">无直接保留项目</span></div>`}
-      </div>
-    </div>`;
-
-  // Folders preview
   const folders = p.folders || [];
+  const folderOptions = folders.map(f => `<option value="${esc(f.id)}">${esc(f.name)}</option>`).join('');
   if (!folders.length) {
-    html += `<div style="padding:18px;text-align:center;color:var(--fg-2);font-size:0.82rem;border:1px solid var(--border);border-radius:12px;">当前桌面无需额外建文件夹归类。</div>`;
+    html += `<div style="padding:18px;text-align:center;color:var(--fg-2);font-size:0.82rem;border:1px solid var(--border);border-radius:12px;">当前桌面非常整洁，无需额外建文件夹归类。</div>`;
   } else {
     html += folders.map(f => {
       const fidJson = JSON.stringify(f.id).replace(/"/g, '&quot;');
       const expanded = deskOrgState.expandedFolderIds.has(f.id);
       const pickingIcon = deskOrgState.iconPickerFolderId === f.id;
       const otherFolders = folders.filter(of => of.id !== f.id).map(of => `<option value="${esc(of.id)}">${esc(of.name)}</option>`).join('');
+      const previewNames = f.items.slice(0, 3).map(it => it.name).join('、');
+      const previewSub = !expanded && f.items.length
+        ? `<div class="desk-folder-sub">${esc(previewNames)}${f.items.length > 3 ? ` 等 ${f.items.length} 项` : ''} · 点「查看内容」可逐项调整</div>`
+        : '';
       return `
         <div class="desk-folder-card">
           <div class="desk-folder-head">
             <div class="desk-folder-left">
               <button class="desk-icon-btn" title="更换文件夹图标" onclick="toggleDesktopIconPicker(${fidJson})">${deskIconSvg(f.icon_key)}</button>
-              <input class="desk-folder-name-in" value="${esc(f.name)}" title="重命名文件夹" onchange="renameDesktopFolder(${fidJson}, this.value)">
+              <div style="flex:1;min-width:0;">
+                <input class="desk-folder-name-in" style="width:100%;" value="${esc(f.name)}" title="重命名文件夹" onchange="renameDesktopFolder(${fidJson}, this.value)">
+                ${previewSub}
+              </div>
             </div>
             <div class="desk-item-acts">
               <span class="nav-count">${f.items.length} 项</span>
@@ -2954,7 +3010,7 @@ function renderDesktopOrganizer() {
           ${pickingIcon ? `
             <div class="desk-icon-picker">
               <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-                <span style="font-size:0.73rem;color:var(--fg-2);white-space:nowrap;">选择预设图标或自定义 .ico / .png</span>
+                <span style="font-size:0.73rem;color:var(--fg-2);white-space:nowrap;">选择预设图标或自定义图片</span>
                 <button class="btn btn-sm" onclick="pickCustomFolderIcon(${fidJson})">自定义图标</button>
               </div>
               <div class="desk-icon-grid">
@@ -2971,7 +3027,7 @@ function renderDesktopOrganizer() {
                 <div class="desk-item-row">
                   <span class="desk-item-name" title="${esc(it.src_path)}">${esc(it.name)}${it.app_target ? ` · ${esc(it.app_target)}` : ''}</span>
                   <div class="desk-item-acts">
-                    <span class="org-file-meta">${esc(it.size_label)}</span>
+                    <span class="org-file-meta">${esc(deskKindLabel(it.item_kind))} · ${esc(it.size_label)}</span>
                     ${otherFolders ? `<select class="desk-move-sel" onchange="if(this.value){ moveItemToFolder(${fidJson}, ${JSON.stringify(it.id).replace(/"/g,'&quot;')}, this.value); }"><option value="">移到...</option>${otherFolders}</select>` : ''}
                     <button class="btn btn-sm" onclick="moveItemToKept(${fidJson}, ${JSON.stringify(it.id).replace(/"/g,'&quot;')})">移回桌面</button>
                   </div>
@@ -2981,6 +3037,26 @@ function renderDesktopOrganizer() {
         </div>`;
     }).join('');
   }
+
+  // Kept items collapsed below folders so they stay out of the way
+  html += `
+    <details class="desk-folder-card">
+      <summary>
+        <span>保留在桌面根目录（不移动）</span>
+        <span class="nav-count">${kept.length} 项</span>
+      </summary>
+      <div class="org-file-list" style="max-height:150px;overflow-y:auto;border-top:1px solid var(--border);">
+        ${kept.length ? kept.map(it => `
+          <div class="desk-item-row">
+            <span class="desk-item-name" title="${esc(it.src_path)}">${esc(it.name)}${it.app_target ? ` (${esc(it.app_target)})` : ''}</span>
+            <div class="desk-item-acts">
+              <span class="org-file-meta">${esc(deskKindLabel(it.item_kind))}</span>
+              ${folderOptions ? `<select class="desk-move-sel" onchange="if(this.value){ moveKeptToFolder(${JSON.stringify(it.id).replace(/"/g,'&quot;')}, this.value); }"><option value="">移入文件夹...</option>${folderOptions}</select>` : ''}
+            </div>
+          </div>`).join('')
+          : `<div class="desk-item-row"><span style="color:var(--fg-3);">无直接保留项目</span></div>`}
+      </div>
+    </details>`;
 
   body.innerHTML = html;
   const totalMove = folders.reduce((acc, f) => acc + f.items.length, 0);
@@ -3001,7 +3077,7 @@ async function applyDesktopPlan() {
     const res = j.data;
     showFb(res.summary || '桌面整理完成', 'toolFb');
     showResultBanner({
-      title: res.summary || `桌面整理完成（备份 ID: ${res.backup_id}）`,
+      title: res.summary || '桌面整理已完成，随时可一键还原',
       output_dir: res.output_dir || res.desktop_dir,
       output_files: res.output_files || []
     });
@@ -3150,7 +3226,7 @@ function renderOrganizeReport() {
 const UPLOAD_TOOL_META = {
   doc_summary: {
     title: '文档总结 · 上传资料',
-    sub: '支持拖入或选择 PDF、Word、TXT 等文档，交给 Antigravity 提炼要点',
+    sub: '拖入或选择 PDF、Word、TXT 等文档，自动提炼重点并保存到文档总结目录',
     inputLabel: '总结要求（可选）',
     placeholder: '例如：用大白话提炼 5 条重点与待办事项',
     submitText: '开始总结',
@@ -3182,7 +3258,7 @@ const UPLOAD_TOOL_META = {
   }
 };
 
-let uploadState = { open: false, tool: 'workspace_upload', items: [], lastStagedDir: null, customOutDir: null, pollTimer: null };
+let uploadState = { open: false, tool: 'workspace_upload', items: [], lastStagedDir: null, lastOutputFile: null, customOutDir: null, pollTimer: null };
 
 function openUploadModal(tool = 'workspace_upload') {
   if (tool === 'format_convert') {
@@ -3191,7 +3267,7 @@ function openUploadModal(tool = 'workspace_upload') {
   }
   const meta = UPLOAD_TOOL_META[tool] || UPLOAD_TOOL_META.workspace_upload;
   if (uploadState.pollTimer) clearInterval(uploadState.pollTimer);
-  uploadState = { open: true, tool, items: [], lastStagedDir: null, customOutDir: null, pollTimer: null };
+  uploadState = { open: true, tool, items: [], lastStagedDir: null, lastOutputFile: null, customOutDir: null, pollTimer: null };
   document.getElementById('uploadModalTitle').textContent = meta.title;
   document.getElementById('uploadDzSub').textContent = meta.sub;
   document.getElementById('uploadInputLabel').textContent = meta.inputLabel;
@@ -3200,10 +3276,14 @@ function openUploadModal(tool = 'workspace_upload') {
   noteInp.placeholder = meta.placeholder;
   document.getElementById('uploadDoneBox').classList.add('hidden');
   document.getElementById('btnUploadOpenStaged').classList.add('hidden');
+  const openFileBtn = document.getElementById('btnUploadOpenFile');
+  if (openFileBtn) openFileBtn.classList.add('hidden');
   document.getElementById('uploadJobProg').classList.remove('show');
 
   const isSummary = tool === 'doc_summary';
   document.getElementById('uploadOutDirRow').classList.toggle('hidden', !isSummary);
+  const sumResetBtn = document.getElementById('btnSummaryResetOut');
+  if (sumResetBtn) sumResetBtn.classList.add('hidden');
   if (isSummary) {
     loadOutputConfig();
     const outEl = document.getElementById('uploadOutDirText');
@@ -3238,6 +3318,8 @@ async function pickSummaryOutDir() {
       const outEl = document.getElementById('uploadOutDirText');
       outEl.textContent = uploadState.customOutDir;
       outEl.title = uploadState.customOutDir;
+      const rb = document.getElementById('btnSummaryResetOut');
+      if (rb) rb.classList.remove('hidden');
     }
   } catch (e) {}
 }
@@ -3247,6 +3329,8 @@ function resetSummaryOutDir() {
   const eff = (outputConfigCache && outputConfigCache.summaries_effective) || '默认总结目录';
   outEl.textContent = eff;
   outEl.title = eff;
+  const rb = document.getElementById('btnSummaryResetOut');
+  if (rb) rb.classList.add('hidden');
 }
 function appendUploadItems(newItems) {
   const existing = new Set(uploadState.items.map(x => x.path.toLowerCase()));
@@ -3367,7 +3451,7 @@ function pollSummaryJob(jobId) {
       const j = await api('/api/tools/summary/job?id=' + encodeURIComponent(jobId));
       const job = j.data || {};
       const pct = job.percent != null ? job.percent : (job.status === 'done' ? 100 : job.status === 'summarizing' ? 60 : 25);
-      document.getElementById('uploadJobStage').textContent = job.stage || (job.status === 'preparing_agy' ? '后台准备 AGY CLI...' : 'AGY CLI 静默总结中...');
+      document.getElementById('uploadJobStage').textContent = job.stage || (job.status === 'preparing_agy' ? '正在准备总结组件...' : '正在阅读并提炼文档重点...');
       document.getElementById('uploadJobPct').textContent = pct + '%';
       document.getElementById('uploadJobFill').style.width = pct + '%';
       document.getElementById('uploadJobDetail').textContent = job.stage || job.message || '';
@@ -3384,6 +3468,11 @@ function pollSummaryJob(jobId) {
         const done = document.getElementById('uploadDoneBox');
         done.textContent = `${msg}\n保存路径：${outFile || outDir}${preview ? '\n\n' + preview : ''}`;
         done.classList.remove('hidden');
+        if (outFile) {
+          uploadState.lastOutputFile = outFile;
+          const fb = document.getElementById('btnUploadOpenFile');
+          if (fb) fb.classList.remove('hidden');
+        }
         if (outDir) {
           uploadState.lastStagedDir = outDir;
           document.getElementById('btnUploadOpenStaged').classList.remove('hidden');
@@ -3412,6 +3501,9 @@ function pollSummaryJob(jobId) {
   };
   tick();
   uploadState.pollTimer = setInterval(tick, 500);
+}
+function revealUploadFile() {
+  if (uploadState.lastOutputFile) revealPath(uploadState.lastOutputFile);
 }
 function revealUploadStaged() {
   if (uploadState.lastStagedDir) revealPath(uploadState.lastStagedDir);
@@ -3471,20 +3563,32 @@ async function loadConverterStatus() {
 function renderConverterToolStatus() {
   const host = document.getElementById('convToolStatusList');
   const tools = (convState.status && convState.status.tools) || [];
+  const prepBtn = document.getElementById('btnConvPrepare');
   if (!tools.length) {
-    host.innerHTML = `<span class="conv-tool-pill">就绪（缺失工具将在首次转换时后台自动下载）</span>`;
+    host.innerHTML = `<span style="display:inline-flex;align-items:center;gap:6px;font-size:0.75rem;color:var(--fg-2);"><span class="dot"></span><span>支持音视频、图片与文档互转 · 首次使用自动准备组件</span></span>`;
+    if (prepBtn) prepBtn.classList.add('hidden');
     return;
   }
-  host.innerHTML = tools.map(t => {
-    const dotCls = t.installed ? 'dot' : t.downloading ? 'dot warn' : 'dot off';
-    const stateTxt = t.installed ? '已就绪' : t.downloading ? `下载中 ${t.progress_pct}%` : '按需下载';
-    return `<span class="conv-tool-pill" title="${esc(t.detail || t.error || '')}"><span class="${dotCls}"></span><span>${esc(t.name)} · ${esc(stateTxt)}</span></span>`;
-  }).join('');
-  const prepBtn = document.getElementById('btnConvPrepare');
-  if (prepBtn) {
-    const busy = tools.some(t => t.downloading);
-    prepBtn.disabled = busy;
-    prepBtn.textContent = busy ? '后台下载中...' : '准备转换工具';
+  const allReady = tools.every(t => t.installed);
+  const dlTool = tools.find(t => t.downloading);
+  if (allReady) {
+    host.innerHTML = `<span style="display:inline-flex;align-items:center;gap:6px;font-size:0.75rem;color:var(--ok);font-weight:560;"><span class="dot"></span><span>转换组件已就绪 · 本地处理无广告</span></span>`;
+    if (prepBtn) prepBtn.classList.add('hidden');
+  } else if (dlTool) {
+    const pct = dlTool.progress_pct || 0;
+    host.innerHTML = `<span style="display:inline-flex;align-items:center;gap:6px;font-size:0.75rem;color:var(--warn);font-weight:560;"><span class="dot warn"></span><span>正在后台准备转换组件（${pct}%）...</span></span>`;
+    if (prepBtn) {
+      prepBtn.classList.remove('hidden');
+      prepBtn.disabled = true;
+      prepBtn.textContent = '准备中...';
+    }
+  } else {
+    host.innerHTML = `<span style="display:inline-flex;align-items:center;gap:6px;font-size:0.75rem;color:var(--fg-2);"><span class="dot"></span><span>支持音视频、图片与文档互转 · 首次使用自动准备组件</span></span>`;
+    if (prepBtn) {
+      prepBtn.classList.remove('hidden');
+      prepBtn.disabled = false;
+      prepBtn.textContent = '提前下载组件';
+    }
   }
 }
 async function prepareConverterTools() {
@@ -3509,20 +3613,39 @@ function inferCategoryFromExt(ext) {
   if (CONV_FORMATS.document.includes(e)) return 'document';
   return null;
 }
+function suggestTargetFormat(cat, srcExt) {
+  const e = (srcExt || '').toLowerCase().replace(/^\./, '');
+  if (cat === 'audio') return e === 'mp3' ? 'm4a' : 'mp3';
+  if (cat === 'video') return e === 'mp4' ? 'mov' : 'mp4';
+  if (cat === 'image') return (e === 'jpg' || e === 'jpeg') ? 'png' : 'jpg';
+  if (cat === 'document') return e === 'pdf' ? 'docx' : 'pdf';
+  return 'pdf';
+}
 function appendConverterFiles(newItems) {
   const existing = new Set(convState.files.map(x => x.path.toLowerCase()));
   let firstCat = null;
+  let firstExt = '';
   for (const it of newItems) {
     if (it && it.path && !it.is_dir && !existing.has(it.path.toLowerCase())) {
       convState.files.push(it);
       existing.add(it.path.toLowerCase());
-      if (!firstCat) firstCat = inferCategoryFromExt(it.ext);
+      if (!firstCat) {
+        firstCat = inferCategoryFromExt(it.ext);
+        firstExt = it.ext || '';
+      }
     }
   }
-  if (firstCat && firstCat !== convState.category) {
-    const tabs = document.querySelectorAll('#convCatTabs .chip');
-    const idxMap = { audio: 0, video: 1, image: 2, document: 3 };
-    setConverterCategory(firstCat, tabs[idxMap[firstCat]]);
+  if (firstCat) {
+    const smartTarget = suggestTargetFormat(firstCat, firstExt);
+    if (firstCat !== convState.category) {
+      const tabs = document.querySelectorAll('#convCatTabs .chip');
+      const idxMap = { audio: 0, video: 1, image: 2, document: 3 };
+      convState.targetFormat = smartTarget;
+      setConverterCategory(firstCat, tabs[idxMap[firstCat]]);
+    } else if ((convState.targetFormat || '').toLowerCase() === (firstExt || '').toLowerCase().replace(/^\./, '')) {
+      convState.targetFormat = smartTarget;
+      renderConverterFormatGrid();
+    }
   }
   renderConverterFiles();
 }
@@ -3593,6 +3716,8 @@ async function pickConverterOutputDir() {
       const el = document.getElementById('convOutDirText');
       el.textContent = convState.customOutDir;
       el.title = convState.customOutDir;
+      const rb = document.getElementById('btnConvResetOut');
+      if (rb) rb.classList.remove('hidden');
     }
   } catch (e) {}
 }
@@ -3602,6 +3727,8 @@ function resetConverterOutputDir() {
   const eff = (outputConfigCache && outputConfigCache.converted_effective) || '默认转换目录';
   el.textContent = eff;
   el.title = eff;
+  const rb = document.getElementById('btnConvResetOut');
+  if (rb) rb.classList.add('hidden');
 }
 async function startConverterJob() {
   if (!convState.files.length) return;
@@ -3801,7 +3928,7 @@ function renderDocCatalog() {
           <span>${loc.exists ? `${loc.file_count} 项` : '目录不存在'}</span>
           <span>${esc(loc.modified_label || '')}</span>
         </div>
-        <div class="loc-path">${esc(loc.path)}</div>
+        <div class="loc-path" title="${esc(loc.path)}">${esc(loc.subtitle || loc.path)}</div>
       </button>`;
   }).join('');
 }
@@ -3843,11 +3970,13 @@ function renderDocEntries() {
   }
   host.innerHTML = items.map(it => {
     const pJson = JSON.stringify(it.path).replace(/"/g, '&quot;');
+    const rowClick = it.is_dir ? `onclick="loadDocDirectory(${pJson})"` : '';
+    const rowTitle = it.is_dir ? `单击进入查看 · 双击在电脑中打开&#10;${esc(it.path)}` : `双击在电脑中打开对应位置&#10;${esc(it.path)}`;
     const actionBtn = it.is_dir
       ? `<button class="btn btn-sm" style="padding:3px 8px;font-size:0.71rem;" onclick="event.stopPropagation(); loadDocDirectory(${pJson})">进入</button>`
       : `<button class="btn btn-sm" style="padding:3px 8px;font-size:0.71rem;" onclick="event.stopPropagation(); revealPath(${pJson}, 'docFb')">定位</button>`;
     return `
-      <div class="doc-entry" title="双击直接打开对应资源管理器位置&#10;${esc(it.path)}" ondblclick="revealPath(${pJson}, 'docFb')">
+      <div class="doc-entry" title="${rowTitle}" ${rowClick} ondblclick="revealPath(${pJson}, 'docFb')">
         <div class="doc-entry-left">
           <span class="doc-entry-ico${it.is_dir ? ' folder' : ''}">${entryIconSvg(it.file_kind)}</span>
           <span class="doc-entry-name">${esc(it.display_name)}</span>
@@ -3901,6 +4030,12 @@ function sendHelpPreset(txt) {
   document.getElementById('hpInput').value = txt;
   sendHelpCmd();
 }
+function prefillGeminiHelp() {
+  const inp = document.getElementById('hpInput');
+  inp.value = '帮我问问 Gemini ';
+  inp.focus();
+  try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (e) {}
+}
 async function sendHelpCmd() {
   const inp = document.getElementById('hpInput');
   const txt = inp.value.trim();
@@ -3910,14 +4045,14 @@ async function sendHelpCmd() {
   const body = document.getElementById('hpBody');
   const thinking = document.createElement('div');
   thinking.className = 'hp-msg ai';
-  thinking.textContent = '内部 AGY 思考处理中...';
+  thinking.textContent = '正在帮您处理...';
   body.appendChild(thinking);
   body.scrollTop = body.scrollHeight;
   try {
     const j = await api('/api/agent/assist', 'POST', { text: txt });
     thinking.remove();
     const d = j.data || {};
-    if (d.trace) appendHelpMsg('hp-trace', d.trace);
+    if (d.trace && d.trace.trim()) appendHelpMsg('hp-trace', d.trace.trim());
     appendHelpMsg('hp-msg ai', d.reply || '已执行完成');
     if (d.need_agy_setup || d.open_agy_desktop) {
       const row = document.createElement('div');
@@ -3925,7 +4060,7 @@ async function sendHelpCmd() {
       if (d.need_agy_setup) {
         const b1 = document.createElement('button');
         b1.className = 'btn btn-p btn-sm';
-        b1.textContent = '一键连接内部 AGY';
+        b1.textContent = '一键启用随身助手';
         b1.onclick = () => prepareInternalAgy();
         row.appendChild(b1);
       }

@@ -191,12 +191,23 @@ struct DailyController {
 
 impl DailyController {
     fn initialize(current_exe: PathBuf, event_cb: Arc<dyn Fn(AppEvent) + Send + Sync>) -> Self {
+        Self::initialize_in_dir(current_exe, None, event_cb)
+    }
+
+    fn initialize_in_dir(
+        current_exe: PathBuf,
+        forced_install_dir: Option<PathBuf>,
+        event_cb: Arc<dyn Fn(AppEvent) + Send + Sync>,
+    ) -> Self {
+        let is_isolated_test = forced_install_dir.is_some();
         let exe_dir = current_exe
             .parent()
             .map(Path::to_path_buf)
             .unwrap_or_else(|| PathBuf::from("."));
 
-        let install_dir = if exe_dir.join("data").join("state.json").exists() {
+        let install_dir = if let Some(forced) = forced_install_dir {
+            forced
+        } else if exe_dir.join("data").join("state.json").exists() {
             exe_dir.clone()
         } else if let Some(ptr) = InstallPointer::load() {
             if ptr.install_dir.exists() {
@@ -216,9 +227,10 @@ impl DailyController {
         if local_state.accounts != prev_accts {
             let _ = local_state.save();
         }
-        local_state.auto_start_on_login = is_login_autostart_enabled();
-
-        recover_stale_proxy_if_needed(&install_dir.join("data").join("proxy_backup.json"));
+        if !is_isolated_test {
+            local_state.auto_start_on_login = is_login_autostart_enabled();
+            recover_stale_proxy_if_needed(&install_dir.join("data").join("proxy_backup.json"));
+        }
 
         let logger = StructuredLogger::new(&install_dir);
         let token: String = rand::thread_rng()
@@ -2025,7 +2037,7 @@ async fn execute_agent_action(
                         account_id: acc_id,
                         account_label: acc_win_label,
                     });
-                    (format!("open_browser({})", url), Some(format!("已在共用 Cookie 内置浏览器中打开 {}", url)))
+                    (format!("open_browser({})", url), Some(format!("已在内置浏览器中打开 {}（自动共用 Google 登录）", url)))
                 }
                 Err(e) => ("open_browser(invalid_url)".into(), Some(format!("无法打开网页：{}", e))),
             }
@@ -2349,7 +2361,7 @@ async fn execute_agent_action(
                 proxy_port,
                 c.progress.clone(),
             );
-            ("prepare_converter_tools".into(), Some("已在后台静默准备格式转换工具（ffmpeg / pandoc），进度将在顶部显示。".into()))
+            ("prepare_converter_tools".into(), Some("已在后台为您准备格式转换组件，顶部会显示实时进度。".into()))
         }
         _ => (format!("unknown({})", kind), None),
     }
@@ -2666,6 +2678,96 @@ async fn handle_agent_execute(
     ))
 }
 
+fn humanize_action_trace(executed: &[String]) -> String {
+    let mut labels: Vec<String> = Vec::new();
+    let mut push_unique = |s: &str| {
+        if !s.is_empty() && !labels.iter().any(|x| x == s) {
+            labels.push(s.to_string());
+        }
+    };
+
+    for raw in executed {
+        let tag = raw.trim();
+        if let Some(inner) = tag.strip_prefix("ui_control(").and_then(|s| s.strip_suffix(')')) {
+            for part in inner.split(',') {
+                let p = part.trim();
+                match p {
+                    "scale:large" => push_unique("调大字体"),
+                    "scale:normal" => push_unique("恢复标准字号"),
+                    "theme:light" => push_unique("浅色主题"),
+                    "theme:dark" => push_unique("深色主题"),
+                    "navigate:home" => push_unique("返回首页"),
+                    "navigate:monitor" => push_unique("打开监视窗"),
+                    "navigate:docs" => push_unique("会话与文档"),
+                    "navigate:tools" => push_unique("打开小工具"),
+                    "navigate:network" => push_unique("打开线路"),
+                    "tool:format_convert" => push_unique("打开格式转换"),
+                    "tool:organize_desktop" => push_unique("打开整理桌面"),
+                    "tool:organize_downloads" => push_unique("打开整理下载"),
+                    "tool:doc_summary" => push_unique("打开文档总结"),
+                    "tool:study_notebook" => push_unique("建学习笔记本"),
+                    "tool:workspace_upload" => push_unique("上传文件"),
+                    "tool:doc_manager" => push_unique("会话与文档"),
+                    "tool:settings" => push_unique("打开设置"),
+                    "tool:close_settings" => push_unique("关闭设置"),
+                    "tool:diagnostics" => push_unique("一键体检"),
+                    "tool:outputs" => push_unique("保存位置"),
+                    "tool:close_modals" => push_unique("关闭弹窗"),
+                    _ => {}
+                }
+            }
+        } else if tag.starts_with("open_translate") {
+            push_unique("谷歌翻译侧窗");
+        } else if tag.starts_with("open_gemini") {
+            push_unique("Gemini 侧窗");
+        } else if tag.starts_with("open_notebook") {
+            push_unique("学习笔记本");
+        } else if tag.starts_with("open_browser") {
+            push_unique("内置浏览器");
+        } else if tag.starts_with("proxy_heal") {
+            push_unique("切换更快线路");
+        } else if tag.starts_with("proxy_speedtest") {
+            push_unique("全节点测速");
+        } else if tag.starts_with("proxy_auto_route") {
+            push_unique("恢复自动优选");
+        } else if tag.starts_with("proxy_routing_mode") {
+            push_unique("切换分流模式");
+        } else if tag.starts_with("proxy_toggle") {
+            push_unique("加速开关");
+        } else if tag.starts_with("run_diag") {
+            push_unique("一键体检");
+        } else if tag.starts_with("diag_fix") {
+            push_unique("自动修复");
+        } else if tag.starts_with("check_update") {
+            push_unique("检查更新");
+        } else if tag.starts_with("apply_update") {
+            push_unique("下载更新");
+        } else if tag.starts_with("launch_agy") {
+            push_unique("打开 Antigravity");
+        } else if tag.starts_with("desktop_restore") {
+            push_unique("还原桌面");
+        } else if tag.starts_with("open_folder") {
+            push_unique("打开文件夹");
+        } else if tag.starts_with("window_action") {
+            push_unique("窗口控制");
+        } else if tag.starts_with("account_login") || tag.starts_with("account_switch") {
+            push_unique("Google 账号");
+        } else if tag.starts_with("toggle_setting") {
+            push_unique("更新设置");
+        } else if tag.starts_with("dismiss_quota") {
+            push_unique("清除提示");
+        } else if tag.starts_with("prepare_converter_tools") {
+            push_unique("准备转换组件");
+        }
+    }
+
+    if labels.is_empty() {
+        String::new()
+    } else {
+        format!("已执行：{}", labels.join(" · "))
+    }
+}
+
 async fn handle_agent_assist(
     State(c): State<Arc<DailyController>>,
     headers: HeaderMap,
@@ -2706,7 +2808,7 @@ async fn handle_agent_assist(
         return Ok(ok_json(
             AssistRes {
                 reply,
-                trace: format!("AGY 直控 -> {}", traces.join(" ; ")),
+                trace: humanize_action_trace(&traces),
                 executed_actions: traces,
                 need_agy_setup: false,
                 open_agy_desktop: false,
@@ -2774,12 +2876,12 @@ async fn handle_agent_assist(
                 } else if !exec_notes.is_empty() {
                     exec_notes.join("\n")
                 } else {
-                    "内部 AGY 已处理完成。".into()
+                    "已经帮您处理好了。".into()
                 };
                 let trace = if traces.is_empty() {
-                    "内部 AGY (agy -p) 已直接回复".into()
+                    String::new()
                 } else {
-                    format!("内部 AGY 规划并执行 -> {}", traces.join(" ; "))
+                    humanize_action_trace(&traces)
                 };
                 return Ok(ok_json(
                     AssistRes {
@@ -2793,14 +2895,18 @@ async fn handle_agent_assist(
                 ));
             }
             Err(e) => {
-                c.logger.warn("AGY", format!("内部 agy 调用异常：{}", e));
+                let err_str = e.to_string();
+                let err_low = err_str.to_ascii_lowercase();
+                c.logger.warn("AGY", format!("内部 agy 调用异常：{}", err_str));
+                let friendly_reply = if err_str.contains("超时") || err_low.contains("timeout") {
+                    "刚刚响应稍微慢了一点，请再试一次；像打开翻译、格式转换、整理桌面、换线路、调大字等常用操作随时都能秒执行。"
+                } else {
+                    "随身助手刚才遇到一点小波动，您可以再发一次试试；常用功能（打开翻译、格式转换、整理桌面、换线路等）也可以直接点左侧菜单或继续吩咐我。"
+                };
                 return Ok(ok_json(
                     AssistRes {
-                        reply: format!(
-                            "内部 AGY 响应遇到小状况：{}。您可以直接说具体功能指令（如「打开翻译」「格式转换」「一键测速」「打开设置」），或点击下方打开桌面端。",
-                            e
-                        ),
-                        trace: "内部 AGY -> fallback".into(),
+                        reply: friendly_reply.into(),
+                        trace: String::new(),
                         executed_actions: Vec::new(),
                         need_agy_setup: false,
                         open_agy_desktop: true,
@@ -2818,8 +2924,8 @@ async fn handle_agent_assist(
     c.logger.info("AGY", "本机尚未安装内部 agy 命令行引擎，已暂存需求并提示一键开启直连");
     Ok(ok_json(
         AssistRes {
-            reply: "本机还没有下载内部 AGY 随身引擎（只需一键准备一次，之后即可直接在随身助手内与内部 Antigravity 自由对话并联动控制全部功能）。\n\n常用快捷指令（如打开翻译、格式转换、整理桌面、一键测速、切换主题/大字、打开设置等）现在已经可以直接操控；如需自由对话，点下方「一键连接内部 AGY」即可。".into(),
-            trace: "内部 AGY 引擎待一键准备（已保留原意，未误发至 Gemini）".into(),
+            reply: "首次自由对话需要先启用一次随身助手内核（仅需点一次），常用指令（打开翻译、格式转换、整理桌面、换线路、调大字等）现在就能直接使用。".into(),
+            trace: String::new(),
             executed_actions: Vec::new(),
             need_agy_setup: true,
             open_agy_desktop: true,
@@ -5774,12 +5880,16 @@ async fn start_daily_server(c: Arc<DailyController>) -> Result<u16> {
 }
 
 fn run_headless_smoke(exe: PathBuf) -> Result<()> {
+    let smoke_dir = std::env::temp_dir().join(format!("e2agy_smoke_{}", rand::random::<u32>()));
+    std::fs::create_dir_all(&smoke_dir)?;
+    let smoke_dir_cleanup = smoke_dir.clone();
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
-    rt.block_on(async {
+    let res = rt.block_on(async {
         let captured_events = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
         let cap_cb = captured_events.clone();
-        let ctrl = Arc::new(DailyController::initialize(
+        let ctrl = Arc::new(DailyController::initialize_in_dir(
             exe,
+            Some(smoke_dir),
             Arc::new(move |ev| {
                 let tag = match ev {
                     AppEvent::UiControl { navigate, theme, scale, open_tool, .. } => {
@@ -6021,5 +6131,7 @@ fn run_headless_smoke(exe: PathBuf) -> Result<()> {
             emitted_count,
         );
         Ok(())
-    })
+    });
+    let _ = std::fs::remove_dir_all(&smoke_dir_cleanup);
+    res
 }

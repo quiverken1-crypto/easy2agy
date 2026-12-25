@@ -139,9 +139,9 @@ impl SummaryManager {
         let has_agy = find_agy_cli(&self.install_dir).is_some();
         let initial_status = if has_agy { "queued" } else { "preparing_agy" };
         let initial_stage = if has_agy {
-            "正在排队准备通过内部 AGY 静默总结文档..."
+            "正在排队准备文档总结..."
         } else {
-            "首次使用需要静默准备内部 AGY 组件..."
+            "首次使用正在后台准备总结组件..."
         };
 
         let job = SummaryJob {
@@ -172,15 +172,15 @@ impl SummaryManager {
             if find_agy_cli(&install_dir).is_none() {
                 update_job(&jobs_arc, &job_id_bg, |j| {
                     j.status = "preparing_agy".to_string();
-                    j.stage = "正在静默准备内部 AGY 引擎...".to_string();
+                    j.stage = "正在后台准备总结组件...".to_string();
                     j.message = j.stage.clone();
                     j.percent = 15;
                 });
                 if let Err(e) = ensure_agy_cli(&install_dir, proxy_port, progress).await {
-                    let msg = format!("需要授权或准备内部 AGY 引擎失败：{}", e);
+                    let msg = format!("总结组件暂时未准备好：{}", e);
                     update_job(&jobs_arc, &job_id_bg, |j| {
                         j.status = "error".to_string();
-                        j.stage = "内部 AGY 准备失败".to_string();
+                        j.stage = "总结组件准备未完成".to_string();
                         j.percent = 100;
                         j.error = Some(msg.clone());
                         j.message = msg;
@@ -191,7 +191,7 @@ impl SummaryManager {
 
             update_job(&jobs_arc, &job_id_bg, |j| {
                 j.status = "summarizing".to_string();
-                j.stage = "正在通过内部 AGY 静默读取并总结文档...".to_string();
+                j.stage = "正在阅读并提炼文档重点...".to_string();
                 j.message = j.stage.clone();
                 j.percent = 55;
             });
@@ -557,8 +557,8 @@ async fn run_agy_cli_prompt(
 
     let output = tokio::time::timeout(Duration::from_secs(75), cmd.output())
         .await
-        .map_err(|_| anyhow!("内部 AGY 总结超时（超过 75 秒），建议缩小单次文档体积后重试"))?
-        .context("无法调用独立 agy 组件")?;
+        .map_err(|_| anyhow!("文档总结超时，建议分批或缩小单次文档后再试"))?
+        .context("无法启动文档总结组件")?;
 
     let stdout = strip_ansi(&String::from_utf8_lossy(&output.stdout))
         .trim()
@@ -666,7 +666,7 @@ pub fn extract_document_text(
                     Ok(strip_rtf_controls(&raw))
                 }
                 _ => bail!(
-                    "读取「{}」需要文档转换组件 pandoc，请稍后或先在格式转换工具中准备工具包",
+                    "读取「{}」需要文档转换组件，可在「格式转换」中点击一次下载组件后重试",
                     path.file_name().and_then(|n| n.to_str()).unwrap_or("文档")
                 ),
             }

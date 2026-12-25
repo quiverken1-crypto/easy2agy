@@ -452,8 +452,8 @@ pub async fn ensure_agy_cli(
     set_progress(
         &progress,
         true,
-        "正在准备官方内部 AGY 引擎",
-        "首次启用需要下载官方 agy 组件（约 320 MB，仅需一次）...",
+        "正在准备随身助手内核",
+        "首次启用需要下载官方随身助手内核（约 320 MB，仅需一次）...",
         5,
     )
     .await;
@@ -783,11 +783,11 @@ pub async fn query_internal_agy_plan(
         Ok(plan)
     } else if !stderr.is_empty() {
         bail!(
-            "内部 AGY 返回提示：{}",
-            stderr.lines().take(3).collect::<Vec<_>>().join(" ")
+            "随身助手暂时未能响应：{}",
+            stderr.lines().take(2).collect::<Vec<_>>().join(" ")
         )
     } else {
-        bail!("内部 AGY 未返回内容（退出码 {:?}）", output.status.code())
+        bail!("随身助手暂时未返回内容（状态 {:?}）", output.status.code())
     }
 }
 
