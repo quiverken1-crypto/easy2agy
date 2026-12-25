@@ -8,11 +8,14 @@ use axum::routing::{get, post};
 use axum::Router;
 use chrono::Utc;
 use easy2agy::antigravity::{
-    compare_semver, detect_agy_quota_from_logs, detect_local_antigravity,
-    download_and_install_antigravity, ensure_family_workspace, fetch_latest_official_release,
-    launch_antigravity, write_local_bridge_manifest, AgyQuotaStatus, AntigravityLocalInfo,
-    AntigravityReleaseInfo,
+    build_antigravity_open_deeplink, build_staged_files_prompt, compare_semver,
+    detect_agy_quota_from_logs, detect_local_antigravity, download_and_install_antigravity,
+    ensure_family_workspace, ensure_family_workspace_isolated, fetch_latest_official_release,
+    launch_antigravity, open_antigravity_deeplink, register_family_workspace_project_with_options,
+    write_local_bridge_manifest, AgyQuotaStatus, AntigravityLocalInfo, AntigravityReleaseInfo,
 };
+use easy2agy::computer_use as cu;
+use easy2agy::engineering::engineering_schema_json;
 use easy2agy::auth::{
     check_auth_status, ensure_agy_cli, find_agy_cli, launch_cli_browser_login,
     query_internal_agy_plan, AuthStatusInfo, RemoteAuthManager, RemoteLoginState,
@@ -254,7 +257,11 @@ impl DailyController {
         let converter = ConverterManager::new(install_dir.clone());
         let summary_mgr = Arc::new(SummaryManager::new(install_dir.clone()));
 
-        let ws = ensure_family_workspace(&install_dir, &preset.family_workspace_name);
+        let ws = if is_isolated_test {
+            ensure_family_workspace_isolated(&install_dir, &preset.family_workspace_name)
+        } else {
+            ensure_family_workspace(&install_dir, &preset.family_workspace_name)
+        };
         logger.ok(
             "CORE",
             format!(
@@ -1190,13 +1197,22 @@ async fn handle_agy_launch(
         }
     }
     let ws = ensure_family_workspace(&c.install_dir, &preset.family_workspace_name);
+    let _ = register_family_workspace_project_with_options(&ws, &preset.family_workspace_name, true);
     let Some(exe) = local_agy.exe_path else {
         return Ok(err_json("未找到 Antigravity 客户端，请在设置里点击一键体检修复"));
     };
+    let already_running = cu::find_window(None, Some("antigravity"), None).is_some();
     match launch_antigravity(Path::new(&exe), port, Some(&ws)) {
         Ok(_) => {
-            c.logger.ok("AGY", format!("已启动 Antigravity 桌面端（工作区 {}）", ws.display()));
-            Ok(ok_json(c.snapshot().await, Some("已打开 Antigravity（进入家庭工作区）".into())))
+            if already_running {
+                let ws_name = preset.family_workspace_name.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(800)).await;
+                    let _ = tokio::task::spawn_blocking(move || cu::select_antigravity_project(&ws_name)).await;
+                });
+            }
+            c.logger.ok("AGY", format!("已启动 Antigravity 桌面端（项目：{}）", preset.family_workspace_name));
+            Ok(ok_json(c.snapshot().await, Some(format!("已打开 Antigravity（项目：{}）", preset.family_workspace_name))))
         }
         Err(e) => Ok(err_json(e.to_string())),
     }
@@ -1746,11 +1762,16 @@ async fn handle_agent_window_action(
         c.emit(AppEvent::LaunchAgy);
         return Ok(ok_json(true, Some("正在置前 Antigravity".into())));
     }
+    let msg = if req.action == "close" {
+        Some("已关闭并移除该窗口".into())
+    } else {
+        None
+    };
     c.emit(AppEvent::WindowAction {
         id: req.id,
         action: req.action,
     });
-    Ok(ok_json(true, None))
+    Ok(ok_json(true, msg))
 }
 
 async fn handle_agent_windows(
@@ -1887,20 +1908,658 @@ struct AssistRes {
     open_agy_desktop: bool,
 }
 
-/// Unified internal control executor shared by:
+/// Unified internal + Computer-Use engineering executor shared by:
 /// 1) Floating helper fast-path,
 /// 2) Internal `agy` CLI structured action plans,
-/// 3) Direct `POST /api/agent/execute` API callers.
-async fn execute_agent_action(
-    c: &Arc<DailyController>,
-    action: &serde_json::Value,
-) -> (String, Option<String>) {
-    let kind = action
+/// 3) Direct `POST /api/agent/execute` & `POST /api/engineering/invoke` callers.
+fn normalize_engineering_action(action: &serde_json::Value) -> (String, serde_json::Value) {
+    if let Some(op) = action.get("op").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) {
+        let params = action
+            .get("params")
+            .cloned()
+            .filter(|v| v.is_object())
+            .unwrap_or_else(|| action.clone());
+        return (op.to_string(), params);
+    }
+    let legacy = action
         .get("type")
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .trim();
+    let mapped = match legacy {
+        "ui_control" => "ui.control",
+        "open_translate" => "window.open_translate",
+        "open_gemini" => "window.open_gemini",
+        "open_notebook" => "window.open_notebook",
+        "open_browser" => "window.open_browser",
+        "window_action" => {
+            let act = action.get("action").and_then(|v| v.as_str()).unwrap_or("focus");
+            match act {
+                "close" => "window.close",
+                "pin" => "window.pin",
+                "toggle" => "window.toggle",
+                _ => "window.focus",
+            }
+        }
+        "proxy_heal" => "proxy.heal",
+        "proxy_speedtest" => "proxy.speedtest",
+        "proxy_auto_route" => "proxy.auto_route",
+        "proxy_routing_mode" => "proxy.set_routing_mode",
+        "proxy_toggle" => "proxy.toggle",
+        "account_switch" => "account.switch",
+        "account_login" => "account.login",
+        "desktop_restore" => "tool.desktop_restore",
+        "run_diag" => "diag.run",
+        "diag_fix" => "diag.fix",
+        "check_update" => "update.check",
+        "apply_update" => "update.apply",
+        "open_folder" => "folder.open",
+        "toggle_setting" => "settings.set",
+        "dismiss_quota" => "quota.dismiss",
+        "launch_agy" => "agy.open_project",
+        "prepare_converter_tools" => "tool.converter_prepare",
+        other => other,
+    };
+    (mapped.to_string(), action.clone())
+}
 
+async fn execute_engineering_op(
+    c: &Arc<DailyController>,
+    op: &str,
+    params: &serde_json::Value,
+) -> (String, Option<String>, Option<serde_json::Value>) {
+    match op {
+        "ui.control" => {
+            let (tag, note) = execute_legacy_action(c, "ui_control", params).await;
+            (tag, note, Some(serde_json::json!({"ok": true})))
+        }
+        "window.list" => {
+            let wins = c.build_windows_list().await;
+            let cnt = wins.len();
+            (
+                format!("window.list({})", cnt),
+                Some(format!("当前监视窗共有 {} 个窗体。", cnt)),
+                serde_json::to_value(&wins).ok(),
+            )
+        }
+        "window.open_translate" => {
+            let (tag, note) = execute_legacy_action(c, "open_translate", params).await;
+            (tag, note, Some(serde_json::json!({"ok": true})))
+        }
+        "window.open_gemini" => {
+            let (tag, note) = execute_legacy_action(c, "open_gemini", params).await;
+            (tag, note, Some(serde_json::json!({"ok": true})))
+        }
+        "window.open_notebook" => {
+            let (tag, note) = execute_legacy_action(c, "open_notebook", params).await;
+            (tag, note, Some(serde_json::json!({"ok": true})))
+        }
+        "window.open_browser" => {
+            let (tag, note) = execute_legacy_action(c, "open_browser", params).await;
+            (tag, note, Some(serde_json::json!({"ok": true})))
+        }
+        "window.focus" | "window.close" | "window.pin" | "window.toggle" => {
+            let act = op.strip_prefix("window.").unwrap_or("focus");
+            let mut merged = params.clone();
+            if let Some(obj) = merged.as_object_mut() {
+                obj.insert("action".into(), serde_json::json!(act));
+            }
+            let (tag, note) = execute_legacy_action(c, "window_action", &merged).await;
+            (tag, note, Some(serde_json::json!({"action": act})))
+        }
+        "proxy.status" => {
+            let status = c.mihomo.lock().await.query_status().await;
+            let msg = if status.running {
+                format!(
+                    "加速已开启 · 当前节点：{}{}",
+                    status.active_node.as_deref().unwrap_or("自动优选"),
+                    status.active_delay_ms.map(|d| format!("（{} ms）", d)).unwrap_or_default()
+                )
+            } else {
+                "加速当前未开启。".to_string()
+            };
+            ("proxy.status".into(), Some(msg), serde_json::to_value(&status).ok())
+        }
+        "proxy.list_nodes" => {
+            let _ = c.ensure_proxy_running().await;
+            let status = c.mihomo.lock().await.query_status().await;
+            let cnt = status.nodes.len();
+            let supported = status.nodes.iter().filter(|n| n.region_supported).count();
+            (
+                format!("proxy.list_nodes({})", cnt),
+                Some(format!("当前共有 {} 个节点（其中 {} 个支持 Google 与 AI）。", cnt, supported)),
+                serde_json::to_value(&status.nodes).ok(),
+            )
+        }
+        "proxy.select_node" => {
+            let _ = c.ensure_proxy_running().await;
+            let exact = params.get("node").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty());
+            let query = params.get("query").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty());
+            let target_node: Option<String> = if let Some(n) = exact {
+                Some(n.to_string())
+            } else if let Some(q) = query {
+                let status = c.mihomo.lock().await.query_status().await;
+                let ql = q.to_lowercase();
+                let mut candidates: Vec<_> = status
+                    .nodes
+                    .into_iter()
+                    .filter(|n| {
+                        let nl = n.name.to_lowercase();
+                        let match_kw = nl.contains(&ql)
+                            || (q == "日本" && (nl.contains("jp") || nl.contains("tokyo") || nl.contains("osaka") || nl.contains("东京")))
+                            || (q == "新加坡" && (nl.contains("sg") || nl.contains("singapore") || nl.contains("狮城")))
+                            || (q == "美国" && (nl.contains("us") || nl.contains("usa") || nl.contains("洛杉矶") || nl.contains("硅谷")))
+                            || (q == "台湾" && (nl.contains("tw") || nl.contains("taiwan") || nl.contains("台北")))
+                            || (q == "韩国" && (nl.contains("kr") || nl.contains("korea") || nl.contains("首尔")))
+                            || (q == "欧洲" && (nl.contains("uk") || nl.contains("de") || nl.contains("fr") || nl.contains("nl") || nl.contains("英国") || nl.contains("德国")));
+                        match_kw
+                    })
+                    .collect();
+                candidates.sort_by_key(|n| (!n.region_supported, n.delay_ms.unwrap_or(99999)));
+                candidates.first().map(|n| n.name.clone())
+            } else {
+                None
+            };
+            match target_node {
+                Some(name) => {
+                    let is_auto = name == "AI-Auto";
+                    let sel_res = {
+                        let m = c.mihomo.lock().await;
+                        if is_auto {
+                            m.reset_to_auto().await
+                        } else {
+                            m.select_proxy("AI-Select", &name).await
+                        }
+                    };
+                    match sel_res {
+                        Ok(_) => {
+                            let mut st = c.local_state.write().await;
+                            st.auto_route_mode = is_auto;
+                            st.selected_node = if is_auto { None } else { Some(name.clone()) };
+                            let _ = st.save();
+                            c.logger.ok("PROXY", format!("工程接口切换节点 -> {}", name));
+                            (
+                                format!("proxy.select_node({})", name),
+                                Some(format!("已为您切换到线路：{}", name)),
+                                Some(serde_json::json!({"selected": name})),
+                            )
+                        }
+                        Err(e) => ("proxy.select_node(err)".into(), Some(format!("切换节点失败：{}", e)), None),
+                    }
+                }
+                None => (
+                    "proxy.select_node(not_found)".into(),
+                    Some("未找到匹配的地区节点，您可以打开「线路」页查看全部可用节点。".into()),
+                    None,
+                ),
+            }
+        }
+        "proxy.heal" => {
+            let (tag, note) = execute_legacy_action(c, "proxy_heal", params).await;
+            (tag, note, Some(serde_json::json!({"ok": true})))
+        }
+        "proxy.speedtest" => {
+            let (tag, note) = execute_legacy_action(c, "proxy_speedtest", params).await;
+            (tag, note, Some(serde_json::json!({"ok": true})))
+        }
+        "proxy.auto_route" => {
+            let (tag, note) = execute_legacy_action(c, "proxy_auto_route", params).await;
+            (tag, note, Some(serde_json::json!({"ok": true})))
+        }
+        "proxy.set_routing_mode" => {
+            let (tag, note) = execute_legacy_action(c, "proxy_routing_mode", params).await;
+            (tag, note, Some(serde_json::json!({"ok": true})))
+        }
+        "proxy.toggle" => {
+            let (tag, note) = execute_legacy_action(c, "proxy_toggle", params).await;
+            (tag, note, Some(serde_json::json!({"ok": true})))
+        }
+        "proxy.refresh_subscription" => match c.refresh_subscription(true).await {
+            Ok(r) => (
+                "proxy.refresh_subscription(ok)".into(),
+                Some(format!("订阅已更新：{} 个可用节点 / 共 {} 个。", r.non_hk_estimate, r.node_count_estimate)),
+                serde_json::to_value(&r).ok(),
+            ),
+            Err(e) => ("proxy.refresh_subscription(err)".into(), Some(format!("刷新订阅失败：{}", e)), None),
+        },
+        "account.list" => {
+            let st = c.local_state.read().await.clone();
+            let views = c.build_account_views(&st);
+            let cur = views.iter().find(|a| a.id == st.active_account_id).or_else(|| views.first());
+            let msg = cur
+                .map(|a| format!("当前账号状态：{}", a.label))
+                .unwrap_or_else(|| "尚未登录 Google 账号。".into());
+            ("account.list".into(), Some(msg), serde_json::to_value(&views).ok())
+        }
+        "account.login" => {
+            let (tag, note) = execute_legacy_action(c, "account_login", params).await;
+            (tag, note, Some(serde_json::json!({"ok": true})))
+        }
+        "account.switch" => {
+            let (tag, note) = execute_legacy_action(c, "account_switch", params).await;
+            (tag, note, Some(serde_json::json!({"ok": true})))
+        }
+        "tool.converter_status" => {
+            let s = c.converter.status();
+            ("tool.converter_status".into(), Some("已读取格式转换组件状态。".into()), serde_json::to_value(&s).ok())
+        }
+        "tool.converter_prepare" => {
+            let (tag, note) = execute_legacy_action(c, "prepare_converter_tools", params).await;
+            (tag, note, Some(serde_json::json!({"ok": true})))
+        }
+        "tool.converter_convert" => {
+            let paths: Vec<PathBuf> = params
+                .get("paths")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|x| x.as_str()).map(PathBuf::from).collect())
+                .unwrap_or_default();
+            let target_fmt = params.get("target_format").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let override_dir = params.get("output_dir").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()).map(PathBuf::from);
+            let st = c.local_state.read().await.clone();
+            let out_dir = resolve_output_dir(&c.install_dir, &st, OutputKind::Converted, override_dir.as_deref());
+            let proxy_port = c.active_proxy_port().await;
+            match c.converter.enqueue_convert(paths, target_fmt.clone(), out_dir, None, proxy_port, c.progress.clone()) {
+                Ok(job) => (
+                    format!("tool.converter_convert({})", target_fmt),
+                    Some(format!("已启动格式转换任务（目标 .{}）。", target_fmt)),
+                    serde_json::to_value(&job).ok(),
+                ),
+                Err(e) => ("tool.converter_convert(err)".into(), Some(e.to_string()), None),
+            }
+        }
+        "tool.converter_job" => {
+            let id = params.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            match c.converter.get_job(id) {
+                Some(job) => ("tool.converter_job".into(), Some(job.stage.clone()), serde_json::to_value(&job).ok()),
+                None => ("tool.converter_job(missing)".into(), Some("未找到该转换任务。".into()), None),
+            }
+        }
+        "tool.summary_run" => {
+            let paths: Vec<PathBuf> = params
+                .get("paths")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|x| x.as_str()).map(PathBuf::from).collect())
+                .unwrap_or_default();
+            let instruction = params.get("instruction").and_then(|v| v.as_str()).map(str::to_string);
+            let override_dir = params.get("output_dir").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()).map(PathBuf::from);
+            let st = c.local_state.read().await.clone();
+            let proxy_port = c.active_proxy_port().await;
+            match c.summary_mgr.enqueue_summary(st, paths, instruction, override_dir, proxy_port, c.progress.clone()) {
+                Ok(job) => (
+                    "tool.summary_run".into(),
+                    Some("已启动文档总结任务。".into()),
+                    serde_json::to_value(&job).ok(),
+                ),
+                Err(e) => ("tool.summary_run(err)".into(), Some(e.to_string()), None),
+            }
+        }
+        "tool.summary_job" => {
+            let id = params.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            match c.summary_mgr.get_job(id) {
+                Some(job) => ("tool.summary_job".into(), Some(job.stage.clone()), serde_json::to_value(&job).ok()),
+                None => ("tool.summary_job(missing)".into(), Some("未找到该总结任务。".into()), None),
+            }
+        }
+        "tool.desktop_analyze" => {
+            let use_agy = params.get("use_agy").and_then(|v| v.as_bool()).unwrap_or(false);
+            let install_dir = c.install_dir.clone();
+            let proxy_port = c.active_proxy_port().await;
+            match tokio::task::spawn_blocking(move || analyze_desktop(&install_dir, proxy_port, use_agy)).await {
+                Ok(plan) => (
+                    "tool.desktop_analyze".into(),
+                    Some(plan.summary.clone()),
+                    serde_json::to_value(&plan).ok(),
+                ),
+                Err(e) => ("tool.desktop_analyze(err)".into(), Some(format!("桌面分析异常：{}", e)), None),
+            }
+        }
+        "tool.desktop_backups" => {
+            let install_dir = c.install_dir.clone();
+            let list = tokio::task::spawn_blocking(move || list_desktop_backups(&install_dir))
+                .await
+                .unwrap_or_default();
+            (
+                format!("tool.desktop_backups({})", list.len()),
+                Some(format!("共有 {} 份桌面布局备份。", list.len())),
+                serde_json::to_value(&list).ok(),
+            )
+        }
+        "tool.desktop_restore" => {
+            let (tag, note) = execute_legacy_action(c, "desktop_restore", params).await;
+            (tag, note, Some(serde_json::json!({"ok": true})))
+        }
+        "tool.organize_preview" => {
+            let src = params.get("source").and_then(|v| v.as_str()).unwrap_or("downloads").to_string();
+            match tokio::task::spawn_blocking(move || preview_organize_folder(&src)).await {
+                Ok(Ok(prev)) => (
+                    "tool.organize_preview".into(),
+                    Some(prev.summary.clone()),
+                    serde_json::to_value(&prev).ok(),
+                ),
+                Ok(Err(e)) => ("tool.organize_preview(err)".into(), Some(e.to_string()), None),
+                Err(e) => ("tool.organize_preview(err)".into(), Some(e.to_string()), None),
+            }
+        }
+        "explorer.catalog" => {
+            let ws_name = c.preset.read().await.family_workspace_name.clone();
+            let install_dir = c.install_dir.clone();
+            let cat = tokio::task::spawn_blocking(move || scan_workspace_catalog(&install_dir, &ws_name))
+                .await
+                .unwrap_or_default();
+            (
+                format!("explorer.catalog({})", cat.len()),
+                Some(format!("已索引 {} 个项目、会话与产出目录。", cat.len())),
+                serde_json::to_value(&cat).ok(),
+            )
+        }
+        "explorer.list" => {
+            let p = PathBuf::from(params.get("path").and_then(|v| v.as_str()).unwrap_or(""));
+            let show_hidden = params.get("show_hidden").and_then(|v| v.as_bool()).unwrap_or(false);
+            let listing = tokio::task::spawn_blocking(move || list_directory_contents(&p, show_hidden))
+                .await
+                .unwrap_or_else(|_| list_directory_contents(Path::new(""), false));
+            ("explorer.list".into(), Some(format!("共 {} 个文件夹、{} 个文件。", listing.total_folders, listing.total_files)), serde_json::to_value(&listing).ok())
+        }
+        "explorer.reveal" => {
+            let p = PathBuf::from(params.get("path").and_then(|v| v.as_str()).unwrap_or(""));
+            if !p.as_os_str().is_empty() && p.exists() {
+                reveal_path_in_explorer(&p);
+                ("explorer.reveal".into(), Some(format!("已在资源管理器中定位：{}", p.display())), Some(serde_json::json!({"ok": true})))
+            } else {
+                ("explorer.reveal(missing)".into(), Some("找不到要定位的路径。".into()), None)
+            }
+        }
+        "outputs.config" => {
+            let st = c.local_state.read().await.clone();
+            let view = build_output_config_view(&c.install_dir, &st);
+            ("outputs.config".into(), Some("已读取默认产出保存目录。".into()), serde_json::to_value(&view).ok())
+        }
+        "folder.open" => {
+            let (tag, note) = execute_legacy_action(c, "open_folder", params).await;
+            (tag, note, Some(serde_json::json!({"ok": true})))
+        }
+        "diag.run" => {
+            let (tag, note) = execute_legacy_action(c, "run_diag", params).await;
+            (tag, note, Some(serde_json::json!({"ok": true})))
+        }
+        "diag.fix" => {
+            let (tag, note) = execute_legacy_action(c, "diag_fix", params).await;
+            (tag, note, Some(serde_json::json!({"ok": true})))
+        }
+        "update.check" => {
+            let (tag, note) = execute_legacy_action(c, "check_update", params).await;
+            (tag, note, Some(serde_json::json!({"ok": true})))
+        }
+        "update.apply" => {
+            let (tag, note) = execute_legacy_action(c, "apply_update", params).await;
+            (tag, note, Some(serde_json::json!({"ok": true})))
+        }
+        "settings.get" => {
+            let st = c.local_state.read().await.clone();
+            let obj = serde_json::json!({
+                "auto_start_on_login": is_login_autostart_enabled(),
+                "minimize_to_tray": st.minimize_to_tray,
+                "auto_heal_proxy": st.auto_heal_proxy,
+                "auto_route_mode": st.auto_route_mode,
+                "floating_helper_enabled": st.floating_helper_enabled,
+                "auto_check_update_on_start": st.auto_check_update_on_start,
+                "routing_mode": st.routing_mode,
+            });
+            ("settings.get".into(), Some("已读取当前设置。".into()), Some(obj))
+        }
+        "settings.set" => {
+            let (tag, note) = execute_legacy_action(c, "toggle_setting", params).await;
+            (tag, note, Some(serde_json::json!({"ok": true})))
+        }
+        "quota.dismiss" => {
+            let (tag, note) = execute_legacy_action(c, "dismiss_quota", params).await;
+            (tag, note, Some(serde_json::json!({"ok": true})))
+        }
+        "logs.query" => {
+            let level = params.get("level").and_then(|v| v.as_str()).unwrap_or("ALL");
+            let limit = params.get("limit").and_then(|v| v.as_u64()).unwrap_or(50) as usize;
+            let entries = c.logger.recent(Some(level), limit.clamp(1, 200));
+            ("logs.query".into(), Some(format!("已返回 {} 条日志。", entries.len())), serde_json::to_value(&entries).ok())
+        }
+        "agy.launch" | "agy.open_project" => {
+            let ws_name = c.preset.read().await.family_workspace_name.clone();
+            let ws = ensure_family_workspace(&c.install_dir, &ws_name);
+            let _ = register_family_workspace_project_with_options(&ws, &ws_name, true);
+            c.emit(AppEvent::LaunchAgy);
+            (
+                "agy.open_project".into(),
+                Some(format!("正在打开 Antigravity 并进入项目「{}」。", ws_name)),
+                Some(serde_json::json!({
+                    "project_id": easy2agy::antigravity::EASY2AGY_PROJECT_ID,
+                    "project_name": ws_name,
+                    "workspace": ws.display().to_string(),
+                })),
+            )
+        }
+        "agy.send_files" => {
+            let paths: Vec<PathBuf> = params
+                .get("paths")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|x| x.as_str()).map(PathBuf::from).collect())
+                .unwrap_or_default();
+            let instr = params.get("instruction").and_then(|v| v.as_str());
+            match dispatch_files_to_antigravity(c, &paths, instr).await {
+                Ok((staged, msg)) => (
+                    format!("agy.send_files({})", staged.files.len()),
+                    Some(msg),
+                    serde_json::to_value(&staged).ok(),
+                ),
+                Err(e) => ("agy.send_files(err)".into(), Some(e.to_string()), None),
+            }
+        }
+        // Computer-Use operations (UIA element localization + virtual clicks + visual screenshot assistance)
+        "cu.list_windows" => {
+            let wins = tokio::task::spawn_blocking(cu::list_desktop_windows)
+                .await
+                .unwrap_or_default();
+            let preview: Vec<String> = wins.iter().take(6).map(|w| w.title.clone()).collect();
+            (
+                format!("cu.list_windows({})", wins.len()),
+                Some(format!("检测到 {} 个可见窗口：{}", wins.len(), preview.join("、"))),
+                serde_json::to_value(&wins).ok(),
+            )
+        }
+        "cu.inspect_window" => {
+            let hwnd_opt = params.get("hwnd").and_then(|v| v.as_i64()).map(|v| v as isize);
+            let process = params.get("process").and_then(|v| v.as_str()).map(str::to_string);
+            let title_q = params.get("title_contains").and_then(|v| v.as_str()).map(str::to_string);
+            let query = params.get("query").and_then(|v| v.as_str()).map(str::to_string);
+            let max_el = params.get("max_elements").and_then(|v| v.as_u64()).unwrap_or(60) as usize;
+            match tokio::task::spawn_blocking(move || -> Result<cu::WindowInspectResult> {
+                let target = cu::find_window(hwnd_opt, process.as_deref(), title_q.as_deref())
+                    .ok_or_else(|| anyhow::anyhow!("未找到匹配的桌面窗口"))?;
+                cu::inspect_window_elements(target.hwnd, query.as_deref(), max_el)
+            })
+            .await
+            {
+                Ok(Ok(rep)) => (
+                    format!("cu.inspect_window({})", rep.elements.len()),
+                    Some(format!("已在「{}」定位到 {} 个交互控件。", rep.window.title, rep.elements.len())),
+                    serde_json::to_value(&rep).ok(),
+                ),
+                Ok(Err(e)) => ("cu.inspect_window(err)".into(), Some(e.to_string()), None),
+                Err(e) => ("cu.inspect_window(err)".into(), Some(e.to_string()), None),
+            }
+        }
+        "cu.screenshot" => {
+            let hwnd_opt = params.get("hwnd").and_then(|v| v.as_i64()).map(|v| v as isize);
+            let process = params.get("process").and_then(|v| v.as_str()).map(str::to_string);
+            let title_q = params.get("title_contains").and_then(|v| v.as_str()).map(str::to_string);
+            let annotate = params.get("annotate").and_then(|v| v.as_bool()).unwrap_or(false);
+            let draw_grid = params.get("draw_grid").and_then(|v| v.as_bool()).unwrap_or(true);
+            let install_dir = c.install_dir.clone();
+            match tokio::task::spawn_blocking(move || -> Result<cu::ScreenshotResult> {
+                let target_hwnd = if hwnd_opt.is_some() || process.is_some() || title_q.is_some() {
+                    cu::find_window(hwnd_opt, process.as_deref(), title_q.as_deref()).map(|w| w.hwnd)
+                } else {
+                    None
+                };
+                let elems = if annotate {
+                    target_hwnd
+                        .and_then(|h| cu::inspect_window_elements(h, None, 40).ok())
+                        .map(|r| r.elements)
+                } else {
+                    None
+                };
+                cu::capture_window_screenshot(&install_dir, target_hwnd, elems.as_deref(), draw_grid)
+            })
+            .await
+            {
+                Ok(Ok(shot)) => (
+                    "cu.screenshot".into(),
+                    Some(format!("已截取窗口画面（{}x{}）。", shot.width, shot.height)),
+                    serde_json::to_value(&shot).ok(),
+                ),
+                Ok(Err(e)) => ("cu.screenshot(err)".into(), Some(e.to_string()), None),
+                Err(e) => ("cu.screenshot(err)".into(), Some(e.to_string()), None),
+            }
+        }
+        "cu.click_element" => {
+            let hwnd_opt = params.get("hwnd").and_then(|v| v.as_i64()).map(|v| v as isize);
+            let process = params.get("process").and_then(|v| v.as_str()).map(str::to_string);
+            let title_q = params.get("title_contains").and_then(|v| v.as_str()).map(str::to_string);
+            let query = params.get("query").and_then(|v| v.as_str()).map(str::to_string);
+            let aid = params.get("automation_id").and_then(|v| v.as_str()).map(str::to_string);
+            let ct = params.get("control_type").and_then(|v| v.as_str()).map(str::to_string);
+            let idx = params.get("index").and_then(|v| v.as_u64()).map(|v| v as usize);
+            let fallback = params.get("fallback_snapback").and_then(|v| v.as_bool()).unwrap_or(false);
+            match tokio::task::spawn_blocking(move || -> Result<cu::CuActionResult> {
+                let target = cu::find_window(hwnd_opt, process.as_deref(), title_q.as_deref())
+                    .ok_or_else(|| anyhow::anyhow!("未找到匹配的桌面窗口"))?;
+                cu::click_element_in_window(
+                    target.hwnd,
+                    query.as_deref(),
+                    aid.as_deref(),
+                    ct.as_deref(),
+                    idx,
+                    fallback,
+                )
+            })
+            .await
+            {
+                Ok(Ok(r)) => ("cu.click_element".into(), Some(r.detail.clone()), serde_json::to_value(&r).ok()),
+                Ok(Err(e)) => ("cu.click_element(err)".into(), Some(e.to_string()), None),
+                Err(e) => ("cu.click_element(err)".into(), Some(e.to_string()), None),
+            }
+        }
+        "cu.set_element_value" => {
+            let hwnd_opt = params.get("hwnd").and_then(|v| v.as_i64()).map(|v| v as isize);
+            let process = params.get("process").and_then(|v| v.as_str()).map(str::to_string);
+            let title_q = params.get("title_contains").and_then(|v| v.as_str()).map(str::to_string);
+            let query = params.get("query").and_then(|v| v.as_str()).map(str::to_string);
+            let aid = params.get("automation_id").and_then(|v| v.as_str()).map(str::to_string);
+            let text = params.get("text").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let press_enter = params.get("press_enter").and_then(|v| v.as_bool()).unwrap_or(false);
+            match tokio::task::spawn_blocking(move || -> Result<cu::CuActionResult> {
+                let target = cu::find_window(hwnd_opt, process.as_deref(), title_q.as_deref())
+                    .ok_or_else(|| anyhow::anyhow!("未找到匹配的桌面窗口"))?;
+                cu::set_element_value_in_window(target.hwnd, query.as_deref(), aid.as_deref(), &text, press_enter)
+            })
+            .await
+            {
+                Ok(Ok(r)) => ("cu.set_element_value".into(), Some(r.detail.clone()), serde_json::to_value(&r).ok()),
+                Ok(Err(e)) => ("cu.set_element_value(err)".into(), Some(e.to_string()), None),
+                Err(e) => ("cu.set_element_value(err)".into(), Some(e.to_string()), None),
+            }
+        }
+        "cu.virtual_click" => {
+            let hwnd_opt = params.get("hwnd").and_then(|v| v.as_i64()).map(|v| v as isize);
+            let x = params.get("x").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+            let y = params.get("y").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+            let button = params.get("button").and_then(|v| v.as_str()).unwrap_or("left").to_string();
+            let clicks = params.get("clicks").and_then(|v| v.as_u64()).unwrap_or(1) as u32;
+            let mode = params.get("mode").and_then(|v| v.as_str()).unwrap_or("background").to_string();
+            match tokio::task::spawn_blocking(move || cu::virtual_click_coords(hwnd_opt, x, y, &button, clicks, &mode)).await {
+                Ok(Ok(r)) => ("cu.virtual_click".into(), Some(r.detail.clone()), serde_json::to_value(&r).ok()),
+                Ok(Err(e)) => ("cu.virtual_click(err)".into(), Some(e.to_string()), None),
+                Err(e) => ("cu.virtual_click(err)".into(), Some(e.to_string()), None),
+            }
+        }
+        "cu.type_text" => {
+            let hwnd_opt = params.get("hwnd").and_then(|v| v.as_i64()).map(|v| v as isize);
+            let process = params.get("process").and_then(|v| v.as_str()).map(str::to_string);
+            let title_q = params.get("title_contains").and_then(|v| v.as_str()).map(str::to_string);
+            let text = params.get("text").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let press_enter = params.get("press_enter").and_then(|v| v.as_bool()).unwrap_or(false);
+            match tokio::task::spawn_blocking(move || -> Result<cu::CuActionResult> {
+                let target_hwnd = if hwnd_opt.is_some() || process.is_some() || title_q.is_some() {
+                    cu::find_window(hwnd_opt, process.as_deref(), title_q.as_deref()).map(|w| w.hwnd)
+                } else {
+                    None
+                };
+                cu::type_text_into_window(target_hwnd, &text, press_enter)
+            })
+            .await
+            {
+                Ok(Ok(r)) => ("cu.type_text".into(), Some(r.detail.clone()), serde_json::to_value(&r).ok()),
+                Ok(Err(e)) => ("cu.type_text(err)".into(), Some(e.to_string()), None),
+                Err(e) => ("cu.type_text(err)".into(), Some(e.to_string()), None),
+            }
+        }
+        "cu.hotkey" => {
+            let hwnd_opt = params.get("hwnd").and_then(|v| v.as_i64()).map(|v| v as isize);
+            let process = params.get("process").and_then(|v| v.as_str()).map(str::to_string);
+            let title_q = params.get("title_contains").and_then(|v| v.as_str()).map(str::to_string);
+            let keys: Vec<String> = params
+                .get("keys")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+                .unwrap_or_default();
+            match tokio::task::spawn_blocking(move || -> Result<cu::CuActionResult> {
+                let target_hwnd = if hwnd_opt.is_some() || process.is_some() || title_q.is_some() {
+                    cu::find_window(hwnd_opt, process.as_deref(), title_q.as_deref()).map(|w| w.hwnd)
+                } else {
+                    None
+                };
+                cu::send_hotkey(target_hwnd, &keys)
+            })
+            .await
+            {
+                Ok(Ok(r)) => ("cu.hotkey".into(), Some(r.detail.clone()), serde_json::to_value(&r).ok()),
+                Ok(Err(e)) => ("cu.hotkey(err)".into(), Some(e.to_string()), None),
+                Err(e) => ("cu.hotkey(err)".into(), Some(e.to_string()), None),
+            }
+        }
+        "cu.focus_window" => {
+            let hwnd_opt = params.get("hwnd").and_then(|v| v.as_i64()).map(|v| v as isize);
+            let process = params.get("process").and_then(|v| v.as_str()).map(str::to_string);
+            let title_q = params.get("title_contains").and_then(|v| v.as_str()).map(str::to_string);
+            match tokio::task::spawn_blocking(move || -> Result<String> {
+                let target = cu::find_window(hwnd_opt, process.as_deref(), title_q.as_deref())
+                    .ok_or_else(|| anyhow::anyhow!("未找到匹配的桌面窗口"))?;
+                cu::focus_window(target.hwnd)?;
+                Ok(target.title)
+            })
+            .await
+            {
+                Ok(Ok(t)) => ("cu.focus_window".into(), Some(format!("已将「{}」切到前台。", t)), Some(serde_json::json!({"title": t}))),
+                Ok(Err(e)) => ("cu.focus_window(err)".into(), Some(e.to_string()), None),
+                Err(e) => ("cu.focus_window(err)".into(), Some(e.to_string()), None),
+            }
+        }
+        _ => (format!("unknown({})", op), Some(format!("暂不支持该工程操作：{}", op)), None),
+    }
+}
+
+async fn execute_agent_action(
+    c: &Arc<DailyController>,
+    action: &serde_json::Value,
+) -> (String, Option<String>) {
+    let (op, params) = normalize_engineering_action(action);
+    let (tag, note, _) = execute_engineering_op(c, &op, &params).await;
+    (tag, note)
+}
+
+async fn execute_legacy_action(
+    c: &Arc<DailyController>,
+    kind: &str,
+    action: &serde_json::Value,
+) -> (String, Option<String>) {
     match kind {
         "ui_control" => {
             let navigate = action.get("navigate").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(str::to_string);
@@ -2495,8 +3154,16 @@ fn match_local_control_actions(raw: &str) -> (Vec<serde_json::Value>, Vec<String
         }));
     }
 
-    // 2. Window close / pin actions (check BEFORE open_translate / open_gemini!)
-    let want_close = raw.contains("关闭") || raw.contains("关掉") || raw.contains("收起") || raw.contains("隐藏");
+    // 2. Window close / delete / pin actions (check BEFORE open_translate / open_gemini!)
+    let want_close = raw.contains("关闭")
+        || raw.contains("关掉")
+        || raw.contains("关了")
+        || raw.contains("收起")
+        || raw.contains("隐藏")
+        || raw.contains("删掉")
+        || raw.contains("删除")
+        || raw.contains("移除")
+        || raw.contains("去掉");
     let want_pin = raw.contains("置顶");
     if want_close && raw.contains("翻译") {
         actions.push(serde_json::json!({ "type": "window_action", "kind": "translate", "action": "close" }));
@@ -2555,11 +3222,28 @@ fn match_local_control_actions(raw: &str) -> (Vec<serde_json::Value>, Vec<String
         actions.push(serde_json::json!({ "type": "desktop_restore" }));
     }
 
-    // 6. Proxy controls (Heal / Speedtest / Auto-route / Routing mode / Toggle)
+    // 6. Proxy controls (Heal / Speedtest / Auto-route / Specific Region / Routing mode / Toggle)
     if raw.contains("测速") {
         actions.push(serde_json::json!({ "type": "proxy_speedtest" }));
     } else if raw.contains("自动优选") || raw.contains("恢复自动线路") {
         actions.push(serde_json::json!({ "type": "proxy_auto_route" }));
+    } else if (raw.contains("切") || raw.contains("换") || raw.contains("用"))
+        && (raw.contains("日本") || raw.contains("新加坡") || raw.contains("美国") || raw.contains("台湾") || raw.contains("欧洲") || raw.contains("韩国"))
+    {
+        let q = if raw.contains("日本") {
+            "日本"
+        } else if raw.contains("新加坡") {
+            "新加坡"
+        } else if raw.contains("美国") {
+            "美国"
+        } else if raw.contains("台湾") {
+            "台湾"
+        } else if raw.contains("韩国") {
+            "韩国"
+        } else {
+            "欧洲"
+        };
+        actions.push(serde_json::json!({ "op": "proxy.select_node", "params": { "query": q } }));
     } else if raw.contains("专注ai") || low.contains("专注 ai") {
         actions.push(serde_json::json!({ "type": "proxy_routing_mode", "mode": "smart_ai_only" }));
     } else if raw.contains("全局海外") || raw.contains("全局代理") {
@@ -2620,8 +3304,11 @@ fn match_local_control_actions(raw: &str) -> (Vec<serde_json::Value>, Vec<String
     if raw.contains("下载ffmpeg") || raw.contains("安装ffmpeg") || raw.contains("准备转换工具") {
         actions.push(serde_json::json!({ "type": "prepare_converter_tools" }));
     }
-    if low.contains("打开agy") || low.contains("打开 antigravity") || raw.contains("启动主程序") || raw.contains("打开桌面端") {
-        actions.push(serde_json::json!({ "type": "launch_agy" }));
+    if low.contains("打开agy") || low.contains("打开 antigravity") || raw.contains("启动主程序") || raw.contains("打开桌面端") || raw.contains("打开我的项目") || raw.contains("打开工作区项目") {
+        actions.push(serde_json::json!({ "op": "agy.open_project", "params": {} }));
+    }
+    if (raw.contains("看看") || raw.contains("列出") || raw.contains("有哪些")) && (raw.contains("窗口") || raw.contains("软件") || raw.contains("应用")) && !raw.contains("监视") {
+        actions.push(serde_json::json!({ "op": "cu.list_windows", "params": {} }));
     }
     if raw.contains("关闭额度提示") || raw.contains("清除额度") {
         actions.push(serde_json::json!({ "type": "dismiss_quota" }));
@@ -2641,6 +3328,189 @@ fn looks_like_question_or_open_ended(raw: &str) -> bool {
         || raw.contains("帮我写")
         || raw.contains("推荐")
         || raw.contains("介绍")
+}
+
+async fn handle_engineering_schema(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+) -> Result<Json<ApiResp<serde_json::Value>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    Ok(ok_json(engineering_schema_json(), None))
+}
+
+#[derive(Deserialize, Default)]
+struct EngineeringCallItem {
+    op: String,
+    #[serde(default)]
+    params: serde_json::Value,
+}
+
+#[derive(Deserialize, Default)]
+struct EngineeringInvokeReq {
+    op: Option<String>,
+    #[serde(default)]
+    params: serde_json::Value,
+    #[serde(default)]
+    calls: Vec<EngineeringCallItem>,
+}
+
+async fn handle_engineering_invoke(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+    Json(req): Json<EngineeringInvokeReq>,
+) -> Result<Json<ApiResp<serde_json::Value>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    let mut queue: Vec<EngineeringCallItem> = Vec::new();
+    if let Some(op) = req.op.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        queue.push(EngineeringCallItem {
+            op: op.to_string(),
+            params: if req.params.is_null() {
+                serde_json::json!({})
+            } else {
+                req.params
+            },
+        });
+    }
+    queue.extend(req.calls);
+    if queue.is_empty() {
+        return Ok(err_json("请提供 op 或 calls 数组"));
+    }
+
+    let mut results = Vec::with_capacity(queue.len());
+    for item in queue {
+        let p = if item.params.is_null() {
+            serde_json::json!({})
+        } else {
+            item.params
+        };
+        let (tag, message, data) = execute_engineering_op(&c, item.op.trim(), &p).await;
+        results.push(serde_json::json!({
+            "op": item.op,
+            "tag": tag,
+            "message": message,
+            "data": data,
+        }));
+    }
+    if results.len() == 1 {
+        let single = results.pop().unwrap();
+        let msg = single.get("message").and_then(|v| v.as_str()).map(str::to_string);
+        return Ok(ok_json(single, msg));
+    }
+    Ok(ok_json(serde_json::json!({ "results": results }), None))
+}
+
+async fn handle_cu_windows(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+) -> Result<Json<ApiResp<Vec<cu::DesktopWindowInfo>>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    let wins = tokio::task::spawn_blocking(cu::list_desktop_windows)
+        .await
+        .unwrap_or_default();
+    Ok(ok_json(wins, None))
+}
+
+#[derive(Deserialize, Default)]
+struct CuInspectReq {
+    hwnd: Option<isize>,
+    process: Option<String>,
+    title_contains: Option<String>,
+    query: Option<String>,
+    max_elements: Option<usize>,
+}
+
+async fn handle_cu_inspect(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+    Json(req): Json<CuInspectReq>,
+) -> Result<Json<ApiResp<cu::WindowInspectResult>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    match tokio::task::spawn_blocking(move || -> Result<cu::WindowInspectResult> {
+        let target = cu::find_window(req.hwnd, req.process.as_deref(), req.title_contains.as_deref())
+            .ok_or_else(|| anyhow::anyhow!("未找到匹配的桌面窗口"))?;
+        cu::inspect_window_elements(target.hwnd, req.query.as_deref(), req.max_elements.unwrap_or(60))
+    })
+    .await
+    {
+        Ok(Ok(rep)) => Ok(ok_json(rep, None)),
+        Ok(Err(e)) => Ok(err_json(e.to_string())),
+        Err(e) => Ok(err_json(format!("UIA 控件检测异常：{}", e))),
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct CuScreenshotReq {
+    hwnd: Option<isize>,
+    process: Option<String>,
+    title_contains: Option<String>,
+    #[serde(default)]
+    annotate: bool,
+    #[serde(default = "default_true")]
+    draw_grid: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+async fn handle_cu_screenshot(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+    body: Option<Json<CuScreenshotReq>>,
+) -> Result<Json<ApiResp<cu::ScreenshotResult>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    let req = body.map(|b| b.0).unwrap_or_default();
+    let install_dir = c.install_dir.clone();
+    match tokio::task::spawn_blocking(move || -> Result<cu::ScreenshotResult> {
+        let target_hwnd = if req.hwnd.is_some() || req.process.is_some() || req.title_contains.is_some() {
+            cu::find_window(req.hwnd, req.process.as_deref(), req.title_contains.as_deref()).map(|w| w.hwnd)
+        } else {
+            None
+        };
+        let elems = if req.annotate {
+            target_hwnd
+                .and_then(|h| cu::inspect_window_elements(h, None, 40).ok())
+                .map(|r| r.elements)
+        } else {
+            None
+        };
+        cu::capture_window_screenshot(&install_dir, target_hwnd, elems.as_deref(), req.draw_grid)
+    })
+    .await
+    {
+        Ok(Ok(shot)) => Ok(ok_json(shot, None)),
+        Ok(Err(e)) => Ok(err_json(e.to_string())),
+        Err(e) => Ok(err_json(format!("窗口截图异常：{}", e))),
+    }
+}
+
+#[derive(Deserialize)]
+struct CuActReq {
+    action: String, // "click_element" | "set_element_value" | "virtual_click" | "type_text" | "hotkey" | "focus_window"
+    #[serde(default)]
+    params: serde_json::Value,
+}
+
+async fn handle_cu_act(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+    Json(req): Json<CuActReq>,
+) -> Result<Json<ApiResp<serde_json::Value>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    let op = format!("cu.{}", req.action.trim().trim_start_matches("cu."));
+    let p = if req.params.is_null() {
+        serde_json::json!({})
+    } else {
+        req.params
+    };
+    let (tag, msg, data) = execute_engineering_op(&c, &op, &p).await;
+    if tag.contains("(err)") {
+        return Ok(err_json(msg.unwrap_or_else(|| "桌面操作失败".into())));
+    }
+    Ok(ok_json(
+        serde_json::json!({ "op": op, "tag": tag, "message": msg, "data": data }),
+        msg,
+    ))
 }
 
 async fn handle_agent_execute(
@@ -2756,8 +3626,34 @@ fn humanize_action_trace(executed: &[String]) -> String {
             push_unique("更新设置");
         } else if tag.starts_with("dismiss_quota") {
             push_unique("清除提示");
-        } else if tag.starts_with("prepare_converter_tools") {
+        } else if tag.starts_with("prepare_converter_tools") || tag.starts_with("tool.converter_prepare") {
             push_unique("准备转换组件");
+        } else if tag.starts_with("proxy.select_node") {
+            push_unique("切换线路节点");
+        } else if tag.starts_with("proxy.list_nodes") {
+            push_unique("查看节点");
+        } else if tag.starts_with("proxy.refresh_subscription") {
+            push_unique("刷新订阅");
+        } else if tag.starts_with("agy.open_project") || tag.starts_with("agy.launch") {
+            push_unique("打开项目");
+        } else if tag.starts_with("agy.send_files") {
+            push_unique("发送文件到 Antigravity");
+        } else if tag.starts_with("cu.list_windows") {
+            push_unique("枚举桌面窗口");
+        } else if tag.starts_with("cu.inspect_window") {
+            push_unique("定位窗口控件");
+        } else if tag.starts_with("cu.screenshot") {
+            push_unique("截取窗口画面");
+        } else if tag.starts_with("cu.click_element") || tag.starts_with("cu.virtual_click") {
+            push_unique("元素虚拟点击");
+        } else if tag.starts_with("cu.set_element_value") || tag.starts_with("cu.type_text") {
+            push_unique("注入文本");
+        } else if tag.starts_with("cu.hotkey") {
+            push_unique("发送快捷键");
+        } else if tag.starts_with("cu.focus_window") {
+            push_unique("置前窗口");
+        } else if tag.starts_with("window.close") {
+            push_unique("删除侧窗");
         }
     }
 
@@ -2819,7 +3715,7 @@ async fn handle_agent_assist(
 
     // Step 2: Natural-language / complex / conversational request -> route to internal `agy` CLI
     // using structured JSON action planning so `agy` NEVER hangs on shell permissions and CAN
-    // orchestrate ANY combination of internal controls + conversational answers!
+    // orchestrate ANY combination of internal engineering ops + Computer-Use ops!
     let proxy_port = c.active_proxy_port().await;
     let ws_name = c.preset.read().await.family_workspace_name.clone();
     let ws = ensure_family_workspace(&c.install_dir, &ws_name);
@@ -2830,6 +3726,51 @@ async fn handle_agent_assist(
             let st = c.local_state.read().await;
             build_output_config_view(&c.install_dir, &st)
         };
+        let low_raw = raw.to_ascii_lowercase();
+        let needs_cu_context = low_raw.contains("antigravity")
+            || raw.contains("点击")
+            || raw.contains("按钮")
+            || raw.contains("屏幕")
+            || raw.contains("窗口")
+            || raw.contains("桌面软件")
+            || raw.contains("输入框")
+            || raw.contains("外部")
+            || raw.contains("微信")
+            || raw.contains("浏览器里");
+        let cu_context = if needs_cu_context {
+            let install_dir_c = c.install_dir.clone();
+            let raw_c = raw.to_string();
+            tokio::task::spawn_blocking(move || {
+                let wins = cu::list_desktop_windows();
+                let target = if raw_c.to_ascii_lowercase().contains("antigravity") {
+                    wins.iter().find(|w| w.process_name.to_ascii_lowercase().contains("antigravity")).cloned()
+                } else {
+                    wins.iter().find(|w| w.foreground).cloned()
+                };
+                let mut inspect_info = serde_json::Value::Null;
+                let mut shot_info = serde_json::Value::Null;
+                if let Some(tw) = target {
+                    if let Ok(ins) = cu::inspect_window_elements(tw.hwnd, None, 25) {
+                        if ins.sparse_hint {
+                            if let Ok(sh) = cu::capture_window_screenshot(&install_dir_c, Some(tw.hwnd), None, true) {
+                                shot_info = serde_json::to_value(&sh).unwrap_or_default();
+                            }
+                        }
+                        inspect_info = serde_json::to_value(&ins).unwrap_or_default();
+                    }
+                }
+                serde_json::json!({
+                    "windows": wins.into_iter().take(12).collect::<Vec<_>>(),
+                    "target_inspect": inspect_info,
+                    "visual_shot": shot_info,
+                })
+            })
+            .await
+            .unwrap_or(serde_json::Value::Null)
+        } else {
+            serde_json::Value::Null
+        };
+
         let live_summary = serde_json::json!({
             "app_version": snap.app_version,
             "proxy_running": snap.mihomo.running,
@@ -2846,7 +3787,8 @@ async fn handle_agent_assist(
                 "projects": out_view.projects_effective,
                 "summaries": out_view.summaries_effective,
                 "converted": out_view.converted_effective,
-            }
+            },
+            "desktop_cu": cu_context,
         })
         .to_string();
 
@@ -3029,6 +3971,66 @@ struct ToolRunWithFilesReq {
     title: Option<String>,
 }
 
+async fn dispatch_files_to_antigravity(
+    c: &Arc<DailyController>,
+    path_bufs: &[PathBuf],
+    instruction: Option<&str>,
+) -> Result<(StagedFilesResult, String)> {
+    let ws_name = c.preset.read().await.family_workspace_name.clone();
+    let ws = ensure_family_workspace_with_options_sync(&c.install_dir, &ws_name);
+    let _ = register_family_workspace_project_with_options(&ws, &ws_name, true);
+    let staged = stage_files_for_workspace(&ws, path_bufs, instruction)?;
+
+    let staged_dir = PathBuf::from(&staged.staged_dir);
+    let staged_paths: Vec<PathBuf> = staged
+        .files
+        .iter()
+        .map(|f| staged_dir.join(f))
+        .filter(|p| p.exists())
+        .collect();
+    let prompt_text = build_staged_files_prompt(&staged_dir, &staged_paths, instruction);
+    let deeplink = build_antigravity_open_deeplink(&prompt_text);
+    let _ = copy_text_to_clipboard(&prompt_text);
+
+    let proxy_port = c.ensure_proxy_running().await.ok();
+    let state = c.local_state.read().await.clone();
+    let local_agy = detect_local_antigravity(state.agy_install_dir.as_deref(), Some(&c.install_dir));
+    let exe_opt = local_agy.exe_path.as_deref().map(Path::new);
+
+    let was_running = cu::find_window(None, Some("antigravity"), None).is_some();
+    if let Err(e) = open_antigravity_deeplink(exe_opt, proxy_port, &deeplink) {
+        c.logger.warn("AGY", format!("深度链接打开提示（改用常规启动）：{}", e));
+        if let Some(exe) = exe_opt {
+            let _ = launch_antigravity(exe, proxy_port.unwrap_or(17890), Some(&ws));
+        }
+    }
+
+    if !staged_paths.is_empty() {
+        let paths_bg = staged_paths.clone();
+        let logger_bg = c.logger.clone();
+        let wait_ms = if was_running { 900 } else { 2800 };
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(wait_ms)).await;
+            match tokio::task::spawn_blocking(move || cu::paste_files_into_antigravity(&paths_bg)).await {
+                Ok(Ok(res)) => logger_bg.ok("AGY", res.detail),
+                Ok(Err(e)) => logger_bg.warn("AGY", format!("自动粘贴附件提示：{}", e)),
+                Err(e) => logger_bg.warn("AGY", format!("自动粘贴附件任务异常：{}", e)),
+            }
+        });
+    }
+
+    let msg = format!(
+        "已将 {} 份文件及说明直接送入 Antigravity「{}」聊天框，请直接在 Antigravity 中查看或发送",
+        staged.files.len(),
+        ws_name
+    );
+    Ok((staged, msg))
+}
+
+fn ensure_family_workspace_with_options_sync(install_dir: &Path, ws_name: &str) -> PathBuf {
+    ensure_family_workspace(install_dir, ws_name)
+}
+
 async fn handle_tool_run_with_files(
     State(c): State<Arc<DailyController>>,
     headers: HeaderMap,
@@ -3146,13 +4148,12 @@ async fn handle_tool_run_with_files(
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .unwrap_or("请帮我查看并协助处理这些放入工作区的文件。");
-            match stage_files_for_workspace(&ws, &path_bufs, Some(final_instr)) {
-                Ok(staged) => {
-                    c.logger.ok("TOOL", &staged.summary);
-                    c.emit(AppEvent::LaunchAgy);
+            match dispatch_files_to_antigravity(&c, &path_bufs, Some(final_instr)).await {
+                Ok((staged, msg)) => {
+                    c.logger.ok("TOOL", &msg);
                     Ok(ok_json(
                         serde_json::to_value(&staged).unwrap_or_default(),
-                        Some(format!("{}，正在打开 Antigravity 处理", staged.summary)),
+                        Some(msg),
                     ))
                 }
                 Err(e) => Ok(err_json(e.to_string())),
@@ -5065,17 +6066,12 @@ fn main() {
                         _ => {}
                     }
                 } else if let WindowEvent::CloseRequested = win_ev {
-                    let is_docked_sidecar = children
-                        .get(&window_id)
-                        .map(|w| w.kind == "gemini" || w.kind == "translate")
-                        .unwrap_or(false);
-                    if is_docked_sidecar {
-                        if let Some(w) = children.get_mut(&window_id) {
-                            w.window.set_visible(false);
-                            w.visible = false;
+                    if let Some(removed) = children.remove(&window_id) {
+                        if removed.kind == "gemini" {
+                            gemini_wins.retain(|_, v| *v != window_id);
+                        } else if removed.kind == "translate" {
+                            translate_wins.retain(|_, v| *v != window_id);
                         }
-                        sync_windows_snapshot(&rt, &ctrl_loop, &children);
-                    } else if let Some(removed) = children.remove(&window_id) {
                         // If user closed an extra login window without signing in, clean up the empty slot automatically
                         if removed.kind == "account_login" {
                             let closed_acct = removed.account_id.clone();
@@ -5595,13 +6591,12 @@ fn main() {
                             }
                         }
                         "close" => {
-                            if is_docked {
-                                if let Some(w) = children.get_mut(&wid) {
-                                    w.window.set_visible(false);
-                                    w.visible = false;
+                            if let Some(removed) = children.remove(&wid) {
+                                if removed.kind == "gemini" {
+                                    gemini_wins.retain(|_, v| *v != wid);
+                                } else if removed.kind == "translate" {
+                                    translate_wins.retain(|_, v| *v != wid);
                                 }
-                            } else {
-                                children.remove(&wid);
                             }
                         }
                         _ => {}
@@ -5673,8 +6668,21 @@ fn main() {
                         );
                         if let Some(exe) = info.exe_path {
                             let ws = ensure_family_workspace(&c.install_dir, &preset.family_workspace_name);
+                            let _ = register_family_workspace_project_with_options(
+                                &ws,
+                                &preset.family_workspace_name,
+                                true,
+                            );
+                            let already_running = cu::find_window(None, Some("antigravity"), None).is_some();
                             let _ = launch_antigravity(Path::new(&exe), port, Some(&ws));
-                            c.logger.ok("AGY", "已唤起 Antigravity 桌面端");
+                            if already_running {
+                                let ws_name = preset.family_workspace_name.clone();
+                                tokio::spawn(async move {
+                                    tokio::time::sleep(Duration::from_millis(800)).await;
+                                    let _ = tokio::task::spawn_blocking(move || cu::select_antigravity_project(&ws_name)).await;
+                                });
+                            }
+                            c.logger.ok("AGY", format!("已唤起 Antigravity 桌面端（项目：{}）", preset.family_workspace_name));
                         }
                     }
                 });
@@ -5773,6 +6781,13 @@ async fn start_daily_server(c: Arc<DailyController>) -> Result<u16> {
         .route("/api/open-url", post(handle_open_url))
         .route("/api/app/open-uninstall", post(handle_open_uninstall))
         .route("/api/app/quit", post(handle_quit))
+        // Open Engineering API Catalog & Computer-Use Bridge
+        .route("/api/engineering/schema", get(handle_engineering_schema))
+        .route("/api/engineering/invoke", post(handle_engineering_invoke))
+        .route("/api/cu/windows", get(handle_cu_windows))
+        .route("/api/cu/inspect", post(handle_cu_inspect))
+        .route("/api/cu/screenshot", post(handle_cu_screenshot))
+        .route("/api/cu/act", post(handle_cu_act))
         // Open AGY Local Control Bridge endpoints
         .route("/api/agent/gemini/open", post(handle_agent_gemini_open))
         .route("/api/agent/translate/open", post(handle_agent_translate_open))
@@ -5919,6 +6934,9 @@ fn run_headless_smoke(exe: PathBuf) -> Result<()> {
             .route("/api/agent/ui/control", post(handle_agent_ui_control))
             .route("/api/agent/assist", post(handle_agent_assist))
             .route("/api/agent/execute", post(handle_agent_execute))
+            .route("/api/engineering/schema", get(handle_engineering_schema))
+            .route("/api/engineering/invoke", post(handle_engineering_invoke))
+            .route("/api/cu/windows", get(handle_cu_windows))
             .route("/api/agent/quota", post(handle_agent_quota))
             .route("/api/update/status", get(handle_update_status))
             .route("/api/explorer/catalog", get(handle_explorer_catalog))

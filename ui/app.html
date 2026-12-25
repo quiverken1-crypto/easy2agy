@@ -2263,7 +2263,14 @@ async function spawnNotebook() {
 async function winAct(id, action) {
   try {
     await api('/api/agent/windows/action', 'POST', { id, action });
-    setTimeout(pollStatus, 220);
+    if (action === 'close' && st && Array.isArray(st.windows)) {
+      st.windows = st.windows.filter(w => w.id !== id);
+      renderMonitor();
+      const mc = document.getElementById('monCount');
+      if (mc) mc.textContent = st.windows.length;
+    }
+    setTimeout(pollStatus, 180);
+    setTimeout(pollStatus, 450);
   } catch (e) {}
 }
 async function runTool(tool) {
@@ -3428,7 +3435,7 @@ async function submitUploadModal() {
   try {
     const j = await api('/api/tools/run-with-files', 'POST', payload);
     const done = document.getElementById('uploadDoneBox');
-    done.textContent = j.message || '已放入工作区并启动处理';
+    done.textContent = j.message || (uploadState.tool === 'workspace_upload' ? '已将文件及说明送入 Antigravity「我的AI工作区」聊天框' : '已放入工作区并启动处理');
     done.classList.remove('hidden');
     if (j.data && j.data.staged_dir) {
       uploadState.lastStagedDir = j.data.staged_dir;

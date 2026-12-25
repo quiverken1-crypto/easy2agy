@@ -1,10 +1,12 @@
 pub mod antigravity;
 pub mod auth;
 pub mod bundle;
+pub mod computer_use;
 pub mod config;
 pub mod converter;
 pub mod desktop_org;
 pub mod diagnostics;
+pub mod engineering;
 pub mod logger;
 pub mod mihomo;
 pub mod outputs;

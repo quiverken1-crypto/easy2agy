@@ -476,6 +476,19 @@ pub async fn download_and_install_antigravity(
 }
 
 pub fn ensure_family_workspace(install_dir: &Path, folder_name: &str) -> PathBuf {
+    ensure_family_workspace_with_options(install_dir, folder_name, true, false)
+}
+
+pub fn ensure_family_workspace_isolated(install_dir: &Path, folder_name: &str) -> PathBuf {
+    ensure_family_workspace_with_options(install_dir, folder_name, false, false)
+}
+
+pub fn ensure_family_workspace_with_options(
+    install_dir: &Path,
+    folder_name: &str,
+    register_project: bool,
+    select_as_active: bool,
+) -> PathBuf {
     let clean: String = folder_name
         .chars()
         .filter(|c| !matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
@@ -491,7 +504,7 @@ pub fn ensure_family_workspace(install_dir: &Path, folder_name: &str) -> PathBuf
 
     let guide = ws.join("首次使用小贴士.txt");
     if !guide.exists() {
-        let content = "欢迎使用 Google Antigravity AI 助手！\r\n\r\n1. 每次使用只需点击桌面的「Antigravity AI 助手」，网络加速会自动保持在线。\r\n2. 第一次打开时请用自己的 Google 家庭组账号登录，之后会自动记住。\r\n3. 把文件拖进助手主界面，会自动复制到本工作区的「待处理文件」供 AI 处理。\r\n4. 右下角「帮我操作」悬浮窗可直接语音或文字吩咐 AI 帮你操作。\r\n";
+        let content = "欢迎使用 Google Antigravity AI 助手！\r\n\r\n1. 每次使用只需点击桌面的「Antigravity AI 助手」，网络加速会自动保持在线。\r\n2. 第一次打开时请用自己的 Google 家庭组账号登录，之后会自动记住。\r\n3. 把文件拖进助手主界面，会自动复制到本工作区的「待处理文件」并直接送到 Antigravity 聊天框。\r\n4. 右下角「帮我操作」悬浮窗可直接语音或文字吩咐 AI 操控软件或协助操作桌面。\r\n";
         let _ = std::fs::write(guide, content);
     }
 
@@ -505,38 +518,58 @@ pub fn ensure_family_workspace(install_dir: &Path, folder_name: &str) -> PathBuf
 
 1. **简洁亲切中文**：用通俗、耐心的简体中文沟通，避免技术黑话、长篇大论和复杂命令行提示。
 2. **文件位置**：家人拖入主界面的待处理文件都会放在本目录的 `待处理文件/` 文件夹中。
-3. **直接控制 Easy2AGY 前端与多窗体**：
-   本机控制桥凭证实时保存在 `{bridge}`（包含 `url` 和 `token`，请求头需带 `X-Easy2AGY-Token`）。你可以直接调用以下本地高速接口帮家人操作：
-   - `POST /api/agent/gemini/open` `{{ "prompt": "...", "create_task": true }}` — 向外展开独立 Gemini 侧窗并预填对话/定时任务
-   - `POST /api/agent/notebooklm/open` `{{ "title": "...", "files": ["..."] }}` — 单开独立 NotebookLM 学习窗体并准备指定文件
-   - `POST /api/agent/ui/control` `{{ "navigate": "home|monitor|tools|network", "theme": "dark|light", "scale": "normal|large" }}` — 调控前端页面、字号与主题
-   - `GET  /api/agent/windows` — 查看监视窗内所有运行中的窗口
-   - `POST /api/agent/proxy/heal` — 自动切换至最快合规网络节点
-   - `GET  /api/agent/logs?level=all` — 获取脱敏结构化诊断日志，快速定位故障
-   - `POST /api/agent/quota` `{{ "limit_reached": true, "reset_hint": "..." }}` — 通知前端展示额度上限提示
+3. **统一工程控制接口 & 桌面视觉/元素操控**：
+   本机控制桥凭证实时保存在 `{bridge}`（包含 `url` 和 `token`，请求头需带 `X-Easy2AGY-Token`）：
+   - `GET  /api/engineering/schema` — 获取全部内部工程接口与 Computer-Use 能力清单
+   - `POST /api/engineering/invoke` `{{ "op": "...", "params": {{...}} }}`（或批量 `calls`）— 调用软件内任意功能
+   - `GET  /api/cu/windows` — 枚举桌面可见窗口（含 hwnd / pid / rect）
+   - `POST /api/cu/inspect` — 基于 UIA 定位窗口控件树（含 BoundingRect 与支持模式）
+   - `POST /api/cu/screenshot` — 截取窗口 PNG（支持 SoM 编号标注与坐标网格）
+   - `POST /api/cu/act` — 零光标侵扰虚拟点击 / 文本注入 / 快捷键 / 元素操作
+   - `POST /api/agent/gemini/open` / `POST /api/agent/translate/open` / `POST /api/agent/notebooklm/open`
+   - `GET  /api/agent/windows` / `POST /api/agent/windows/action`
+   - `POST /api/agent/ui/control` / `POST /api/agent/proxy/heal` / `GET /api/agent/logs`
 "#,
         bridge = bridge_path.display()
     );
     let _ = std::fs::write(agents_md, agents_content);
 
     // Pre-register `<install_dir>/<workspace>` in Antigravity's official projects registry
-    // (`~/.gemini/config/projects/`) so Antigravity immediately sees the family workspace ready to open!
-    let _ = register_family_workspace_project(&ws, name);
+    // ONLY for real (non-smoke) installs so isolated smoke tests never touch user profile!
+    if register_project {
+        let _ = register_family_workspace_project_with_options(&ws, name, select_as_active);
+    }
 
     ws
 }
 
-const EASY2AGY_PROJECT_ID: &str = "e2a90000-fa11-4000-a000-easy2agy0001";
+pub const EASY2AGY_PROJECT_ID: &str = "e2a90000-fa11-4000-a000-e2a900000001";
+const LEGACY_INVALID_PROJECT_ID: &str = "e2a90000-fa11-4000-a000-easy2agy0001";
 
 /// Non-invasively register the family workspace folder in `~/.gemini/config/projects/`
-/// using Antigravity's documented project JSON schema, and point `lastCreatedProjectId` at it
-/// ONLY if the user hasn't already selected a different project.
+/// using a strictly valid RFC-4122 hex UUID and synchronize Antigravity's `app_storage.json`
+/// (`projectsOrder`, `new-convo-last-selected-project`, `lastCreatedProjectId`, `new-convo-magic-workspace-selected`).
 pub fn register_family_workspace_project(workspace_dir: &Path, display_name: &str) -> Result<()> {
+    let _ = register_family_workspace_project_with_options(workspace_dir, display_name, false)?;
+    Ok(())
+}
+
+pub fn register_family_workspace_project_with_options(
+    workspace_dir: &Path,
+    display_name: &str,
+    select_as_active: bool,
+) -> Result<String> {
     let Some(home) = dirs::home_dir() else {
-        return Ok(());
+        return Ok(EASY2AGY_PROJECT_ID.to_string());
     };
     let projects_dir = home.join(".gemini").join("config").join("projects");
     std::fs::create_dir_all(&projects_dir)?;
+
+    // Clean up legacy invalid non-hex UUID file written by earlier builds
+    let legacy_file = projects_dir.join(format!("{}.json", LEGACY_INVALID_PROJECT_ID));
+    if legacy_file.exists() {
+        let _ = std::fs::remove_file(&legacy_file);
+    }
 
     let uri = path_to_antigravity_file_uri(workspace_dir);
     let project_json = serde_json::json!({
@@ -556,33 +589,199 @@ pub fn register_family_workspace_project(workspace_dir: &Path, display_name: &st
     let proj_file = projects_dir.join(format!("{}.json", EASY2AGY_PROJECT_ID));
     std::fs::write(&proj_file, serde_json::to_string_pretty(&project_json)?)?;
 
-    // If Antigravity hasn't stored a lastCreatedProjectId yet (fresh family PC), set our family workspace!
     if let Some(cfg_dir) = dirs::config_dir() {
         let app_storage_path = cfg_dir.join("Antigravity").join("app_storage.json");
-        if app_storage_path.exists() {
-            if let Ok(text) = std::fs::read_to_string(&app_storage_path) {
-                if let Ok(mut map) = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&text) {
-                    let missing_last = map
-                        .get("lastCreatedProjectId")
-                        .and_then(|v| v.as_str())
-                        .map(|s| s.trim().is_empty())
-                        .unwrap_or(true);
-                    if missing_last {
-                        map.insert(
-                            "lastCreatedProjectId".to_string(),
-                            serde_json::Value::String(EASY2AGY_PROJECT_ID.to_string()),
-                        );
-                        let _ = std::fs::write(
-                            &app_storage_path,
-                            serde_json::to_string_pretty(&map).unwrap_or_default(),
-                        );
-                    }
-                }
-            }
-        }
+        let _ = update_app_storage_json_for_project(
+            &app_storage_path,
+            &projects_dir,
+            EASY2AGY_PROJECT_ID,
+            select_as_active,
+        );
     }
 
+    Ok(EASY2AGY_PROJECT_ID.to_string())
+}
+
+pub fn update_app_storage_json_for_project(
+    app_storage_path: &Path,
+    projects_dir: &Path,
+    project_id: &str,
+    select_as_active: bool,
+) -> Result<()> {
+    if let Some(parent) = app_storage_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut map: serde_json::Map<String, serde_json::Value> = if app_storage_path.exists() {
+        std::fs::read_to_string(app_storage_path)
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default()
+    } else {
+        serde_json::Map::new()
+    };
+
+    // Update `projectsOrder` (JSON-encoded string array inside app_storage.json)
+    let mut order: Vec<String> = map
+        .get("projectsOrder")
+        .and_then(|v| {
+            if let Some(s) = v.as_str() {
+                serde_json::from_str::<Vec<String>>(s).ok()
+            } else {
+                v.as_array().map(|arr| {
+                    arr.iter()
+                        .filter_map(|x| x.as_str().map(str::to_string))
+                        .collect()
+                })
+            }
+        })
+        .unwrap_or_default();
+    order.retain(|id| id != LEGACY_INVALID_PROJECT_ID && !id.trim().is_empty());
+    if !order.iter().any(|id| id == project_id) {
+        order.insert(0, project_id.to_string());
+    }
+    map.insert(
+        "projectsOrder".to_string(),
+        serde_json::Value::String(serde_json::to_string(&order).unwrap_or_else(|_| "[]".into())),
+    );
+
+    let current_selected = map
+        .get("new-convo-last-selected-project")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    let cur_sel_missing_or_invalid = current_selected.is_empty()
+        || current_selected == LEGACY_INVALID_PROJECT_ID
+        || current_selected == "outside-of-project"
+        || !projects_dir.join(format!("{}.json", current_selected)).exists();
+
+    let current_last_created = map
+        .get("lastCreatedProjectId")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    let last_created_missing_or_invalid = current_last_created.is_empty()
+        || current_last_created == LEGACY_INVALID_PROJECT_ID
+        || !projects_dir.join(format!("{}.json", current_last_created)).exists();
+
+    if select_as_active || cur_sel_missing_or_invalid {
+        map.insert(
+            "new-convo-last-selected-project".to_string(),
+            serde_json::Value::String(project_id.to_string()),
+        );
+        map.insert(
+            "new-convo-magic-workspace-selected".to_string(),
+            serde_json::Value::String("false".to_string()),
+        );
+    }
+    if select_as_active || last_created_missing_or_invalid {
+        map.insert(
+            "lastCreatedProjectId".to_string(),
+            serde_json::Value::String(project_id.to_string()),
+        );
+    }
+
+    std::fs::write(app_storage_path, serde_json::to_string_pretty(&map)?)?;
     Ok(())
+}
+
+pub fn build_antigravity_open_deeplink(prompt: &str) -> String {
+    let encoded: String = url::form_urlencoded::byte_serialize(prompt.trim().as_bytes()).collect();
+    format!("antigravity://open?prompt={}", encoded)
+}
+
+pub fn open_antigravity_deeplink(
+    exe_path: Option<&Path>,
+    proxy_port: Option<u16>,
+    deeplink_url: &str,
+) -> Result<()> {
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(exe) = exe_path.filter(|p| p.exists()) {
+            let mut cmd = Command::new(exe);
+            cmd.arg("--force-renderer-accessibility").arg(deeplink_url);
+            if let Some(port) = proxy_port {
+                let proxy_url = format!("http://127.0.0.1:{}", port);
+                cmd.env("HTTP_PROXY", &proxy_url)
+                    .env("HTTPS_PROXY", &proxy_url)
+                    .env("ALL_PROXY", &proxy_url)
+                    .env("http_proxy", &proxy_url)
+                    .env("https_proxy", &proxy_url)
+                    .env("NO_PROXY", "localhost,127.0.0.1,::1,*.local");
+            }
+            cmd.spawn()
+                .with_context(|| format!("无法通过 Antigravity 打开链接：{}", exe.display()))?;
+            return Ok(());
+        }
+        crate::win_sys::open_url_in_browser(deeplink_url);
+        Ok(())
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (exe_path, proxy_port);
+        Command::new("open")
+            .arg(deeplink_url)
+            .spawn()
+            .context("无法打开 Antigravity 深度链接")?;
+        Ok(())
+    }
+}
+
+/// Build a self-contained prompt listing staged files + inline excerpts for text-like documents
+/// so Antigravity immediately sees the content inside its chat canvas.
+pub fn build_staged_files_prompt(
+    staged_dir: &Path,
+    staged_file_paths: &[PathBuf],
+    instruction: Option<&str>,
+) -> String {
+    let instr = instruction
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("请帮我查看并协助处理这些文件。");
+
+    let mut out = format!("{}\n\n已放入目录：{}\n文件清单：\n", instr, staged_dir.display());
+    for p in staged_file_paths {
+        out.push_str(&format!("- {}\n", p.display()));
+    }
+
+    let mut excerpts_added = 0usize;
+    let mut total_chars = 0usize;
+    for p in staged_file_paths {
+        if excerpts_added >= 3 || total_chars >= 3500 {
+            break;
+        }
+        let ext = p
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if !matches!(
+            ext.as_str(),
+            "txt" | "md" | "markdown" | "csv" | "tsv" | "json" | "log" | "yaml" | "yml"
+        ) {
+            continue;
+        }
+        if let Ok(bytes) = std::fs::read(p) {
+            let text = String::from_utf8_lossy(&bytes);
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let budget = (3500 - total_chars).min(1500);
+            let clipped: String = trimmed.chars().take(budget).collect();
+            let more = trimmed.chars().count() > clipped.chars().count();
+            let fname = p.file_name().and_then(|s| s.to_str()).unwrap_or("文件");
+            out.push_str(&format!(
+                "\n【{} 内容预览】\n{}{}\n",
+                fname,
+                clipped,
+                if more { "\n...（更多内容请直接读取上方路径）" } else { "" }
+            ));
+            total_chars += clipped.chars().count();
+            excerpts_added += 1;
+        }
+    }
+    out
 }
 
 pub fn path_to_antigravity_file_uri(path: &Path) -> String {
@@ -667,12 +866,20 @@ pub fn write_local_bridge_manifest(
         "header": "X-Easy2AGY-Token",
         "workspace": workspace_dir.display().to_string(),
         "endpoints": [
+            "GET  /api/engineering/schema",
+            "POST /api/engineering/invoke",
+            "GET  /api/cu/windows",
+            "POST /api/cu/inspect",
+            "POST /api/cu/screenshot",
+            "POST /api/cu/act",
             "POST /api/agent/gemini/open",
+            "POST /api/agent/translate/open",
             "POST /api/agent/notebooklm/open",
             "POST /api/agent/ui/control",
-            "GET /api/agent/windows",
+            "GET  /api/agent/windows",
+            "POST /api/agent/windows/action",
             "POST /api/agent/proxy/heal",
-            "GET /api/agent/logs",
+            "GET  /api/agent/logs",
             "POST /api/agent/quota"
         ]
     });
@@ -783,7 +990,9 @@ pub fn launch_antigravity(exe_path: &Path, proxy_port: u16, workspace_dir: Optio
     #[cfg(target_os = "windows")]
     {
         let mut cmd = Command::new(exe_path);
-        cmd.env("HTTP_PROXY", &proxy_url)
+        // Enable Chromium accessibility tree so UI Automation / Computer-Use can locate elements inside Antigravity
+        cmd.arg("--force-renderer-accessibility")
+            .env("HTTP_PROXY", &proxy_url)
             .env("HTTPS_PROXY", &proxy_url)
             .env("ALL_PROXY", &proxy_url)
             .env("http_proxy", &proxy_url)
@@ -791,8 +1000,6 @@ pub fn launch_antigravity(exe_path: &Path, proxy_port: u16, workspace_dir: Optio
             .env("NO_PROXY", "localhost,127.0.0.1,::1,*.local");
         if let Some(ws) = workspace_dir {
             if ws.exists() {
-                // Pass workspace path BOTH as positional folder argument and current_dir
-                // so Antigravity opens straight into the pre-configured family workspace!
                 cmd.arg(ws);
                 cmd.current_dir(ws);
             }
@@ -838,5 +1045,52 @@ mod tests {
         let u = path_to_antigravity_file_uri(Path::new(r"D:\Easy2AGY_App\我的AI工作区"));
         assert!(u.starts_with("file:///d%3A/Easy2AGY_App/"));
         assert!(!u.contains('\\'));
+    }
+
+    #[test]
+    fn project_id_is_valid_hex_uuid() {
+        let re = Regex::new(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$").unwrap();
+        assert!(re.is_match(EASY2AGY_PROJECT_ID));
+        assert!(!re.is_match(LEGACY_INVALID_PROJECT_ID));
+    }
+
+    #[test]
+    fn update_app_storage_handles_fresh_and_legacy_entries() {
+        let tmp = std::env::temp_dir().join(format!("e2agy_storage_test_{}", rand::random::<u32>()));
+        let projects_dir = tmp.join("projects");
+        std::fs::create_dir_all(&projects_dir).unwrap();
+        std::fs::write(projects_dir.join(format!("{}.json", EASY2AGY_PROJECT_ID)), "{}").unwrap();
+
+        let storage = tmp.join("Antigravity").join("app_storage.json");
+        // Fresh file doesn't exist yet
+        update_app_storage_json_for_project(&storage, &projects_dir, EASY2AGY_PROJECT_ID, false).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&storage).unwrap()).unwrap();
+        assert_eq!(v["new-convo-last-selected-project"].as_str(), Some(EASY2AGY_PROJECT_ID));
+        assert_eq!(v["lastCreatedProjectId"].as_str(), Some(EASY2AGY_PROJECT_ID));
+        assert_eq!(v["new-convo-magic-workspace-selected"].as_str(), Some("false"));
+
+        // Existing file with legacy invalid ID gets cleaned up
+        let legacy_json = serde_json::json!({
+            "projectsOrder": serde_json::to_string(&vec![LEGACY_INVALID_PROJECT_ID, "keep-me"]).unwrap(),
+            "new-convo-last-selected-project": LEGACY_INVALID_PROJECT_ID,
+            "lastCreatedProjectId": LEGACY_INVALID_PROJECT_ID
+        });
+        std::fs::write(&storage, serde_json::to_string(&legacy_json).unwrap()).unwrap();
+        update_app_storage_json_for_project(&storage, &projects_dir, EASY2AGY_PROJECT_ID, true).unwrap();
+        let v2: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&storage).unwrap()).unwrap();
+        let order: Vec<String> = serde_json::from_str(v2["projectsOrder"].as_str().unwrap()).unwrap();
+        assert!(!order.contains(&LEGACY_INVALID_PROJECT_ID.to_string()));
+        assert_eq!(order[0], EASY2AGY_PROJECT_ID);
+        assert_eq!(v2["new-convo-last-selected-project"].as_str(), Some(EASY2AGY_PROJECT_ID));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn deeplink_encodes_chinese_prompt() {
+        let dl = build_antigravity_open_deeplink("帮我总结报告");
+        assert!(dl.starts_with("antigravity://open?prompt="));
+        assert!(!dl.contains(' '));
+        assert!(dl.contains('%'));
     }
 }

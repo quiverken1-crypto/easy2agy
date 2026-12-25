@@ -677,34 +677,19 @@ pub async fn query_internal_agy_plan(
     user_text: &str,
 ) -> Result<AgyAssistPlan> {
     let prompt = format!(
-        "你是 Easy2AGY 家庭助手内置的 Antigravity 控制大脑。请用通俗亲切的简体中文帮助家庭用户操控软件或解答疑问。\n\
+        "你是 Easy2AGY 家庭助手内置的 Antigravity 控制大脑。请用通俗亲切的简体中文帮助家庭用户操控软件、Antigravity 桌面端或外部软件并解答疑问。\n\
         【硬性规则】\n\
         1. 严禁调用任何终端/Shell/文件/网络工具！只输出一行严格 JSON：{{\"actions\":[...],\"reply\":\"简短中文答复\"}}。\n\
-        2. 绝不擅自输出 open_gemini，除非用户明确说出 Gemini / 杰米尼 / 侧窗 / 定时任务。\n\
-        3. 如果只是普通问答或教程，输出 {{\"actions\":[],\"reply\":\"你的回答\"}}；如需操控软件，把需要执行的动作按顺序放入 actions 数组（支持多动作连发）。\n\
-        【当前软件实时状态】\n\
+        2. 绝不擅自输出 window.open_gemini / open_gemini，除非用户明确说出 Gemini / 杰米尼 / 侧窗 / 定时任务。\n\
+        3. 如果只是普通问答，输出 {{\"actions\":[],\"reply\":\"你的回答\"}}；如需操作，把动作按顺序放入 actions 数组（支持多动作连发，优先使用 {{\"op\":\"domain.method\",\"params\":{{...}}}} 格式）。\n\
+        4. 操作 Antigravity 或外部桌面软件时，优先使用 agy.*（打开项目/发送文件）或 cu.*（UIA 元素定位点击 + 虚拟输入 + 视觉截图坐标辅助）。\n\
+        【当前软件与桌面实时状态】\n\
         {state}\n\
-        【全部可用内部控制动作 actions】\n\
-        - {{\"type\":\"ui_control\",\"navigate\":\"home|docs|monitor|tools|network\",\"theme\":\"dark|light\",\"scale\":\"normal|large\",\"open_tool\":\"settings|close_settings|diagnostics|outputs|doc_manager|organize_desktop|organize_downloads|format_convert|doc_summary|study_notebook|workspace_upload|close_modals\"}}\n\
-        - {{\"type\":\"open_translate\",\"text\":\"可选待翻译文本\",\"toggle\":false,\"always_on_top\":false}}\n\
-        - {{\"type\":\"open_gemini\",\"prompt\":\"可选问题\",\"create_task\":false,\"toggle\":false,\"always_on_top\":false}}\n\
-        - {{\"type\":\"open_notebook\",\"title\":\"可选标题\",\"pick_files\":false}}\n\
-        - {{\"type\":\"open_browser\",\"url\":\"https://...\",\"title\":\"可选标题\"}}\n\
-        - {{\"type\":\"window_action\",\"kind\":\"gemini|translate|notebooklm|browser|antigravity\",\"id\":\"可选窗口ID\",\"action\":\"focus|close|pin|toggle\"}}\n\
-        - {{\"type\":\"proxy_heal\"}}\n\
-        - {{\"type\":\"proxy_speedtest\"}}\n\
-        - {{\"type\":\"proxy_auto_route\"}}\n\
-        - {{\"type\":\"proxy_routing_mode\",\"mode\":\"rule_social|smart_ai_only|global_overseas\"}}\n\
-        - {{\"type\":\"proxy_toggle\",\"running\":true}}\n\
-        - {{\"type\":\"account_login\"}} 或 {{\"type\":\"account_switch\"}}\n\
-        - {{\"type\":\"desktop_restore\",\"backup_id\":\"可选留空用最新\"}}\n\
-        - {{\"type\":\"run_diag\"}} 或 {{\"type\":\"diag_fix\"}}\n\
-        - {{\"type\":\"check_update\"}} 或 {{\"type\":\"apply_update\"}}\n\
-        - {{\"type\":\"open_folder\",\"target\":\"workspace|outputs|projects|summaries|converted|logs|install\"}}\n\
-        - {{\"type\":\"toggle_setting\",\"key\":\"auto_start_on_login|minimize_to_tray|auto_heal_proxy|floating_helper_enabled|auto_check_update_on_start\",\"value\":true}}\n\
-        - {{\"type\":\"dismiss_quota\"}} / {{\"type\":\"launch_agy\"}} / {{\"type\":\"prepare_converter_tools\"}}\n\n\
+        【全部可用工程接口与 Computer-Use 动作】\n\
+        {catalog}\n\n\
         用户需求：{user}",
         state = live_state_summary,
+        catalog = crate::engineering::compact_prompt_catalog(),
         user = user_text
     );
 
