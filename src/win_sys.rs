@@ -55,6 +55,114 @@ pub struct CurrentSystemProxy {
     pub override_list: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MonitorWorkArea {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub scale_factor: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AdaptiveWindowSpec {
+    pub logical_w: f64,
+    pub logical_h: f64,
+    pub min_w: f64,
+    pub min_h: f64,
+    pub pos_x: i32,
+    pub pos_y: i32,
+    pub sidecar_w: f64,
+    pub notebook_w: f64,
+    pub notebook_h: f64,
+    pub browser_w: f64,
+    pub browser_h: f64,
+}
+
+/// Compute harmonious, resolution- & DPI-adaptive window dimensions and centered position
+/// from the physical monitor work area (excluding taskbar/dock) and DPI scale factor.
+pub fn compute_adaptive_window_geometry(area: MonitorWorkArea) -> AdaptiveWindowSpec {
+    let sf = area.scale_factor.clamp(1.0, 4.0);
+    let work_w = (area.width as f64 / sf).max(640.0);
+    let work_h = (area.height as f64 / sf).max(480.0);
+    let mon_ar = (work_w / work_h).clamp(1.1, 3.0);
+
+    // Harmoniously echo the monitor's aspect ratio without becoming too stretched on ultrawides
+    // or too boxy on 4:3 displays.
+    let target_ar = (mon_ar * 0.82).clamp(1.36, 1.54);
+
+    // Adaptive viewport fill ratio: more generous on compact screens so nothing feels cramped,
+    // comfortably proportioned on 1080p / 2K / 4K so the window feels balanced and unfragmented.
+    let height_fill = if work_h <= 760.0 {
+        0.84
+    } else if work_h <= 1080.0 {
+        0.74
+    } else if work_h <= 1500.0 {
+        0.66
+    } else {
+        0.56
+    };
+    let width_fill = if work_w <= 1366.0 {
+        0.76
+    } else if work_w <= 2000.0 {
+        0.64
+    } else if work_w <= 2800.0 {
+        0.56
+    } else {
+        0.46
+    };
+
+    let margin_w = if work_w <= 1100.0 { 24.0 } else { 48.0 };
+    let margin_h = if work_h <= 720.0 { 20.0 } else { 44.0 };
+    let max_w = (work_w - margin_w).max(640.0);
+    let max_h = (work_h - margin_h).max(460.0);
+
+    let mut logical_h = (work_h * height_fill).clamp(540.0, 1080.0).min(max_h);
+    let mut logical_w = (logical_h * target_ar)
+        .min(work_w * width_fill)
+        .clamp(780.0, 1640.0)
+        .min(max_w);
+
+    // Re-harmonize height if width cap pulled the aspect ratio too tall
+    if logical_w / logical_h < 1.28 {
+        logical_h = (logical_w / 1.36).clamp(480.0, max_h);
+    }
+
+    logical_w = logical_w.round();
+    logical_h = logical_h.round();
+
+    let min_w = (work_w * 0.56).clamp(660.0, 760.0).min(logical_w).round();
+    let min_h = (work_h * 0.60).clamp(480.0, 560.0).min(logical_h).round();
+
+    let phys_w = (logical_w * sf).round() as i32;
+    let phys_h = (logical_h * sf).round() as i32;
+    let pos_x = area.x + ((area.width as i32 - phys_w) / 2).max(0);
+    let pos_y = area.y + ((area.height as i32 - phys_h) / 2).max(0);
+
+    let sidecar_w = (work_w * 0.27)
+        .clamp(370.0, 500.0)
+        .min((work_w - logical_w + 180.0).max(360.0))
+        .round();
+    let notebook_w = (work_w * 0.64).clamp(760.0, 1320.0).min(max_w).round();
+    let notebook_h = (work_h * 0.76).clamp(540.0, 960.0).min(max_h).round();
+    let browser_w = (work_w * 0.70).clamp(820.0, 1440.0).min(max_w).round();
+    let browser_h = (work_h * 0.80).clamp(560.0, 1000.0).min(max_h).round();
+
+    AdaptiveWindowSpec {
+        logical_w,
+        logical_h,
+        min_w,
+        min_h,
+        pos_x,
+        pos_y,
+        sidecar_w,
+        notebook_w,
+        notebook_h,
+        browser_w,
+        browser_h,
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct RunningProcesses {
     pub antigravity_running: bool,
@@ -134,6 +242,110 @@ pub fn validate_install_dir(path: &Path) -> Result<f64> {
         );
     }
     Ok(free_gb)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ExternalProxyInfo {
+    pub app_name: String,
+    pub server: String,
+    pub port: Option<u16>,
+    pub reachable: bool,
+}
+
+/// Parse a local loopback proxy port from a Windows/macOS system proxy server string
+/// (supports `"127.0.0.1:7897"`, `"http=127.0.0.1:7897;https=127.0.0.1:7897"`, `"localhost:7890"`).
+pub fn parse_local_proxy_port(server: &str) -> Option<u16> {
+    let trimmed = server.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    for segment in trimmed.split(';') {
+        let seg = segment.trim();
+        let addr = seg.split_once('=').map(|(_, v)| v.trim()).unwrap_or(seg);
+        let addr = addr
+            .strip_prefix("http://")
+            .or_else(|| addr.strip_prefix("https://"))
+            .or_else(|| addr.strip_prefix("socks5://"))
+            .unwrap_or(addr);
+        if let Some((host, port_s)) = addr.rsplit_once(':') {
+            let h = host.trim().to_ascii_lowercase();
+            if matches!(h.as_str(), "127.0.0.1" | "localhost" | "[::1]") {
+                if let Ok(port) = port_s.trim().parse::<u16>() {
+                    if port > 0 {
+                        return Some(port);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Detect whether another local proxy client (Clash Verge, Clash for Windows, FlClash, Mihomo Party,
+/// v2rayN, etc.) is already actively running and serving a healthy proxy or TUN interface.
+/// Returns `Some(ExternalProxyInfo)` when Easy2AGY should coexist peacefully instead of hijacking
+/// system proxy or starting a duplicate Mihomo core.
+pub fn detect_active_external_proxy() -> Option<ExternalProxyInfo> {
+    let procs = detect_running_processes();
+    let sys = read_current_system_proxy().ok();
+
+    // Case 1: System proxy is already enabled and points to a non-Easy2AGY proxy server
+    if let Some(ref cur) = sys {
+        if cur.enabled && !cur.server.trim().is_empty() && !looks_like_easy2agy_proxy(&cur.server) {
+            let port_opt = parse_local_proxy_port(&cur.server);
+            let reachable = port_opt
+                .map(|p| {
+                    std::net::TcpStream::connect_timeout(
+                        &std::net::SocketAddr::from(([127, 0, 0, 1], p)),
+                        std::time::Duration::from_millis(250),
+                    )
+                    .is_ok()
+                })
+                .unwrap_or(true);
+            if reachable || !procs.other_proxies.is_empty() {
+                let app_name = procs
+                    .other_proxies
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| "本机代理软件".to_string());
+                return Some(ExternalProxyInfo {
+                    app_name,
+                    server: cur.server.clone(),
+                    port: port_opt,
+                    reachable,
+                });
+            }
+        }
+    }
+
+    // Case 2: External Clash/proxy process is running (e.g. TUN mode or non-system-proxy mode)
+    if !procs.other_proxies.is_empty() {
+        let app_name = procs.other_proxies.join(" / ");
+        // Probe common Clash / v2rayN local mixed ports so Antigravity/CLI can also reuse it if open
+        let common_ports: &[u16] = &[7897, 7890, 7891, 10808, 10809, 2080, 20171];
+        let mut found_port = None;
+        for &p in common_ports {
+            if std::net::TcpStream::connect_timeout(
+                &std::net::SocketAddr::from(([127, 0, 0, 1], p)),
+                std::time::Duration::from_millis(120),
+            )
+            .is_ok()
+            {
+                found_port = Some(p);
+                break;
+            }
+        }
+        return Some(ExternalProxyInfo {
+            app_name,
+            server: found_port
+                .map(|p| format!("127.0.0.1:{}", p))
+                .unwrap_or_else(|| "TUN / 系统路由".to_string()),
+            port: found_port,
+            reachable: true,
+        });
+    }
+
+    None
 }
 
 pub fn looks_like_easy2agy_proxy(server: &str) -> bool {
@@ -777,9 +989,15 @@ $s3.Save();"#,
             }
             for (proc_name, label) in [
                 ("clash-verge.exe", "Clash Verge"),
+                ("verge-mihomo.exe", "Clash Verge"),
+                ("clash-verge-service.exe", "Clash Verge"),
                 ("clash for windows.exe", "Clash for Windows"),
                 ("clash-nyanpasu.exe", "Clash Nyanpasu"),
+                ("mihomo party.exe", "Mihomo Party"),
+                ("sparkle.exe", "Sparkle"),
                 ("flclash.exe", "FlClash"),
+                ("flclashcore.exe", "FlClash"),
+                ("hiddify.exe", "Hiddify"),
                 ("v2rayn.exe", "v2rayN"),
                 ("nekoray.exe", "NekoRay"),
                 ("shadowsocks.exe", "Shadowsocks"),
@@ -1105,6 +1323,131 @@ $s3.Save();"#,
             }
         }
         found
+    }
+
+    pub fn get_primary_monitor_work_area(scale_factor: f64) -> Option<MonitorWorkArea> {
+        use windows_sys::Win32::Foundation::POINT;
+        use windows_sys::Win32::Graphics::Gdi::{
+            GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
+        };
+        unsafe {
+            let hmon = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+            if hmon.is_null() {
+                return None;
+            }
+            let mut mi: MONITORINFO = std::mem::zeroed();
+            mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+            if GetMonitorInfoW(hmon, &mut mi) == 0 {
+                return None;
+            }
+            let w = (mi.rcWork.right - mi.rcWork.left).max(0) as u32;
+            let h = (mi.rcWork.bottom - mi.rcWork.top).max(0) as u32;
+            if w == 0 || h == 0 {
+                return None;
+            }
+            Some(MonitorWorkArea {
+                x: mi.rcWork.left,
+                y: mi.rcWork.top,
+                width: w,
+                height: h,
+                scale_factor: scale_factor.max(1.0),
+            })
+        }
+    }
+
+    pub fn get_window_monitor_work_area(hwnd: isize, scale_factor: f64) -> Option<MonitorWorkArea> {
+        use windows_sys::Win32::Foundation::HWND;
+        use windows_sys::Win32::Graphics::Gdi::{
+            GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+        };
+        if hwnd == 0 {
+            return get_primary_monitor_work_area(scale_factor);
+        }
+        unsafe {
+            let hmon = MonitorFromWindow(hwnd as HWND, MONITOR_DEFAULTTONEAREST);
+            if hmon.is_null() {
+                return get_primary_monitor_work_area(scale_factor);
+            }
+            let mut mi: MONITORINFO = std::mem::zeroed();
+            mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+            if GetMonitorInfoW(hmon, &mut mi) == 0 {
+                return get_primary_monitor_work_area(scale_factor);
+            }
+            let w = (mi.rcWork.right - mi.rcWork.left).max(0) as u32;
+            let h = (mi.rcWork.bottom - mi.rcWork.top).max(0) as u32;
+            if w == 0 || h == 0 {
+                return None;
+            }
+            Some(MonitorWorkArea {
+                x: mi.rcWork.left,
+                y: mi.rcWork.top,
+                width: w,
+                height: h,
+                scale_factor: scale_factor.max(1.0),
+            })
+        }
+    }
+
+    /// Query the exact visible window frame rectangle (excluding Windows 10/11 DWM invisible
+    /// resize shadow borders) as `(left, top, right, bottom)` in physical screen pixels.
+    pub fn get_dwm_visible_rect(hwnd: isize) -> Option<(i32, i32, i32, i32)> {
+        use windows_sys::Win32::Foundation::{HWND, RECT};
+        use windows_sys::Win32::Graphics::Dwm::{
+            DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS,
+        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect;
+        if hwnd == 0 {
+            return None;
+        }
+        let mut rc: RECT = unsafe { std::mem::zeroed() };
+        let hr = unsafe {
+            DwmGetWindowAttribute(
+                hwnd as HWND,
+                DWMWA_EXTENDED_FRAME_BOUNDS as u32,
+                &mut rc as *mut RECT as *mut _,
+                std::mem::size_of::<RECT>() as u32,
+            )
+        };
+        if hr == 0 && rc.right > rc.left && rc.bottom > rc.top {
+            return Some((rc.left, rc.top, rc.right, rc.bottom));
+        }
+        let ok = unsafe { GetWindowRect(hwnd as HWND, &mut rc) };
+        if ok != 0 && rc.right > rc.left && rc.bottom > rc.top {
+            Some((rc.left, rc.top, rc.right, rc.bottom))
+        } else {
+            None
+        }
+    }
+
+    /// Apply Windows 10/11 DWM immersive dark/light titlebar and Windows 11 rounded corners.
+    /// Safely ignored on older Windows builds that don't support an attribute.
+    pub fn apply_dwm_window_styling(hwnd: isize, dark_mode: bool, rounded_corners: bool) {
+        use windows_sys::Win32::Foundation::HWND;
+        use windows_sys::Win32::Graphics::Dwm::{
+            DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
+        };
+        if hwnd == 0 {
+            return;
+        }
+        let dark: i32 = if dark_mode { 1 } else { 0 };
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                hwnd as HWND,
+                DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+                &dark as *const i32 as *const _,
+                std::mem::size_of::<i32>() as u32,
+            );
+            if rounded_corners {
+                // DWMWCP_ROUND = 2 (Windows 11+)
+                let pref: u32 = 2;
+                let _ = DwmSetWindowAttribute(
+                    hwnd as HWND,
+                    DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+                    &pref as *const u32 as *const _,
+                    std::mem::size_of::<u32>() as u32,
+                );
+            }
+        }
     }
 }
 
@@ -1433,9 +1776,14 @@ mod platform_impl {
             }
             for (k, label) in [
                 ("clash-verge", "Clash Verge"),
+                ("verge-mihomo", "Clash Verge"),
                 ("clashx", "ClashX"),
-                ("mihomo", "Mihomo"),
+                ("clash-nyanpasu", "Clash Nyanpasu"),
+                ("mihomo party", "Mihomo Party"),
+                ("flclash", "FlClash"),
+                ("hiddify", "Hiddify"),
                 ("surge", "Surge"),
+                ("sing-box", "sing-box"),
             ] {
                 if text.contains(k) {
                     res.other_proxies.push(label.to_string());
@@ -1536,6 +1884,20 @@ mod platform_impl {
     }
 
     pub fn install_shutdown_proxy_listener() {}
+
+    pub fn get_primary_monitor_work_area(_scale_factor: f64) -> Option<MonitorWorkArea> {
+        None
+    }
+
+    pub fn get_window_monitor_work_area(_hwnd: isize, _scale_factor: f64) -> Option<MonitorWorkArea> {
+        None
+    }
+
+    pub fn get_dwm_visible_rect(_hwnd: isize) -> Option<(i32, i32, i32, i32)> {
+        None
+    }
+
+    pub fn apply_dwm_window_styling(_hwnd: isize, _dark_mode: bool, _rounded_corners: bool) {}
 }
 
 pub use platform_impl::*;
@@ -1615,12 +1977,56 @@ mod tests {
         assert!(looks_like_easy2agy_proxy("127.0.0.1:17890"));
         assert!(looks_like_easy2agy_proxy("127.0.0.1:17940"));
         assert!(!looks_like_easy2agy_proxy("127.0.0.1:7890"));
+        assert!(!looks_like_easy2agy_proxy("127.0.0.1:7897"));
         assert!(!looks_like_easy2agy_proxy("proxy.corp.local:8080"));
+        assert_eq!(parse_local_proxy_port("127.0.0.1:7897"), Some(7897));
+        assert_eq!(parse_local_proxy_port("http=127.0.0.1:7890;https=127.0.0.1:7890"), Some(7890));
+        assert_eq!(parse_local_proxy_port("localhost:10809"), Some(10809));
+        assert_eq!(parse_local_proxy_port("proxy.corp.local:8080"), None);
     }
 
     #[test]
     fn native_process_scan_and_memory_trim_succeed() {
         let _procs = detect_running_processes();
         trim_current_process_memory();
+    }
+
+    #[test]
+    fn adaptive_window_geometry_scales_cleanly_across_resolutions() {
+        let cases = [
+            // 1280x720 laptop (work height 680)
+            MonitorWorkArea { x: 0, y: 0, width: 1280, height: 680, scale_factor: 1.0 },
+            // 1366x768 laptop (work height 728)
+            MonitorWorkArea { x: 0, y: 0, width: 1366, height: 728, scale_factor: 1.0 },
+            // 1920x1080 @ 100%
+            MonitorWorkArea { x: 0, y: 0, width: 1920, height: 1040, scale_factor: 1.0 },
+            // 1920x1080 @ 150% (logical 1280x693)
+            MonitorWorkArea { x: 0, y: 0, width: 1920, height: 1040, scale_factor: 1.5 },
+            // 2560x1440 @ 100%
+            MonitorWorkArea { x: 0, y: 0, width: 2560, height: 1400, scale_factor: 1.0 },
+            // 3440x1440 ultrawide @ 100%
+            MonitorWorkArea { x: 0, y: 0, width: 3440, height: 1400, scale_factor: 1.0 },
+            // 3840x2160 4K @ 100%
+            MonitorWorkArea { x: 0, y: 0, width: 3840, height: 2120, scale_factor: 1.0 },
+            // 3840x2160 4K @ 150%
+            MonitorWorkArea { x: 0, y: 0, width: 3840, height: 2120, scale_factor: 1.5 },
+        ];
+        let mut specs = Vec::new();
+        for area in cases {
+            let s = compute_adaptive_window_geometry(area);
+            let work_w = area.width as f64 / area.scale_factor;
+            let work_h = area.height as f64 / area.scale_factor;
+            assert!(s.logical_w < work_w, "width {} must fit work_w {}", s.logical_w, work_w);
+            assert!(s.logical_h < work_h, "height {} must fit work_h {}", s.logical_h, work_h);
+            assert!(s.min_w <= s.logical_w && s.min_h <= s.logical_h);
+            assert!(s.pos_x >= area.x && s.pos_y >= area.y);
+            assert!(s.sidecar_w >= 360.0 && s.sidecar_w <= 500.0);
+            let ar = s.logical_w / s.logical_h;
+            assert!(ar >= 1.25 && ar <= 1.60, "aspect ratio {} out of balanced range", ar);
+            specs.push(s);
+        }
+        // Higher logical resolution should produce larger window than 1280x720
+        assert!(specs[4].logical_w > specs[0].logical_w);
+        assert!(specs[6].logical_w > specs[2].logical_w);
     }
 }

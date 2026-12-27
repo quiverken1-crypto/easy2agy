@@ -17,6 +17,16 @@ const GITHUB_MIRRORS: &[&str] = &[
     "https://gh-proxy.com/",
 ];
 
+pub const CURRENT_CHANGELOG_TITLE: &str = "视觉与体验全面升级";
+pub const CURRENT_CHANGELOG_ITEMS: &[&str] = &[
+    "窗体顶部无边框无缝融入画布，深浅主题下不再出现割裂标题栏",
+    "首页主标题升级典雅艺术衬线字体与开场打字动画，彻底修复字母下沿裁切",
+    "智能识别本机已运行的 Clash 等代理软件，自动避让复用，不再抢占系统代理",
+    "打开窗口自动适配屏幕分辨率与比例，界面文字跟随窗口与高分屏自适应缩放",
+    "修复侧窗首次展开在左侧闪现与麦克风每次弹窗授权问题，关闭笔记本后自动重排编号",
+    "新增退出时保存窗口开启状态询问（支持不再提醒）、动态线路筛选与额度/会员一键邮件反馈",
+];
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct AppUpdateInfo {
     pub current_version: String,

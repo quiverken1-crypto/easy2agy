@@ -346,6 +346,40 @@ pub fn has_webview_session_cookies(install_dir: &Path, account_id: &str) -> bool
     false
 }
 
+/// Behavior when exiting the app regarding saving currently open child/sidecar windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExitSaveMode {
+    Ask,
+    AlwaysSave,
+    NeverSave,
+}
+
+impl Default for ExitSaveMode {
+    fn default() -> Self {
+        Self::Ask
+    }
+}
+
+/// Snapshot of a single open managed window saved across app restarts.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SavedWindowEntry {
+    pub kind: String, // "gemini" | "translate" | "notebooklm" | "browser"
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub always_on_top: bool,
+}
+
+/// Saved open-window workspace state restored on next startup.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct SavedSessionState {
+    #[serde(default)]
+    pub windows: Vec<SavedWindowEntry>,
+}
+
 /// Persistent local state stored in `<install_dir>/data/state.json`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LocalState {
@@ -376,12 +410,22 @@ pub struct LocalState {
     pub auto_heal_proxy: bool,
     #[serde(default = "default_true")]
     pub auto_route_mode: bool,
+    /// When true (default), if another local Clash/proxy client is already running on this PC,
+    /// Easy2AGY automatically yields and reuses that proxy without overwriting Windows system proxy.
+    #[serde(default = "default_true")]
+    pub yield_to_external_proxy: bool,
     #[serde(default)]
     pub auto_start_on_login: bool,
     #[serde(default = "default_true")]
     pub floating_helper_enabled: bool,
     #[serde(default)]
     pub dismissed_update_tag: Option<String>,
+    #[serde(default)]
+    pub seen_changelog_version: Option<String>,
+    #[serde(default)]
+    pub exit_save_mode: ExitSaveMode,
+    #[serde(default)]
+    pub saved_window_session: Option<SavedSessionState>,
     #[serde(default = "default_account_profiles")]
     pub accounts: Vec<AccountProfile>,
     #[serde(default = "default_active_account_id")]
@@ -422,9 +466,13 @@ impl LocalState {
             preset_created_at: Some(preset.created_at),
             auto_heal_proxy: true,
             auto_route_mode: true,
+            yield_to_external_proxy: true,
             auto_start_on_login: false,
             floating_helper_enabled: true,
             dismissed_update_tag: None,
+            seen_changelog_version: None,
+            exit_save_mode: ExitSaveMode::Ask,
+            saved_window_session: None,
             accounts: default_account_profiles(),
             active_account_id: default_active_account_id(),
             auto_check_update_on_start: true,
@@ -807,5 +855,46 @@ mod tests {
         assert_eq!(st.accounts[0].id, "default");
         assert_eq!(st.active_account_id, "default");
         assert_eq!(account_webview_subdir("acct_9988"), "shared_google");
+    }
+
+    #[test]
+    fn exit_save_mode_and_saved_session_roundtrip_and_legacy_defaults() {
+        let legacy_json = r#"{
+            "installed": true,
+            "install_dir": "D:\\Easy2AGY_App",
+            "agy_install_dir": null,
+            "routing_mode": "rule_social",
+            "last_sub_update": null,
+            "sub_userinfo": null,
+            "selected_node": null
+        }"#;
+        let mut st: LocalState = serde_json::from_str(legacy_json).expect("legacy json parses");
+        assert_eq!(st.exit_save_mode, ExitSaveMode::Ask);
+        assert!(st.seen_changelog_version.is_none());
+        assert!(st.saved_window_session.is_none());
+
+        st.seen_changelog_version = Some("3.0.0-beta.20".into());
+        st.exit_save_mode = ExitSaveMode::AlwaysSave;
+        st.saved_window_session = Some(SavedSessionState {
+            windows: vec![
+                SavedWindowEntry {
+                    kind: "gemini".into(),
+                    title: None,
+                    url: None,
+                    always_on_top: true,
+                },
+                SavedWindowEntry {
+                    kind: "notebooklm".into(),
+                    title: Some("物理笔记".into()),
+                    url: Some("https://notebooklm.google.com/notebook/abc".into()),
+                    always_on_top: false,
+                },
+            ],
+        });
+        let encoded = serde_json::to_string(&st).unwrap();
+        let decoded: LocalState = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded.exit_save_mode, ExitSaveMode::AlwaysSave);
+        assert_eq!(decoded.seen_changelog_version.as_deref(), Some("3.0.0-beta.20"));
+        assert_eq!(decoded.saved_window_session, st.saved_window_session);
     }
 }

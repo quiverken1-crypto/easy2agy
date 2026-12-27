@@ -22,8 +22,8 @@ use easy2agy::auth::{
 };
 use easy2agy::config::{
     has_webview_session_cookies, normalize_github_repo, redact_url,
-    unified_google_webview_subdir, AccountProfile, InstallPointer, LocalState, PresetConfig,
-    RemoteConfigUpdate, RoutingMode,
+    unified_google_webview_subdir, AccountProfile, ExitSaveMode, InstallPointer, LocalState,
+    PresetConfig, RemoteConfigUpdate, RoutingMode, SavedSessionState, SavedWindowEntry,
 };
 use easy2agy::diagnostics::{quick_probe_google, run_full_diagnostics, DiagnosticReport};
 use easy2agy::logger::{LogEntry, StructuredLogger};
@@ -40,16 +40,20 @@ use easy2agy::uninstall::{
 use easy2agy::updater::{
     check_github_release, cleanup_old_update_artifacts, download_and_stage_update,
     spawn_restarted_app, strip_windows_verbatim_prefix, wait_for_pid_exit, AppUpdateInfo,
+    CURRENT_CHANGELOG_ITEMS, CURRENT_CHANGELOG_TITLE,
 };
 use easy2agy::win_sys::{
-    copy_text_to_clipboard, detect_running_processes, emergency_restore_registered_proxy,
-    enable_system_proxy, install_panic_hook, install_shutdown_proxy_listener,
+    apply_dwm_window_styling, compute_adaptive_window_geometry, copy_text_to_clipboard,
+    detect_active_external_proxy, detect_running_processes, emergency_restore_registered_proxy,
+    enable_system_proxy, get_dwm_visible_rect, get_primary_monitor_work_area,
+    get_window_monitor_work_area, install_panic_hook, install_shutdown_proxy_listener,
     is_login_autostart_enabled, looks_like_easy2agy_proxy, open_folder_in_explorer,
     open_url_in_browser, pick_files_dialog, pick_folder_with_title, read_current_system_proxy,
     recover_stale_proxy_if_needed, register_active_proxy_backup, restore_system_proxy,
     set_login_autostart, show_info_messagebox, spawn_proxy_guard, stop_orphaned_mihomo_in_dir,
     trim_current_process_memory, trim_process_tree_memory, wait_for_process_exit_blocking,
-    webview_data_dir_in, SingleInstanceGuard,
+    webview_data_dir_in, AdaptiveWindowSpec, ExternalProxyInfo, MonitorWorkArea,
+    SingleInstanceGuard,
 };
 use easy2agy::{attach_parent_console_if_cli, bundle, APP_ICON_RGBA, APP_VERSION};
 use rand::Rng;
@@ -63,7 +67,11 @@ use std::time::{Duration, Instant};
 use tao::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget};
-use tao::window::{Icon as WindowIcon, Theme, Window, WindowBuilder, WindowId};
+#[cfg(target_os = "macos")]
+use tao::platform::macos::WindowBuilderExtMacOS;
+#[cfg(target_os = "windows")]
+use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
+use tao::window::{Icon as WindowIcon, ResizeDirection, Theme, Window, WindowBuilder, WindowId};
 use tokio::net::TcpListener;
 use tokio::sync::{Mutex, RwLock};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
@@ -72,6 +80,9 @@ use wry::{DragDropEvent, WebContext, WebView, WebViewBuilder};
 
 const APP_HTML: &str = include_str!("../../ui/app.html");
 const UNINSTALL_HTML: &str = include_str!("../../ui/uninstall.html");
+const SUPPORT_EMAIL: &str = "quiverken1@gmail.com";
+const PREFERRED_SERVER_PORT_START: u16 = 17951;
+const PREFERRED_SERVER_PORT_END: u16 = 17965;
 
 /// IMPORTANT: `webview` MUST be declared before `window` so Rust drops WebView2 before destroying HWND!
 struct ManagedNativeWin {
@@ -82,6 +93,9 @@ struct ManagedNativeWin {
     account_id: String,
     account_label: String,
     title: String,
+    custom_title: Option<String>,
+    url: String,
+    seq: u64,
     files: Vec<String>,
     always_on_top: bool,
     visible: bool,
@@ -116,6 +130,7 @@ enum AppEvent {
     },
     SpawnNotebook {
         title: Option<String>,
+        url: Option<String>,
         files: Vec<String>,
         account_id: Option<String>,
         account_label: Option<String>,
@@ -158,6 +173,23 @@ enum AppEvent {
     },
     NativeDragState(bool),
     NativeFilesDropped(Vec<PathBuf>),
+    MainWindowDrag,
+    MainWindowResize(ResizeDirection),
+    MainWindowMinimize,
+    MainWindowToggleMaximize,
+    MainWindowClose,
+    ThemeChanged(bool),
+    QuotaMembershipDetected {
+        source: String,
+        kind: String,
+        detail: String,
+    },
+    RestoreSavedSession,
+    RequestExit,
+    ConfirmQuit {
+        save_windows: bool,
+        dont_ask_again: bool,
+    },
     SwitchFast,
     UpdateSub,
     Quit,
@@ -284,12 +316,26 @@ impl DailyController {
     }
 
     async fn active_proxy_port(&self) -> Option<u16> {
-        let mut m = self.mihomo.lock().await;
-        if m.is_running() {
-            Some(m.mixed_port)
-        } else {
-            None
+        {
+            let mut m = self.mihomo.lock().await;
+            if m.is_running() {
+                return Some(m.mixed_port);
+            }
         }
+        let yield_on = self.local_state.read().await.yield_to_external_proxy;
+        if yield_on {
+            if let Some(ext) = detect_active_external_proxy() {
+                return ext.port;
+            }
+        }
+        None
+    }
+
+    async fn should_yield_to_external_proxy(&self) -> Option<ExternalProxyInfo> {
+        if !self.local_state.read().await.yield_to_external_proxy {
+            return None;
+        }
+        detect_active_external_proxy()
     }
 
     fn emit(&self, ev: AppEvent) {
@@ -416,13 +462,26 @@ impl DailyController {
 
     async fn cleanup_before_exit(&self) {
         self.remote_auth.cancel().await;
-        let _ = restore_system_proxy(&self.proxy_backup_path());
-        {
+        let had_builtin = {
             let mut m = self.mihomo.lock().await;
+            let running = m.is_running();
             m.stop();
+            running
+        };
+        let bak = self.proxy_backup_path();
+        let should_restore = bak.exists()
+            || read_current_system_proxy()
+                .map(|c| c.enabled && looks_like_easy2agy_proxy(&c.server))
+                .unwrap_or(false);
+        if should_restore {
+            let _ = restore_system_proxy(&bak);
         }
         self.stop_proxy_guard().await;
-        self.logger.info("CORE", "已安全关闭加速并恢复系统正常网络");
+        if had_builtin || should_restore {
+            self.logger.info("CORE", "已安全关闭加速并恢复系统正常网络");
+        } else {
+            self.logger.info("CORE", "已安全退出（未改动外部代理设置）");
+        }
     }
 
     async fn record_switched_fast_node(&self, node: &str) {
@@ -489,6 +548,30 @@ impl DailyController {
                 let _ = upd_ctrl.check_app_update_now().await;
             }
         });
+
+        // 1b. If user already runs Clash Verge / FlClash / Mihomo Party / v2rayN, peacefully yield & reuse it!
+        if let Some(ext) = self.should_yield_to_external_proxy().await {
+            self.logger.ok(
+                "PROXY",
+                format!(
+                    "检测到本机已运行 {}（{}），自动避让复用外部代理，不抢占系统代理",
+                    ext.app_name, ext.server
+                ),
+            );
+            let ext_port = ext.port;
+            let _ = self.apply_remote_config_if_configured(ext_port).await;
+            if let Ok(rel) = fetch_latest_official_release(ext_port).await {
+                *self.latest_agy.write().await = Some(rel);
+            }
+            let need_recheck = {
+                let u = self.app_update.read().await;
+                u.last_checked.is_none() || u.last_error.is_some()
+            };
+            if need_recheck && self.local_state.read().await.auto_check_update_on_start {
+                let _ = self.check_app_update_now().await;
+            }
+            return;
+        }
 
         let preset = self.preset.read().await.clone();
         let state = self.local_state.read().await.clone();
@@ -600,10 +683,7 @@ impl DailyController {
             return Ok(cur.clone());
         };
 
-        let proxy_port = {
-            let mut m = self.mihomo.lock().await;
-            if m.is_running() { Some(m.mixed_port) } else { None }
-        };
+        let proxy_port = self.active_proxy_port().await;
 
         match check_github_release(&repo, proxy_port).await {
             Ok(info) => {
@@ -728,6 +808,17 @@ impl DailyController {
     }
 
     async fn ensure_proxy_running(&self) -> Result<u16> {
+        self.ensure_proxy_running_opts(false).await
+    }
+
+    async fn ensure_proxy_running_opts(&self, force_builtin: bool) -> Result<u16> {
+        if !force_builtin {
+            if let Some(ext) = self.should_yield_to_external_proxy().await {
+                if let Some(p) = ext.port {
+                    return Ok(p);
+                }
+            }
+        }
         let preset = self.preset.read().await.clone();
         let routing = self.local_state.read().await.routing_mode;
         let (port, just_started) = {
@@ -789,6 +880,20 @@ impl DailyController {
             .unwrap_or_else(|| acc.display_label(acc.email.is_some() || has_cookies))
     }
 
+    async fn resolve_active_email_for_support(&self) -> (String, String, Option<String>) {
+        let st = self.local_state.read().await;
+        let acc = st.active_account();
+        let acc_id = acc.id.clone();
+        let acc_label = self.format_account_for_window(&st, &acc);
+        let mut email = acc.email.clone().filter(|s| !s.trim().is_empty());
+        drop(st);
+        if email.is_none() {
+            let auth = self.get_auth_status_cached(false).await;
+            email = auth.account_email.filter(|s| !s.trim().is_empty());
+        }
+        (acc_id, acc_label, email)
+    }
+
     async fn build_windows_list(&self) -> Vec<ManagedWindowInfo> {
         let mut list = Vec::new();
         let procs = detect_running_processes();
@@ -840,8 +945,24 @@ impl DailyController {
             .unwrap_or_else(|| "未登录 Google".to_string());
         let active_account_signed_in = active_view.map(|a| a.signed_in).unwrap_or(false);
 
+        let has_saved_session = state
+            .saved_window_session
+            .as_ref()
+            .map(|s| !s.windows.is_empty())
+            .unwrap_or(false);
+        let external_proxy = if !mihomo_status.running {
+            detect_active_external_proxy()
+        } else {
+            None
+        };
+
         DailyStatus {
             app_version: APP_VERSION.to_string(),
+            platform: if cfg!(target_os = "macos") {
+                "macos".to_string()
+            } else {
+                "windows".to_string()
+            },
             app_title: preset.app_title,
             greeting: preset.greeting,
             remote_notice: state.remote_notice,
@@ -853,9 +974,18 @@ impl DailyController {
             minimize_to_tray: state.minimize_to_tray,
             auto_heal_proxy: state.auto_heal_proxy,
             auto_route_mode: state.auto_route_mode,
+            yield_to_external_proxy: state.yield_to_external_proxy,
+            external_proxy,
             auto_start_on_login: self.cached_autostart.load(Ordering::Relaxed),
             floating_helper_enabled: state.floating_helper_enabled,
             auto_check_update_on_start: state.auto_check_update_on_start,
+            seen_changelog_version: state.seen_changelog_version.clone(),
+            dismissed_update_tag: state.dismissed_update_tag.clone(),
+            current_changelog_title: CURRENT_CHANGELOG_TITLE.to_string(),
+            current_changelog_items: CURRENT_CHANGELOG_ITEMS.iter().map(|s| s.to_string()).collect(),
+            exit_save_mode: state.exit_save_mode,
+            has_saved_session,
+            support_email: SUPPORT_EMAIL.to_string(),
             accounts: account_views,
             active_account_id: state.active_account_id.clone(),
             active_account_label,
@@ -942,6 +1072,7 @@ struct AccountView {
 #[derive(Serialize)]
 struct DailyStatus {
     app_version: String,
+    platform: String,
     app_title: String,
     greeting: String,
     remote_notice: Option<String>,
@@ -953,9 +1084,18 @@ struct DailyStatus {
     minimize_to_tray: bool,
     auto_heal_proxy: bool,
     auto_route_mode: bool,
+    yield_to_external_proxy: bool,
+    external_proxy: Option<ExternalProxyInfo>,
     auto_start_on_login: bool,
     floating_helper_enabled: bool,
     auto_check_update_on_start: bool,
+    seen_changelog_version: Option<String>,
+    dismissed_update_tag: Option<String>,
+    current_changelog_title: String,
+    current_changelog_items: Vec<String>,
+    exit_save_mode: ExitSaveMode,
+    has_saved_session: bool,
+    support_email: String,
     accounts: Vec<AccountView>,
     active_account_id: String,
     active_account_label: String,
@@ -1032,10 +1172,10 @@ async fn handle_proxy_start(
     headers: HeaderMap,
 ) -> Result<Json<ApiResp<DailyStatus>>, StatusCode> {
     check_auth(&headers, &c.token)?;
-    match c.ensure_proxy_running().await {
+    match c.ensure_proxy_running_opts(true).await {
         Ok(p) => {
-            c.logger.ok("PROXY", format!("加速引擎已启动（端口 {}）", p));
-            Ok(ok_json(c.snapshot().await, Some("网络加速已开启".into())))
+            c.logger.ok("PROXY", format!("内置加速引擎已手动接管（端口 {}）", p));
+            Ok(ok_json(c.snapshot().await, Some("已切换为内置加速引擎".into())))
         }
         Err(e) => {
             c.logger.err("PROXY", format!("启动加速失败：{}", e));
@@ -2017,6 +2157,7 @@ async fn handle_agent_notebooklm_open(
     );
     c.emit(AppEvent::SpawnNotebook {
         title: req.title.clone(),
+        url: None,
         files: staged_names.clone(),
         account_id: Some(acc_id),
         account_label: Some(acc_win_label),
@@ -2110,6 +2251,10 @@ async fn handle_agent_ui_control(
 #[derive(Deserialize)]
 struct QuotaReq {
     limit_reached: bool,
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    source: Option<String>,
     message: Option<String>,
     reset_hint: Option<String>,
 }
@@ -2120,18 +2265,42 @@ async fn handle_agent_quota(
     Json(req): Json<QuotaReq>,
 ) -> Result<Json<ApiResp<AgyQuotaStatus>>, StatusCode> {
     check_auth(&headers, &c.token)?;
+    let kind_val = req.kind.clone().or_else(|| {
+        if req.limit_reached {
+            Some("quota".into())
+        } else {
+            None
+        }
+    });
+    let is_membership = kind_val.as_deref() == Some("membership");
     let next = AgyQuotaStatus {
         limit_reached: req.limit_reached,
+        kind: kind_val,
+        source: req.source.or_else(|| {
+            if req.limit_reached {
+                Some("antigravity".into())
+            } else {
+                None
+            }
+        }),
         message: req.message.or_else(|| {
             if req.limit_reached {
-                Some("Antigravity 当前周期额度已达上限".into())
+                Some(if is_membership {
+                    "检测到当前账号会员权益已失效或过期".into()
+                } else {
+                    "Antigravity 当前周期额度已达上限".into()
+                })
             } else {
                 None
             }
         }),
         reset_hint: req.reset_hint.or_else(|| {
             if req.limit_reached {
-                Some("稍后自动恢复 · 期间可先使用 Gemini 侧窗".into())
+                Some(if is_membership {
+                    "可用当前账号直接发邮件给 quiverken1@gmail.com 处理".into()
+                } else {
+                    "稍后自动恢复 · 可先用 Gemini 或发邮件反馈".into()
+                })
             } else {
                 None
             }
@@ -2144,9 +2313,14 @@ async fn handle_agent_quota(
     };
     *c.quota_status.write().await = next.clone();
     if req.limit_reached {
-        c.logger.warn("QUOTA", "Antigravity 当前周期额度已达上限，已提醒切换 Gemini 侧窗");
+        c.logger.warn(
+            "QUOTA",
+            next.message
+                .as_deref()
+                .unwrap_or("Antigravity 当前周期额度已达上限"),
+        );
     } else {
-        c.logger.ok("QUOTA", "Antigravity 额度提示已清除");
+        c.logger.ok("QUOTA", "额度与权益提醒已清除");
     }
     Ok(ok_json(next, None))
 }
@@ -2196,6 +2370,10 @@ struct AssistRes {
     need_agy_setup: bool,
     #[serde(default)]
     open_agy_desktop: bool,
+    #[serde(default)]
+    quota_limited: bool,
+    #[serde(default)]
+    membership_expired: bool,
 }
 
 /// Unified internal + Computer-Use engineering executor shared by:
@@ -2904,6 +3082,7 @@ async fn execute_legacy_action(
             }
             c.emit(AppEvent::SpawnNotebook {
                 title: title.or_else(|| Some("学习笔记本".into())),
+                url: None,
                 files: staged_names.clone(),
                 account_id: Some(acc_id),
                 account_label: Some(acc_win_label),
@@ -3236,7 +3415,26 @@ async fn execute_legacy_action(
         }
         "dismiss_quota" => {
             *c.quota_status.write().await = AgyQuotaStatus::default();
-            ("dismiss_quota".into(), Some("已清除额度提醒横幅。".into()))
+            ("dismiss_quota".into(), Some("已清除额度与权益提醒横幅。".into()))
+        }
+        "compose_support_email" => {
+            let reason = action
+                .get("reason")
+                .and_then(|v| v.as_str())
+                .unwrap_or("general");
+            let detail = action.get("detail").and_then(|v| v.as_str());
+            let (acc_id, acc_label, email_opt) = c.resolve_active_email_for_support().await;
+            let (gmail_url, _, _) = build_support_gmail_url(email_opt.as_deref(), reason, detail);
+            c.emit(AppEvent::OpenBrowser {
+                url: gmail_url,
+                title: Some(format!("发邮件反馈 · {}", SUPPORT_EMAIL)),
+                account_id: acc_id,
+                account_label: acc_label,
+            });
+            (
+                format!("compose_support_email({})", reason),
+                Some(format!("已用当前登录账号打开邮件编辑窗口，收件人已自动填好 {}。", SUPPORT_EMAIL)),
+            )
         }
         "launch_agy" => {
             c.emit(AppEvent::LaunchAgy);
@@ -3598,6 +3796,16 @@ fn match_local_control_actions(raw: &str) -> (Vec<serde_json::Value>, Vec<String
     if raw.contains("关闭额度提示") || raw.contains("清除额度") {
         actions.push(serde_json::json!({ "type": "dismiss_quota" }));
     }
+    if (raw.contains("发邮件") || raw.contains("反馈") || raw.contains("联系管理员"))
+        && (raw.contains("额度") || raw.contains("会员") || raw.contains("权益") || low.contains("quiverken1"))
+    {
+        let reason = if raw.contains("会员") || raw.contains("权益") {
+            "membership_expired"
+        } else {
+            "agy_quota"
+        };
+        actions.push(serde_json::json!({ "type": "compose_support_email", "reason": reason, "detail": raw }));
+    }
 
     (actions, notes)
 }
@@ -3828,6 +4036,8 @@ async fn handle_agent_execute(
             executed_actions: traces,
             need_agy_setup: false,
             open_agy_desktop: false,
+            quota_limited: false,
+            membership_expired: false,
         },
         None,
     ))
@@ -3901,6 +4111,8 @@ fn humanize_action_trace(executed: &[String]) -> String {
             push_unique("更新设置");
         } else if tag.starts_with("dismiss_quota") {
             push_unique("清除提示");
+        } else if tag.starts_with("compose_support_email") {
+            push_unique("打开反馈邮件");
         } else if tag.starts_with("proxy.select_node") {
             push_unique("切换线路节点");
         } else if tag.starts_with("proxy.list_nodes") {
@@ -3988,6 +4200,8 @@ async fn handle_agent_assist(
                 executed_actions: traces,
                 need_agy_setup: false,
                 open_agy_desktop: false,
+                quota_limited: false,
+                membership_expired: false,
             },
             None,
         ));
@@ -4069,14 +4283,32 @@ async fn handle_agent_assist(
         c.logger.agy("AGY", format!("调用内部 agy 控制规划处理：「{}」", raw));
         match query_internal_agy_plan(&agy_cli, &ws, proxy_port, &live_summary, raw).await {
             Ok(plan) => {
-                if plan.quota_limited {
+                if plan.quota_limited || plan.membership_expired {
+                    let is_mem = plan.membership_expired;
                     *c.quota_status.write().await = AgyQuotaStatus {
                         limit_reached: true,
-                        message: Some("Antigravity 当前周期额度已达上限".into()),
-                        reset_hint: Some("稍后自动恢复 · 如需临时提问可明确说「帮我问问 Gemini」".into()),
+                        kind: Some(if is_mem { "membership".into() } else { "quota".into() }),
+                        source: Some("antigravity".into()),
+                        message: Some(if is_mem {
+                            "检测到当前账号会员权益已失效或过期".into()
+                        } else {
+                            "Antigravity 当前周期额度已达上限".into()
+                        }),
+                        reset_hint: Some(if is_mem {
+                            format!("可直接用当前登录账号发邮件给 {} 处理", SUPPORT_EMAIL)
+                        } else {
+                            format!("稍后恢复 · 可先用 Gemini 或发邮件给 {} 反馈", SUPPORT_EMAIL)
+                        }),
                         detected_at: Some(chrono::Local::now().format("%H:%M").to_string()),
                     };
-                    c.logger.warn("QUOTA", "内部 agy 对话返回额度上限提示");
+                    c.logger.warn(
+                        "QUOTA",
+                        if is_mem {
+                            "内部 agy 对话检测到会员权益失效提示"
+                        } else {
+                            "内部 agy 对话返回额度上限提示"
+                        },
+                    );
                 }
                 let mut traces = Vec::new();
                 let mut exec_notes = Vec::new();
@@ -4106,6 +4338,8 @@ async fn handle_agent_assist(
                         executed_actions: traces,
                         need_agy_setup: plan.auth_required,
                         open_agy_desktop: false,
+                        quota_limited: plan.quota_limited,
+                        membership_expired: plan.membership_expired,
                     },
                     None,
                 ));
@@ -4126,6 +4360,8 @@ async fn handle_agent_assist(
                         executed_actions: Vec::new(),
                         need_agy_setup: false,
                         open_agy_desktop: true,
+                        quota_limited: false,
+                        membership_expired: false,
                     },
                     None,
                 ));
@@ -4155,6 +4391,8 @@ async fn handle_agent_assist(
                 executed_actions: vec!["agy.ask".into()],
                 need_agy_setup: true,
                 open_agy_desktop: false,
+                quota_limited: false,
+                membership_expired: false,
             },
             None,
         ));
@@ -4167,6 +4405,8 @@ async fn handle_agent_assist(
             executed_actions: Vec::new(),
             need_agy_setup: true,
             open_agy_desktop: true,
+            quota_limited: false,
+            membership_expired: false,
         },
         None,
     ))
@@ -4305,6 +4545,7 @@ async fn handle_tool_run_with_files(
             }
             c.emit(AppEvent::SpawnNotebook {
                 title: Some(nb_title.clone()),
+                url: None,
                 files: files.clone(),
                 account_id: Some(acc_id),
                 account_label: Some(acc_win_label),
@@ -4483,9 +4724,11 @@ async fn handle_copy(
 struct SettingsReq {
     minimize_to_tray: Option<bool>,
     auto_heal_proxy: Option<bool>,
+    yield_to_external_proxy: Option<bool>,
     auto_start_on_login: Option<bool>,
     floating_helper_enabled: Option<bool>,
     auto_check_update_on_start: Option<bool>,
+    exit_save_mode: Option<ExitSaveMode>,
 }
 
 async fn handle_settings(
@@ -4494,6 +4737,7 @@ async fn handle_settings(
     Json(req): Json<SettingsReq>,
 ) -> Result<Json<ApiResp<DailyStatus>>, StatusCode> {
     check_auth(&headers, &c.token)?;
+    let mut yield_turned_on = false;
     {
         let mut st = c.local_state.write().await;
         if let Some(v) = req.minimize_to_tray {
@@ -4502,6 +4746,18 @@ async fn handle_settings(
         if let Some(v) = req.auto_heal_proxy {
             st.auto_heal_proxy = v;
             c.logger.info("PROXY", if v { "已开启断流自动切线自愈" } else { "已暂停断流自动自愈" });
+        }
+        if let Some(v) = req.yield_to_external_proxy {
+            st.yield_to_external_proxy = v;
+            yield_turned_on = v;
+            c.logger.info(
+                "PROXY",
+                if v {
+                    "已开启检测到本机 Clash 等代理时自动避让"
+                } else {
+                    "已关闭外部代理自动避让（强制优先内置加速）"
+                },
+            );
         }
         if let Some(v) = req.auto_start_on_login {
             if let Err(e) = set_login_autostart(v, &c.current_exe) {
@@ -4519,9 +4775,167 @@ async fn handle_settings(
             st.auto_check_update_on_start = v;
             c.logger.info("UPDATE", if v { "已开启每次启动自动检测 GitHub 更新" } else { "已关闭启动自动检测更新" });
         }
+        if let Some(mode) = req.exit_save_mode {
+            st.exit_save_mode = mode;
+            if mode == ExitSaveMode::NeverSave {
+                st.saved_window_session = None;
+            }
+            let desc = match mode {
+                ExitSaveMode::Ask => "退出时每次询问是否保存窗口",
+                ExitSaveMode::AlwaysSave => "退出时自动保存当前开启窗口",
+                ExitSaveMode::NeverSave => "退出时不保存窗口开启状态",
+            };
+            c.logger.info("APP", desc);
+        }
+        let _ = st.save();
+    }
+    if yield_turned_on {
+        if let Some(ext) = detect_active_external_proxy() {
+            let builtin_running = c.mihomo.lock().await.is_running();
+            if builtin_running {
+                c.cleanup_before_exit().await;
+                c.logger.ok(
+                    "PROXY",
+                    format!("已停用内置加速并避让至本机 {}", ext.app_name),
+                );
+            }
+        }
+    }
+    Ok(ok_json(c.snapshot().await, None))
+}
+
+#[derive(Deserialize)]
+struct DismissAnnouncementReq {
+    kind: String, // "changelog" | "update"
+    version: String,
+}
+
+async fn handle_dismiss_announcement(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+    Json(req): Json<DismissAnnouncementReq>,
+) -> Result<Json<ApiResp<DailyStatus>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    let ver = req.version.trim().to_string();
+    if !ver.is_empty() {
+        let mut st = c.local_state.write().await;
+        match req.kind.as_str() {
+            "update" => st.dismissed_update_tag = Some(ver),
+            _ => st.seen_changelog_version = Some(ver),
+        }
         let _ = st.save();
     }
     Ok(ok_json(c.snapshot().await, None))
+}
+
+fn build_support_gmail_url(
+    account_email: Option<&str>,
+    reason: &str,
+    detail: Option<&str>,
+) -> (String, String, String) {
+    let reason_cn = match reason {
+        "membership_expired" => "账号会员权益失效 / 已过期",
+        "gemini_quota" => "Gemini 额度不足 / 权益受限",
+        "notebooklm_quota" => "NotebookLM 额度不足 / 权益受限",
+        "sub_expired" => "线路订阅已过期",
+        "sub_quota" => "线路订阅流量已用完",
+        "agy_quota" => "Antigravity 额度已达上限",
+        _ => "额度不足或会员权益异常",
+    };
+    let acct_str = account_email
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("（当前已登录 Google 账号）");
+    let subject = format!("[Easy2AGY] {} - {}", reason_cn, acct_str);
+    let now_str = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
+    let detail_line = detail
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("无额外提示信息");
+    let body = format!(
+        "你好，\n\n我在使用 Easy2AGY 时检测到以下额度或会员权益提示，请协助查看处理：\n\n\
+        - 当前登录账号：{acct}\n\
+        - 触发原因：{reason}\n\
+        - 详细提示：{detail}\n\
+        - 发生时间：{now}\n\
+        - 软件版本：Easy2AGY v{ver} ({os}/{arch})\n\n\
+        补充说明：",
+        acct = acct_str,
+        reason = reason_cn,
+        detail = detail_line,
+        now = now_str,
+        ver = APP_VERSION,
+        os = std::env::consts::OS,
+        arch = std::env::consts::ARCH
+    );
+
+    let enc = |s: &str| -> String { url::form_urlencoded::byte_serialize(s.as_bytes()).collect() };
+    let mut gmail_url = format!(
+        "https://mail.google.com/mail/?view=cm&fs=1&to={}&su={}&body={}",
+        enc(SUPPORT_EMAIL),
+        enc(&subject),
+        enc(&body)
+    );
+    if let Some(em) = account_email.map(str::trim).filter(|s| s.contains('@')) {
+        gmail_url.push_str("&authuser=");
+        gmail_url.push_str(&enc(em));
+    }
+    let mailto_url = format!(
+        "mailto:{}?subject={}&body={}",
+        SUPPORT_EMAIL,
+        enc(&subject),
+        enc(&body)
+    );
+    (gmail_url, mailto_url, subject)
+}
+
+#[derive(Deserialize, Default)]
+struct SupportEmailReq {
+    #[serde(default)]
+    reason: String,
+    #[serde(default)]
+    detail: Option<String>,
+}
+
+async fn handle_support_compose_email(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+    Json(req): Json<SupportEmailReq>,
+) -> Result<Json<ApiResp<serde_json::Value>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    let reason = if req.reason.trim().is_empty() {
+        "general"
+    } else {
+        req.reason.trim()
+    };
+    let (acc_id, acc_label, email_opt) = c.resolve_active_email_for_support().await;
+    let (gmail_url, mailto_url, subject) =
+        build_support_gmail_url(email_opt.as_deref(), reason, req.detail.as_deref());
+    c.logger.info(
+        "SUPPORT",
+        format!(
+            "已打开反馈邮件窗口 -> {}（原因：{}，账号：{}）",
+            SUPPORT_EMAIL,
+            reason,
+            email_opt.as_deref().unwrap_or("当前已登录账号")
+        ),
+    );
+    c.emit(AppEvent::OpenBrowser {
+        url: gmail_url.clone(),
+        title: Some(format!("发邮件反馈 · {}", SUPPORT_EMAIL)),
+        account_id: acc_id,
+        account_label: acc_label,
+    });
+    Ok(ok_json(
+        serde_json::json!({
+            "to": SUPPORT_EMAIL,
+            "account": email_opt,
+            "subject": subject,
+            "gmail_url": gmail_url,
+            "mailto_url": mailto_url,
+        }),
+        Some(format!("已用当前账号打开写信窗口（收件人 {}）", SUPPORT_EMAIL)),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -4583,16 +4997,31 @@ async fn handle_open_uninstall(
     Ok(ok_json(true, None))
 }
 
+#[derive(Deserialize)]
+struct ConfirmQuitReq {
+    save_windows: bool,
+    #[serde(default)]
+    dont_ask_again: bool,
+}
+
 async fn handle_quit(
     State(c): State<Arc<DailyController>>,
     headers: HeaderMap,
 ) -> Result<Json<ApiResp<bool>>, StatusCode> {
     check_auth(&headers, &c.token)?;
-    let ctrl = c.clone();
-    tokio::spawn(async move {
-        ctrl.cleanup_before_exit().await;
-        tokio::time::sleep(Duration::from_millis(120)).await;
-        ctrl.emit(AppEvent::Quit);
+    c.emit(AppEvent::RequestExit);
+    Ok(ok_json(true, None))
+}
+
+async fn handle_confirm_quit(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+    Json(req): Json<ConfirmQuitReq>,
+) -> Result<Json<ApiResp<bool>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    c.emit(AppEvent::ConfirmQuit {
+        save_windows: req.save_windows,
+        dont_ask_again: req.dont_ask_again,
     });
     Ok(ok_json(true, None))
 }
@@ -4763,13 +5192,82 @@ fn run_uninstall_gui(current_exe: PathBuf) {
 
 // ==================== NATIVE MULTI-WINDOW HELPERS ====================
 
+fn format_notebook_title(idx: usize, custom_title: Option<&str>, account_label: &str) -> String {
+    let base = match custom_title.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(t) => format!("NotebookLM · {}", t),
+        None => format!("NotebookLM #{}", idx.max(1)),
+    };
+    if account_label.trim().is_empty() {
+        base
+    } else {
+        format!("{} [{}]", base, account_label.trim())
+    }
+}
+
+/// Pure testable helper that computes dense 1..N titles for auto-numbered NotebookLM entries
+/// ordered by creation sequence, leaving custom-titled notebooks untouched.
+fn compute_renumbered_notebook_titles(
+    entries: &[(u64, Option<String>, String)],
+) -> Vec<(u64, String)> {
+    let mut auto_indices: Vec<usize> = entries
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, custom, _))| custom.as_deref().map(str::trim).unwrap_or("").is_empty())
+        .map(|(i, _)| i)
+        .collect();
+    auto_indices.sort_by_key(|&i| entries[i].0);
+    auto_indices
+        .into_iter()
+        .enumerate()
+        .map(|(pos, idx)| {
+            let (seq, _, acc_label) = &entries[idx];
+            (*seq, format_notebook_title(pos + 1, None, acc_label))
+        })
+        .collect()
+}
+
+/// Re-index all open auto-numbered NotebookLM windows cleanly (`#1`, `#2`, `#3`...) whenever
+/// any NotebookLM window is opened or closed, updating both internal titles and OS title bars.
+fn renumber_notebook_windows(children: &mut HashMap<WindowId, ManagedNativeWin>) {
+    let entries: Vec<(u64, Option<String>, String)> = children
+        .values()
+        .filter(|w| w.kind == "notebooklm")
+        .map(|w| (w.seq, w.custom_title.clone(), w.account_label.clone()))
+        .collect();
+    let updates: HashMap<u64, String> = compute_renumbered_notebook_titles(&entries)
+        .into_iter()
+        .collect();
+    for w in children.values_mut() {
+        if w.kind == "notebooklm" {
+            if let Some(new_title) = updates.get(&w.seq) {
+                if w.title != *new_title {
+                    w.title = new_title.clone();
+                    w.window.set_title(new_title);
+                }
+            }
+        }
+    }
+}
+
 fn sync_windows_snapshot(
     rt: &tokio::runtime::Runtime,
     ctrl: &DailyController,
     children: &HashMap<WindowId, ManagedNativeWin>,
 ) {
-    let mut items: Vec<ManagedWindowInfo> = children
-        .values()
+    let mut sorted: Vec<&ManagedNativeWin> = children.values().collect();
+    sorted.sort_by(|a, b| {
+        let rank = |k: &str| match k {
+            "gemini" => 0u8,
+            "translate" => 1,
+            "notebooklm" => 2,
+            "browser" => 3,
+            "account_login" => 4,
+            _ => 5,
+        };
+        rank(&a.kind).cmp(&rank(&b.kind)).then_with(|| a.seq.cmp(&b.seq))
+    });
+    let items: Vec<ManagedWindowInfo> = sorted
+        .into_iter()
         .map(|w| ManagedWindowInfo {
             id: w.id.clone(),
             kind: w.kind.clone(),
@@ -4783,62 +5281,316 @@ fn sync_windows_snapshot(
             closeable: true,
         })
         .collect();
-    items.sort_by(|a, b| a.id.cmp(&b.id));
     rt.block_on(async {
         *ctrl.windows_snapshot.write().await = items;
     });
 }
 
-fn position_sidecar_outside_right(main_win: &Window, sidecar_win: &Window, allow_nudge_main: bool) {
-    let Ok(mut main_pos) = main_win.outer_position() else { return; };
-    let main_outer = main_win.outer_size();
-    let main_inner = main_win.inner_size();
+fn current_monitor_work_area_for_window(win: &Window) -> MonitorWorkArea {
+    let sf = win.scale_factor().max(1.0);
+    #[cfg(target_os = "windows")]
+    if let Some(area) = get_window_monitor_work_area(win.hwnd(), sf) {
+        return area;
+    }
+    if let Some(mon) = win.current_monitor().or_else(|| win.primary_monitor()) {
+        let pos = mon.position();
+        let sz = mon.size();
+        let top_inset = if cfg!(target_os = "macos") {
+            (28.0 * sf).round() as i32
+        } else {
+            0
+        };
+        let bottom_inset = if cfg!(target_os = "macos") {
+            (54.0 * sf).round() as u32
+        } else {
+            (48.0 * sf).round() as u32
+        };
+        return MonitorWorkArea {
+            x: pos.x,
+            y: pos.y + top_inset,
+            width: sz.width,
+            height: sz.height.saturating_sub(bottom_inset + top_inset as u32).max(480),
+            scale_factor: sf,
+        };
+    }
+    MonitorWorkArea {
+        x: 0,
+        y: 0,
+        width: (1920.0 * sf).round() as u32,
+        height: (1040.0 * sf).round() as u32,
+        scale_factor: sf,
+    }
+}
+
+fn main_window_visible_rect(main_win: &Window) -> Option<(i32, i32, i32, i32)> {
+    #[cfg(target_os = "windows")]
+    if let Some(rc) = get_dwm_visible_rect(main_win.hwnd()) {
+        return Some(rc);
+    }
+    let pos = main_win.outer_position().ok()?;
+    let outer = main_win.outer_size();
+    Some((
+        pos.x,
+        pos.y,
+        pos.x + outer.width as i32,
+        pos.y + outer.height as i32,
+    ))
+}
+
+/// Pre-compute docked sidecar outer position and inner size BEFORE spawning the sidecar window
+/// so it is created directly at its final docked position with zero left-side flash.
+fn compute_sidecar_spawn_rect(
+    main_win: &Window,
+    allow_nudge_main: bool,
+) -> Option<(PhysicalPosition<i32>, PhysicalSize<u32>)> {
     let sf = main_win.scale_factor().max(1.0);
+    let area = current_monitor_work_area_for_window(main_win);
+    let spec = compute_adaptive_window_geometry(area);
+    let (vis_l, vis_t, mut vis_r, vis_b) = main_window_visible_rect(main_win)?;
+    let main_vis_w = (vis_r - vis_l).max(400);
+    let main_vis_h = (vis_b - vis_t).max((480.0 * sf).round() as i32);
 
-    // Windows 10/11 DWM invisible resize border per window = (outer_width - inner_width) / 2 (~7-8px each side).
-    // Subtracting the combined invisible frame widths makes the VISIBLE window edges sit tightly with a sleek 2px seam!
-    let h_frame_total = main_outer.width.saturating_sub(main_inner.width) as i32;
-    let visual_gap = (2.0 * sf).round() as i32;
-    let wing_inner_w = (420.0 * sf).round() as u32;
-    let wing_inner_h = main_inner.height.max((480.0 * sf).round() as u32);
-    let wing_outer_w = wing_inner_w as i32 + h_frame_total;
-    let step_right = main_outer.width as i32 - h_frame_total + visual_gap;
+    let est_h_inset = if cfg!(target_os = "windows") {
+        (7.0 * sf).round() as i32
+    } else {
+        0
+    };
+    let est_titlebar_h = if cfg!(target_os = "windows") {
+        (31.0 * sf).round() as i32
+    } else {
+        (28.0 * sf).round() as i32
+    };
+    let visual_gap = (4.0 * sf).round() as i32;
+    let wing_inner_w = (spec.sidecar_w * sf).round() as i32;
+    let wing_inner_h = (main_vis_h - est_titlebar_h - est_h_inset).max((420.0 * sf).round() as i32);
 
-    let mut target_x = main_pos.x + step_right;
-    let mut target_y = main_pos.y;
+    let mon_left = area.x;
+    let mon_right = area.x + area.width as i32;
+    let mut target_vis_x = vis_r + visual_gap;
 
-    if let Some(mon) = main_win.current_monitor() {
-        let mpos = mon.position();
-        let msize = mon.size();
-        let mon_left = mpos.x;
-        let mon_right = mpos.x + msize.width as i32;
-        let visible_sidecar_right = target_x + wing_outer_w - (h_frame_total / 2);
-
-        if visible_sidecar_right > mon_right {
-            let total_visible_w = main_inner.width as i32 + wing_inner_w as i32 + visual_gap;
-            if allow_nudge_main && total_visible_w <= msize.width as i32 {
-                // Gently shift main window left so BOTH main + sidecar sit flush side-by-side with ZERO overlap!
-                let desired_visible_left = (mon_right - total_visible_w - visual_gap).max(mon_left);
-                let new_main_x = desired_visible_left - (h_frame_total / 2);
-                main_win.set_outer_position(PhysicalPosition::new(new_main_x, main_pos.y));
-                main_pos.x = new_main_x;
-                target_x = main_pos.x + step_right;
+    if target_vis_x + wing_inner_w > mon_right {
+        let total_vis_w = main_vis_w + wing_inner_w + visual_gap;
+        if allow_nudge_main && total_vis_w <= area.width as i32 && !main_win.is_maximized() {
+            let desired_main_vis_l = (mon_right - total_vis_w - visual_gap).max(mon_left);
+            if let Ok(main_outer_pos) = main_win.outer_position() {
+                let dx = desired_main_vis_l - vis_l;
+                main_win.set_outer_position(PhysicalPosition::new(
+                    main_outer_pos.x + dx,
+                    main_outer_pos.y,
+                ));
+                vis_r += dx;
+                target_vis_x = vis_r + visual_gap;
+            }
+        } else {
+            let left_vis_x = vis_l - wing_inner_w - visual_gap;
+            if left_vis_x >= mon_left {
+                target_vis_x = left_vis_x;
             } else {
-                // Fall back to docking flush on the left edge if there's space
-                let left_x = main_pos.x - wing_outer_w + h_frame_total - visual_gap;
-                if left_x + (h_frame_total / 2) >= mon_left {
-                    target_x = left_x;
-                } else {
-                    target_x = (mon_right - wing_outer_w + (h_frame_total / 2)).max(mon_left);
-                }
+                target_vis_x = (mon_right - wing_inner_w).max(mon_left);
             }
         }
-        target_y = target_y.max(mpos.y);
     }
 
-    // Match exact client height of main window so top title bar & bottom border align pixel-for-pixel!
-    sidecar_win.set_inner_size(PhysicalSize::new(wing_inner_w, wing_inner_h));
-    sidecar_win.set_outer_position(PhysicalPosition::new(target_x, target_y));
+    let target_outer_x = target_vis_x - est_h_inset;
+    let target_outer_y = vis_t.max(area.y);
+    Some((
+        PhysicalPosition::new(target_outer_x, target_outer_y),
+        PhysicalSize::new(wing_inner_w.max(340) as u32, wing_inner_h as u32),
+    ))
+}
+
+fn position_sidecar_outside_right(main_win: &Window, sidecar_win: &Window, allow_nudge_main: bool) {
+    let Some((vis_l, vis_t, mut vis_r, vis_b)) = main_window_visible_rect(main_win) else {
+        return;
+    };
+    let sf = main_win.scale_factor().max(1.0);
+    let area = current_monitor_work_area_for_window(main_win);
+    let spec = compute_adaptive_window_geometry(area);
+
+    let sidecar_outer = sidecar_win.outer_size();
+    let sidecar_inner = sidecar_win.inner_size();
+    let sidecar_h_frame = sidecar_outer.width.saturating_sub(sidecar_inner.width) as i32;
+    let sidecar_left_inset = sidecar_h_frame / 2;
+    let sidecar_v_frame = sidecar_outer.height.saturating_sub(sidecar_inner.height) as i32;
+    // On Windows decorated windows, bottom invisible DWM border matches horizontal inset (~7-8px).
+    let sidecar_bottom_invisible = if cfg!(target_os = "windows") {
+        sidecar_left_inset
+    } else {
+        0
+    };
+    let sidecar_visible_v_chrome = (sidecar_v_frame - sidecar_bottom_invisible).max(0);
+
+    let main_vis_w = (vis_r - vis_l).max(400);
+    let main_vis_h = (vis_b - vis_t).max((480.0 * sf).round() as i32);
+    let visual_gap = (4.0 * sf).round() as i32;
+    let wing_inner_w = (spec.sidecar_w * sf).round() as i32;
+    let wing_inner_h = (main_vis_h - sidecar_visible_v_chrome).max((420.0 * sf).round() as i32);
+
+    let mon_left = area.x;
+    let mon_right = area.x + area.width as i32;
+    let mut target_vis_x = vis_r + visual_gap;
+
+    if target_vis_x + wing_inner_w > mon_right {
+        let total_vis_w = main_vis_w + wing_inner_w + visual_gap;
+        if allow_nudge_main && total_vis_w <= area.width as i32 && !main_win.is_maximized() {
+            let desired_main_vis_l = (mon_right - total_vis_w - visual_gap).max(mon_left);
+            if let Ok(main_outer_pos) = main_win.outer_position() {
+                let dx = desired_main_vis_l - vis_l;
+                main_win.set_outer_position(PhysicalPosition::new(
+                    main_outer_pos.x + dx,
+                    main_outer_pos.y,
+                ));
+                vis_r += dx;
+                target_vis_x = vis_r + visual_gap;
+            }
+        } else {
+            let left_vis_x = vis_l - wing_inner_w - visual_gap;
+            if left_vis_x >= mon_left {
+                target_vis_x = left_vis_x;
+            } else {
+                target_vis_x = (mon_right - wing_inner_w).max(mon_left);
+            }
+        }
+    }
+
+    let target_outer_x = target_vis_x - sidecar_left_inset;
+    let target_outer_y = vis_t.max(area.y);
+
+    sidecar_win.set_inner_size(PhysicalSize::new(
+        wing_inner_w.max(340) as u32,
+        wing_inner_h as u32,
+    ));
+    sidecar_win.set_outer_position(PhysicalPosition::new(target_outer_x, target_outer_y));
+}
+
+fn capture_open_windows_session(children: &HashMap<WindowId, ManagedNativeWin>) -> SavedSessionState {
+    let mut list: Vec<&ManagedNativeWin> = children.values().collect();
+    list.sort_by_key(|w| w.seq);
+    let mut windows = Vec::new();
+    for w in list {
+        match w.kind.as_str() {
+            "gemini" | "translate" => {
+                if w.visible {
+                    windows.push(SavedWindowEntry {
+                        kind: w.kind.clone(),
+                        title: None,
+                        url: None,
+                        always_on_top: w.always_on_top,
+                    });
+                }
+            }
+            "notebooklm" => {
+                let live_url = w
+                    .webview
+                    .url()
+                    .ok()
+                    .filter(|u| u.starts_with("https://notebooklm.google.com"))
+                    .unwrap_or_else(|| w.url.clone());
+                windows.push(SavedWindowEntry {
+                    kind: "notebooklm".into(),
+                    title: w.custom_title.clone(),
+                    url: Some(live_url),
+                    always_on_top: w.always_on_top,
+                });
+            }
+            "browser" => {
+                let live_url = w
+                    .webview
+                    .url()
+                    .ok()
+                    .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+                    .unwrap_or_else(|| w.url.clone());
+                // Skip ephemeral Gmail compose windows so we don't reopen support drafts on next start
+                if live_url.contains("mail.google.com/mail/?view=cm") {
+                    continue;
+                }
+                windows.push(SavedWindowEntry {
+                    kind: "browser".into(),
+                    title: w.custom_title.clone().or_else(|| Some(w.title.clone())),
+                    url: Some(live_url),
+                    always_on_top: w.always_on_top,
+                });
+            }
+            _ => {}
+        }
+    }
+    SavedSessionState { windows }
+}
+
+fn summarize_open_windows_for_exit(children: &HashMap<WindowId, ManagedNativeWin>) -> Vec<String> {
+    let mut list: Vec<&ManagedNativeWin> = children.values().collect();
+    list.sort_by_key(|w| w.seq);
+    let mut names = Vec::new();
+    for w in list {
+        match w.kind.as_str() {
+            "gemini" if w.visible => names.push("Gemini 侧窗".to_string()),
+            "translate" if w.visible => names.push("谷歌翻译侧窗".to_string()),
+            "notebooklm" | "browser" => {
+                if w.url.contains("mail.google.com/mail/?view=cm") {
+                    continue;
+                }
+                names.push(w.title.clone());
+            }
+            _ => {}
+        }
+    }
+    names
+}
+
+#[cfg(target_os = "windows")]
+fn configure_local_webview_permissions(webview: &WebView, port: u16) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_PERMISSION_KIND, COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ,
+        COREWEBVIEW2_PERMISSION_KIND_MICROPHONE, COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+    };
+    use webview2_com::{take_pwstr, CoTaskMemPWSTR, PermissionRequestedEventHandler};
+    use wry::WebViewExtWindows;
+
+    let expected_prefix = format!("http://127.0.0.1:{}/", port);
+    unsafe {
+        if let Ok(core) = webview.controller().CoreWebView2() {
+            let mut token = std::mem::zeroed();
+            let _ = core.add_PermissionRequested(
+                &PermissionRequestedEventHandler::create(Box::new(move |_, args| {
+                    let Some(args) = args else { return Ok(()) };
+                    let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+                    if args.PermissionKind(&mut kind).is_ok()
+                        && (kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE
+                            || kind == COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ)
+                    {
+                        let mut uri_raw = CoTaskMemPWSTR::default().take();
+                        let uri_ok = if args.Uri(&mut uri_raw).is_ok() {
+                            take_pwstr(uri_raw).starts_with(&expected_prefix)
+                        } else {
+                            false
+                        };
+                        if uri_ok {
+                            let _ = args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW);
+                        }
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            );
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn configure_local_webview_permissions(_webview: &WebView, _port: u16) {}
+
+fn parse_resize_direction(s: &str) -> Option<ResizeDirection> {
+    match s {
+        "North" => Some(ResizeDirection::North),
+        "South" => Some(ResizeDirection::South),
+        "East" => Some(ResizeDirection::East),
+        "West" => Some(ResizeDirection::West),
+        "NorthEast" => Some(ResizeDirection::NorthEast),
+        "NorthWest" => Some(ResizeDirection::NorthWest),
+        "SouthEast" => Some(ResizeDirection::SouthEast),
+        "SouthWest" => Some(ResizeDirection::SouthWest),
+        _ => None,
+    }
 }
 
 fn build_translate_url(text: Option<&str>) -> String {
@@ -5178,15 +5930,64 @@ const GOOGLE_ACCOUNT_DETECT_JS: &str = r#"(function(){
     detect(!!force);
   };
 
+  let quotaAlertSent = false;
+  function detectQuotaOrMembershipBanner() {
+    if (quotaAlertSent || !window.ipc || !window.ipc.postMessage) return;
+    const host = (location.hostname || '').toLowerCase();
+    const source = host.includes('gemini.google.com')
+      ? 'gemini'
+      : host.includes('notebooklm.google.com')
+        ? 'notebooklm'
+        : null;
+    if (!source) return;
+    const selectors = [
+      '[role="alert"]',
+      '[role="dialog"]',
+      '.mat-mdc-snack-bar-label',
+      '[class*="quota"]',
+      '[class*="limit"]',
+      '[class*="upsell"]',
+      '[class*="banner"]'
+    ];
+    const RE_MEM = /(google\s*one.*(expired|ended|inactive)|membership\s*(has\s*)?(expired|ended|inactive)|subscription\s*(has\s*)?(expired|ended|inactive)|upgrade\s+to\s+(google\s+ai\s+(pro|ultra)|notebooklm\s+plus)|会员.*(已过期|到期|失效|已结束)|权益.*(失效|过期|到期))/i;
+    const RE_QUOTA = /(you['’]?ve\s+reached\s+(your\s+)?(daily\s+|usage\s+)?limit|reached\s+the\s+limit|quota\s*(exceeded|limit|exhausted)|out\s+of\s+quota|已达到.*(上限|限额|限制)|额度.*(不足|已用完|已达上限|耗尽)|使用次数.*上限)/i;
+    for (const sel of selectors) {
+      let nodes;
+      try { nodes = document.querySelectorAll(sel); } catch (e) { continue; }
+      for (const el of nodes) {
+        if (!el || el.offsetParent === null) continue;
+        const txt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (!txt || txt.length > 420) continue;
+        let kind = null;
+        if (RE_MEM.test(txt)) kind = 'membership';
+        else if (RE_QUOTA.test(txt)) kind = 'quota';
+        if (kind) {
+          quotaAlertSent = true;
+          try {
+            window.ipc.postMessage(JSON.stringify({
+              type: 'quota_membership_alert',
+              source,
+              kind,
+              detail: txt.slice(0, 180)
+            }));
+          } catch (e) {}
+          return;
+        }
+      }
+    }
+  }
+
   let ticks = 0;
   const iv = setInterval(() => {
     detect(false);
+    detectQuotaOrMembershipBanner();
     ticks++;
-    if (ticks > 25) clearInterval(iv);
-  }, 1500);
-  window.addEventListener('load', () => setTimeout(() => detect(false), 600));
-  window.addEventListener('focus', () => detect(false));
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) detect(false); });
+    if (ticks > 30) clearInterval(iv);
+  }, 1800);
+  setInterval(detectQuotaOrMembershipBanner, 5500);
+  window.addEventListener('load', () => setTimeout(() => { detect(false); detectQuotaOrMembershipBanner(); }, 700));
+  window.addEventListener('focus', () => { detect(false); detectQuotaOrMembershipBanner(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { detect(false); detectQuotaOrMembershipBanner(); } });
 })();"#;
 
 fn get_or_create_account_context<'a>(
@@ -5202,98 +6003,111 @@ fn get_or_create_account_context<'a>(
     contexts.get_mut(&subdir).unwrap()
 }
 
-fn spawn_google_child_window(
-    target: &EventLoopWindowTarget<AppEvent>,
-    event_proxy: EventLoopProxy<AppEvent>,
-    google_ctx: &mut WebContext,
+struct ChildWinSpawnOpts<'a> {
     id: String,
-    kind: &str,
-    account_id: &str,
-    account_label: &str,
-    title: &str,
-    url: &str,
-    size: (f64, f64),
+    kind: &'a str,
+    account_id: &'a str,
+    account_label: &'a str,
+    title: &'a str,
+    custom_title: Option<String>,
+    url: &'a str,
+    logical_size: (f64, f64),
     cascade_index: usize,
+    seq: u64,
     files: Vec<String>,
-) -> Option<ManagedNativeWin> {
-    spawn_google_child_window_with_init(
-        target,
-        event_proxy,
-        google_ctx,
-        id,
-        kind,
-        account_id,
-        account_label,
-        title,
-        url,
-        size,
-        cascade_index,
-        files,
-        None,
-    )
+    extra_init_script: Option<&'a str>,
+    initial_physical_rect: Option<(PhysicalPosition<i32>, PhysicalSize<u32>)>,
+    initially_visible: bool,
+    dark_mode: bool,
 }
 
-fn spawn_google_child_window_with_init(
+fn spawn_google_child_window_opts(
     target: &EventLoopWindowTarget<AppEvent>,
     event_proxy: EventLoopProxy<AppEvent>,
     google_ctx: &mut WebContext,
-    id: String,
-    kind: &str,
-    account_id: &str,
-    account_label: &str,
-    title: &str,
-    url: &str,
-    size: (f64, f64),
-    cascade_index: usize,
-    files: Vec<String>,
-    extra_init_script: Option<&str>,
+    opts: ChildWinSpawnOpts<'_>,
 ) -> Option<ManagedNativeWin> {
     let win_icon = WindowIcon::from_rgba(APP_ICON_RGBA.to_vec(), 32, 32).ok();
-    let offset = (cascade_index % 6) as f64;
-    let window = WindowBuilder::new()
-        .with_title(title)
-        .with_inner_size(LogicalSize::new(size.0, size.1))
-        .with_min_inner_size(LogicalSize::new(360.0, 460.0))
-        .with_position(LogicalPosition::new(110.0 + offset * 32.0, 80.0 + offset * 28.0))
-        .with_theme(Some(Theme::Dark))
-        .with_window_icon(win_icon)
-        .build(target)
-        .ok()?;
+    let offset = (opts.cascade_index % 6) as f64;
+    let mut wb = WindowBuilder::new()
+        .with_title(opts.title)
+        .with_min_inner_size(LogicalSize::new(360.0, 440.0))
+        .with_visible(opts.initially_visible)
+        .with_theme(Some(if opts.dark_mode { Theme::Dark } else { Theme::Light }))
+        .with_window_icon(win_icon);
 
-    let ipc_acct_id = account_id.to_string();
+    if let Some((pos, size)) = opts.initial_physical_rect {
+        wb = wb.with_position(pos).with_inner_size(size);
+    } else {
+        wb = wb
+            .with_inner_size(LogicalSize::new(opts.logical_size.0, opts.logical_size.1))
+            .with_position(LogicalPosition::new(110.0 + offset * 32.0, 72.0 + offset * 28.0));
+    }
+
+    let window = wb.build(target).ok()?;
+    #[cfg(target_os = "windows")]
+    apply_dwm_window_styling(window.hwnd(), opts.dark_mode, true);
+
+    let ipc_acct_id = opts.account_id.to_string();
     let ipc_proxy = event_proxy.clone();
-    let nw_acct_id = account_id.to_string();
-    let nw_acct_label = account_label.to_string();
+    let nw_acct_id = opts.account_id.to_string();
+    let nw_acct_label = opts.account_label.to_string();
     let nw_proxy = event_proxy;
+    let bg_rgba = if opts.dark_mode { (18, 19, 22, 255) } else { (250, 251, 253, 255) };
     let mut builder = WebViewBuilder::with_web_context(google_ctx)
-        .with_background_color((18, 19, 22, 255))
+        .with_background_color(bg_rgba)
         .with_initialization_script(GOOGLE_ACCOUNT_DETECT_JS);
-    if let Some(extra_js) = extra_init_script {
+    if let Some(extra_js) = opts.extra_init_script {
         builder = builder.with_initialization_script(extra_js);
     }
     let webview = builder
         .with_ipc_handler(move |req| {
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(req.body()) {
-                if v.get("type").and_then(|t| t.as_str()) == Some("google_account") {
-                    if let Some(email) = v.get("email").and_then(|e| e.as_str()) {
-                        let email = email.trim().to_string();
-                        if !email.is_empty() && email.contains('@') {
-                            let name = v
-                                .get("name")
-                                .and_then(|n| n.as_str())
-                                .map(|s| s.trim().to_string())
-                                .filter(|s| !s.is_empty());
-                            let _ = ipc_proxy.send_event(AppEvent::GoogleAccountDetected {
-                                account_id: ipc_acct_id.clone(),
-                                email,
-                                display_name: name,
-                            });
+                match v.get("type").and_then(|t| t.as_str()) {
+                    Some("google_account") => {
+                        if let Some(email) = v.get("email").and_then(|e| e.as_str()) {
+                            let email = email.trim().to_string();
+                            if !email.is_empty() && email.contains('@') {
+                                let name = v
+                                    .get("name")
+                                    .and_then(|n| n.as_str())
+                                    .map(|s| s.trim().to_string())
+                                    .filter(|s| !s.is_empty());
+                                let _ = ipc_proxy.send_event(AppEvent::GoogleAccountDetected {
+                                    account_id: ipc_acct_id.clone(),
+                                    email,
+                                    display_name: name,
+                                });
+                            }
                         }
                     }
+                    Some("quota_membership_alert") => {
+                        let source = v
+                            .get("source")
+                            .and_then(|s| s.as_str())
+                            .unwrap_or("google")
+                            .to_string();
+                        let kind = v
+                            .get("kind")
+                            .and_then(|s| s.as_str())
+                            .unwrap_or("quota")
+                            .to_string();
+                        let detail = v
+                            .get("detail")
+                            .and_then(|s| s.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        let _ = ipc_proxy.send_event(AppEvent::QuotaMembershipDetected {
+                            source,
+                            kind,
+                            detail,
+                        });
+                    }
+                    _ => {}
                 }
             }
         })
-        .with_url(url)
+        .with_url(opts.url)
         .with_new_window_req_handler(move |u| {
             let parsed_host = url::Url::parse(&u)
                 .ok()
@@ -5333,14 +6147,17 @@ fn spawn_google_child_window_with_init(
     Some(ManagedNativeWin {
         webview,
         window,
-        id,
-        kind: kind.to_string(),
-        account_id: account_id.to_string(),
-        account_label: account_label.to_string(),
-        title: title.to_string(),
-        files,
+        id: opts.id,
+        kind: opts.kind.to_string(),
+        account_id: opts.account_id.to_string(),
+        account_label: opts.account_label.to_string(),
+        title: opts.title.to_string(),
+        custom_title: opts.custom_title,
+        url: opts.url.to_string(),
+        seq: opts.seq,
+        files: opts.files,
         always_on_top: false,
-        visible: true,
+        visible: opts.initially_visible,
         created_at: chrono::Local::now().format("%H:%M").to_string(),
     })
 }
@@ -5506,16 +6323,71 @@ fn main() {
     };
     let initial_title = rt.block_on(async { ctrl.preset.read().await.app_title.clone() });
 
+    let primary_area = {
+        let fallback_mon = event_loop.primary_monitor();
+        let sf = fallback_mon
+            .as_ref()
+            .map(|m| m.scale_factor().max(1.0))
+            .unwrap_or(1.0);
+        get_primary_monitor_work_area(sf).unwrap_or_else(|| {
+            if let Some(mon) = fallback_mon {
+                let p = mon.position();
+                let s = mon.size();
+                let top_inset = if cfg!(target_os = "macos") {
+                    (28.0 * sf).round() as i32
+                } else {
+                    0
+                };
+                let bot_inset = if cfg!(target_os = "macos") {
+                    (54.0 * sf).round() as u32
+                } else {
+                    (48.0 * sf).round() as u32
+                };
+                MonitorWorkArea {
+                    x: p.x,
+                    y: p.y + top_inset,
+                    width: s.width,
+                    height: s.height.saturating_sub(bot_inset + top_inset as u32).max(480),
+                    scale_factor: sf,
+                }
+            } else {
+                MonitorWorkArea {
+                    x: 0,
+                    y: 0,
+                    width: 1920,
+                    height: 1040,
+                    scale_factor: 1.0,
+                }
+            }
+        })
+    };
+    let main_spec: AdaptiveWindowSpec = compute_adaptive_window_geometry(primary_area);
+
     let win_icon = WindowIcon::from_rgba(APP_ICON_RGBA.to_vec(), 32, 32).ok();
-    let window = WindowBuilder::new()
+    let mut wb = WindowBuilder::new()
         .with_title(&initial_title)
-        .with_inner_size(LogicalSize::new(900.0, 650.0))
-        .with_min_inner_size(LogicalSize::new(740.0, 540.0))
+        .with_inner_size(LogicalSize::new(main_spec.logical_w, main_spec.logical_h))
+        .with_min_inner_size(LogicalSize::new(main_spec.min_w, main_spec.min_h))
+        .with_position(PhysicalPosition::new(main_spec.pos_x, main_spec.pos_y))
         .with_visible(!is_autostart)
         .with_theme(Some(Theme::Dark))
-        .with_window_icon(win_icon)
-        .build(&event_loop)
-        .unwrap();
+        .with_window_icon(win_icon);
+
+    #[cfg(target_os = "windows")]
+    {
+        wb = wb.with_decorations(false).with_undecorated_shadow(true);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        wb = wb
+            .with_titlebar_transparent(true)
+            .with_title_hidden(true)
+            .with_fullsize_content_view(true);
+    }
+
+    let window = wb.build(&event_loop).unwrap();
+    #[cfg(target_os = "windows")]
+    apply_dwm_window_styling(window.hwnd(), true, true);
     let main_win_id = window.id();
 
     let mut app_web_context =
@@ -5529,9 +6401,47 @@ fn main() {
         ))),
     );
 
+    let platform_init_js = format!(
+        "window.__E2A_PLATFORM = {:?};",
+        if cfg!(target_os = "macos") { "macos" } else { "windows" }
+    );
     let drop_proxy = proxy.clone();
+    let main_ipc_proxy = proxy.clone();
     let webview_res = WebViewBuilder::with_web_context(&mut app_web_context)
-        .with_background_color((18, 19, 22, 255))
+        .with_background_color((16, 18, 22, 255))
+        .with_initialization_script(&platform_init_js)
+        .with_ipc_handler(move |req| {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(req.body()) {
+                match v.get("type").and_then(|t| t.as_str()) {
+                    Some("win_drag") => {
+                        let _ = main_ipc_proxy.send_event(AppEvent::MainWindowDrag);
+                    }
+                    Some("win_resize") => {
+                        if let Some(dir) = v
+                            .get("dir")
+                            .and_then(|d| d.as_str())
+                            .and_then(parse_resize_direction)
+                        {
+                            let _ = main_ipc_proxy.send_event(AppEvent::MainWindowResize(dir));
+                        }
+                    }
+                    Some("win_minimize") => {
+                        let _ = main_ipc_proxy.send_event(AppEvent::MainWindowMinimize);
+                    }
+                    Some("win_toggle_max") => {
+                        let _ = main_ipc_proxy.send_event(AppEvent::MainWindowToggleMaximize);
+                    }
+                    Some("win_close") => {
+                        let _ = main_ipc_proxy.send_event(AppEvent::MainWindowClose);
+                    }
+                    Some("theme_changed") => {
+                        let is_dark = v.get("theme").and_then(|t| t.as_str()) != Some("light");
+                        let _ = main_ipc_proxy.send_event(AppEvent::ThemeChanged(is_dark));
+                    }
+                    _ => {}
+                }
+            }
+        })
         .with_url(&url)
         .with_drag_drop_handler(move |ev| {
             match ev {
@@ -5554,7 +6464,10 @@ fn main() {
         .with_devtools(cfg!(debug_assertions))
         .build(&window);
     let webview_opt = match webview_res {
-        Ok(wv) => Some(wv),
+        Ok(wv) => {
+            configure_local_webview_permissions(&wv, port);
+            Some(wv)
+        }
         Err(e) => {
             let _ = std::fs::write(
                 std::env::temp_dir().join("easy2agy_webview_fallback.log"),
@@ -5637,6 +6550,7 @@ fn main() {
         } else if ev.id == id_nlm {
             let _ = p_menu.send_event(AppEvent::SpawnNotebook {
                 title: None,
+                url: None,
                 files: Vec::new(),
                 account_id: None,
                 account_label: None,
@@ -5646,7 +6560,7 @@ fn main() {
         } else if ev.id == id_update {
             let _ = p_menu.send_event(AppEvent::UpdateSub);
         } else if ev.id == id_quit {
-            let _ = p_menu.send_event(AppEvent::Quit);
+            let _ = p_menu.send_event(AppEvent::RequestExit);
         }
     }));
 
@@ -5667,6 +6581,28 @@ fn main() {
     let mut translate_wins: HashMap<String, WindowId> = HashMap::new();
     let mut nlm_counter: usize = 0;
     let mut browser_counter: usize = 0;
+    let mut seq_counter: u64 = 0;
+    let mut current_dark_mode: bool = true;
+    let mut session_restored: bool = false;
+
+    if !is_autostart {
+        let has_saved = rt.block_on(async {
+            ctrl.local_state
+                .read()
+                .await
+                .saved_window_session
+                .as_ref()
+                .map(|s| !s.windows.is_empty())
+                .unwrap_or(false)
+        });
+        if has_saved {
+            let restore_proxy = proxy.clone();
+            rt.spawn(async move {
+                tokio::time::sleep(Duration::from_millis(550)).await;
+                let _ = restore_proxy.send_event(AppEvent::RestoreSavedSession);
+            });
+        }
+    }
 
     let ctrl_loop = ctrl.clone();
     let child_ipc_proxy = proxy.clone();
@@ -5679,41 +6615,15 @@ fn main() {
                 if window_id == main_win_id {
                     match win_ev {
                         WindowEvent::CloseRequested => {
-                            let min_tray = rt.block_on(async {
-                                ctrl_loop.local_state.read().await.minimize_to_tray
-                            });
-                            if min_tray && webview_opt.is_some() {
-                                window.set_visible(false);
-                                if let Some(ref wv) = webview_opt {
-                                    let _ = wv.evaluate_script(
-                                        "window.__setAppHidden && window.__setAppHidden(true);",
-                                    );
-                                }
-                                let mut hid_sidecar = false;
-                                for w in children.values_mut() {
-                                    if w.visible && (w.kind == "gemini" || w.kind == "translate") {
-                                        w.window.set_visible(false);
-                                        w.visible = false;
-                                        hid_sidecar = true;
-                                    }
-                                }
-                                if hid_sidecar {
-                                    sync_windows_snapshot(&rt, &ctrl_loop, &children);
-                                }
-                                // Release idle WebView2 & app working-set memory back to Windows
-                                rt.spawn(async {
-                                    tokio::time::sleep(Duration::from_millis(450)).await;
-                                    let _ = tokio::task::spawn_blocking(trim_process_tree_memory).await;
-                                    tokio::time::sleep(Duration::from_secs(2)).await;
-                                    let _ = tokio::task::spawn_blocking(trim_process_tree_memory).await;
-                                });
-                            } else {
-                                children.clear();
-                                rt.block_on(ctrl_loop.cleanup_before_exit());
-                                *cf = ControlFlow::Exit;
-                            }
+                            let _ = child_ipc_proxy.send_event(AppEvent::MainWindowClose);
                         }
                         WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+                            if let Some(ref wv) = webview_opt {
+                                let _ = wv.evaluate_script(&format!(
+                                    "window.__onWinMaximized && window.__onWinMaximized({});",
+                                    if window.is_maximized() { "true" } else { "false" }
+                                ));
+                            }
                             for w in children.values() {
                                 if w.visible && (w.kind == "gemini" || w.kind == "translate") {
                                     position_sidecar_outside_right(&window, &w.window, false);
@@ -5728,6 +6638,8 @@ fn main() {
                             gemini_wins.retain(|_, v| *v != window_id);
                         } else if removed.kind == "translate" {
                             translate_wins.retain(|_, v| *v != window_id);
+                        } else if removed.kind == "notebooklm" {
+                            renumber_notebook_windows(&mut children);
                         }
                         // If user closed an extra login window without signing in, clean up the empty slot automatically
                         if removed.kind == "account_login" {
@@ -5750,6 +6662,80 @@ fn main() {
                 }
             }
 
+            Event::UserEvent(AppEvent::MainWindowDrag) => {
+                let _ = window.drag_window();
+            }
+
+            Event::UserEvent(AppEvent::MainWindowResize(dir)) => {
+                if !window.is_maximized() {
+                    let _ = window.drag_resize_window(dir);
+                }
+            }
+
+            Event::UserEvent(AppEvent::MainWindowMinimize) => {
+                window.set_minimized(true);
+            }
+
+            Event::UserEvent(AppEvent::MainWindowToggleMaximize) => {
+                let next_max = !window.is_maximized();
+                window.set_maximized(next_max);
+                if let Some(ref wv) = webview_opt {
+                    let _ = wv.evaluate_script(&format!(
+                        "window.__onWinMaximized && window.__onWinMaximized({});",
+                        if next_max { "true" } else { "false" }
+                    ));
+                }
+            }
+
+            Event::UserEvent(AppEvent::MainWindowClose) => {
+                let min_tray = rt.block_on(async {
+                    ctrl_loop.local_state.read().await.minimize_to_tray
+                });
+                if min_tray && webview_opt.is_some() {
+                    window.set_visible(false);
+                    if let Some(ref wv) = webview_opt {
+                        let _ = wv.evaluate_script(
+                            "window.__setAppHidden && window.__setAppHidden(true);",
+                        );
+                    }
+                    let mut hid_sidecar = false;
+                    for w in children.values_mut() {
+                        if w.visible && (w.kind == "gemini" || w.kind == "translate") {
+                            w.window.set_visible(false);
+                            w.visible = false;
+                            hid_sidecar = true;
+                        }
+                    }
+                    if hid_sidecar {
+                        sync_windows_snapshot(&rt, &ctrl_loop, &children);
+                    }
+                    // Release idle WebView2 & app working-set memory back to Windows
+                    rt.spawn(async {
+                        tokio::time::sleep(Duration::from_millis(450)).await;
+                        let _ = tokio::task::spawn_blocking(trim_process_tree_memory).await;
+                        tokio::time::sleep(Duration::from_secs(2)).await;
+                        let _ = tokio::task::spawn_blocking(trim_process_tree_memory).await;
+                    });
+                } else {
+                    let _ = child_ipc_proxy.send_event(AppEvent::RequestExit);
+                }
+            }
+
+            Event::UserEvent(AppEvent::ThemeChanged(dark_mode)) => {
+                current_dark_mode = dark_mode;
+                let bg = if dark_mode { (16, 18, 22, 255) } else { (250, 251, 253, 255) };
+                if let Some(ref wv) = webview_opt {
+                    let _ = wv.set_background_color(bg);
+                }
+                #[cfg(target_os = "windows")]
+                {
+                    apply_dwm_window_styling(window.hwnd(), dark_mode, true);
+                    for w in children.values() {
+                        apply_dwm_window_styling(w.window.hwnd(), dark_mode, true);
+                    }
+                }
+            }
+
             Event::UserEvent(AppEvent::ShowMain) => {
                 if let Some(ref wv) = webview_opt {
                     window.set_visible(true);
@@ -5758,8 +6744,99 @@ fn main() {
                     let _ = wv.evaluate_script(
                         "window.__setAppHidden && window.__setAppHidden(false);",
                     );
+                    if !session_restored {
+                        let has_saved = rt.block_on(async {
+                            ctrl_loop
+                                .local_state
+                                .read()
+                                .await
+                                .saved_window_session
+                                .as_ref()
+                                .map(|s| !s.windows.is_empty())
+                                .unwrap_or(false)
+                        });
+                        if has_saved {
+                            let rp = child_ipc_proxy.clone();
+                            rt.spawn(async move {
+                                tokio::time::sleep(Duration::from_millis(320)).await;
+                                let _ = rp.send_event(AppEvent::RestoreSavedSession);
+                            });
+                        }
+                    }
                 } else {
                     open_url_in_browser(&url);
+                }
+            }
+
+            Event::UserEvent(AppEvent::RestoreSavedSession) => {
+                if session_restored {
+                    return;
+                }
+                session_restored = true;
+                let saved_opt = rt.block_on(async {
+                    ctrl_loop.local_state.read().await.saved_window_session.clone()
+                });
+                let Some(saved) = saved_opt else { return; };
+                if saved.windows.is_empty() {
+                    return;
+                }
+                ctrl_loop.logger.info(
+                    "APP",
+                    format!("正在恢复上次保存的 {} 个窗口...", saved.windows.len()),
+                );
+                let (acc_id, acc_label) = rt.block_on(async {
+                    let st = ctrl_loop.local_state.read().await;
+                    let a = st.active_account();
+                    (a.id.clone(), ctrl_loop.format_account_for_window(&st, &a))
+                });
+                let mut restored_sidecar = false;
+                for entry in saved.windows {
+                    match entry.kind.as_str() {
+                        "gemini" if !restored_sidecar => {
+                            restored_sidecar = true;
+                            let _ = child_ipc_proxy.send_event(AppEvent::OpenGemini {
+                                prompt: None,
+                                create_task: false,
+                                toggle: false,
+                                always_on_top: Some(entry.always_on_top),
+                                account_id: Some(acc_id.clone()),
+                                account_label: Some(acc_label.clone()),
+                            });
+                        }
+                        "translate" if !restored_sidecar => {
+                            restored_sidecar = true;
+                            let _ = child_ipc_proxy.send_event(AppEvent::OpenTranslate {
+                                text: None,
+                                toggle: false,
+                                always_on_top: Some(entry.always_on_top),
+                                account_id: acc_id.clone(),
+                                account_label: acc_label.clone(),
+                            });
+                        }
+                        "notebooklm" => {
+                            let _ = child_ipc_proxy.send_event(AppEvent::SpawnNotebook {
+                                title: entry.title,
+                                url: entry.url,
+                                files: Vec::new(),
+                                account_id: Some(acc_id.clone()),
+                                account_label: Some(acc_label.clone()),
+                            });
+                        }
+                        "browser" => {
+                            if let Some(u) = entry.url.filter(|u| {
+                                (u.starts_with("http://") || u.starts_with("https://"))
+                                    && !u.contains("mail.google.com/mail/?view=cm")
+                            }) {
+                                let _ = child_ipc_proxy.send_event(AppEvent::OpenBrowser {
+                                    url: u,
+                                    title: entry.title,
+                                    account_id: acc_id.clone(),
+                                    account_label: acc_label.clone(),
+                                });
+                            }
+                        }
+                        _ => {}
+                    }
                 }
             }
 
@@ -5827,26 +6904,40 @@ fn main() {
                 let init_prompt_js = prompt
                     .as_ref()
                     .map(|p| build_gemini_prompt_injection_js(p, create_task, true));
-                if let Some(mut g) = spawn_google_child_window_with_init(
+                let pre_rect = compute_sidecar_spawn_rect(&window, true);
+                let area = current_monitor_work_area_for_window(&window);
+                let spec = compute_adaptive_window_geometry(area);
+                seq_counter += 1;
+                if let Some(mut g) = spawn_google_child_window_opts(
                     target,
                     child_ipc_proxy.clone(),
                     ctx,
-                    win_id_str,
-                    "gemini",
-                    &acc_id,
-                    &acc_label,
-                    &win_title,
-                    "https://gemini.google.com/app",
-                    (420.0, 650.0),
-                    0,
-                    Vec::new(),
-                    init_prompt_js.as_deref(),
+                    ChildWinSpawnOpts {
+                        id: win_id_str,
+                        kind: "gemini",
+                        account_id: &acc_id,
+                        account_label: &acc_label,
+                        title: &win_title,
+                        custom_title: None,
+                        url: "https://gemini.google.com/app",
+                        logical_size: (spec.sidecar_w, spec.logical_h),
+                        cascade_index: 0,
+                        seq: seq_counter,
+                        files: Vec::new(),
+                        extra_init_script: init_prompt_js.as_deref(),
+                        initial_physical_rect: pre_rect,
+                        initially_visible: false,
+                        dark_mode: current_dark_mode,
+                    },
                 ) {
                     position_sidecar_outside_right(&window, &g.window, true);
                     if let Some(pin) = always_on_top {
                         g.always_on_top = pin;
                         g.window.set_always_on_top(pin);
                     }
+                    g.window.set_visible(true);
+                    g.window.set_focus();
+                    g.visible = true;
                     let wid = g.window.id();
                     gemini_wins.insert(acc_id, wid);
                     children.insert(wid, g);
@@ -5858,6 +6949,7 @@ fn main() {
 
             Event::UserEvent(AppEvent::SpawnNotebook {
                 title,
+                url: nb_url_opt,
                 files,
                 account_id,
                 account_label,
@@ -5871,36 +6963,55 @@ fn main() {
                     }),
                 };
                 nlm_counter += 1;
+                seq_counter += 1;
                 let id = format!("nlm-{}", nlm_counter);
-                let base_label = match title.filter(|s| !s.trim().is_empty()) {
-                    Some(t) => format!("NotebookLM · {}", t.trim()),
-                    None => format!("NotebookLM #{}", nlm_counter),
-                };
-                let label = if acc_label.is_empty() {
-                    base_label
-                } else {
-                    format!("{} [{}]", base_label, acc_label)
-                };
+                let custom_title = title
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
+                let auto_next_idx = children
+                    .values()
+                    .filter(|w| w.kind == "notebooklm" && w.custom_title.is_none())
+                    .count()
+                    + 1;
+                let label = format_notebook_title(
+                    auto_next_idx,
+                    custom_title.as_deref(),
+                    &acc_label,
+                );
+                let nb_url = nb_url_opt
+                    .filter(|u| u.starts_with("https://notebooklm.google.com"))
+                    .unwrap_or_else(|| "https://notebooklm.google.com/".to_string());
+                let area = current_monitor_work_area_for_window(&window);
+                let spec = compute_adaptive_window_geometry(area);
                 let ctx = get_or_create_account_context(&mut google_contexts, &ctrl_loop.install_dir, &acc_id);
-                if let Some(win) = spawn_google_child_window(
+                if let Some(win) = spawn_google_child_window_opts(
                     target,
                     child_ipc_proxy.clone(),
                     ctx,
-                    id,
-                    "notebooklm",
-                    &acc_id,
-                    &acc_label,
-                    &label,
-                    "https://notebooklm.google.com/",
-                    (960.0, 680.0),
-                    nlm_counter,
-                    files,
+                    ChildWinSpawnOpts {
+                        id,
+                        kind: "notebooklm",
+                        account_id: &acc_id,
+                        account_label: &acc_label,
+                        title: &label,
+                        custom_title,
+                        url: &nb_url,
+                        logical_size: (spec.notebook_w, spec.notebook_h),
+                        cascade_index: auto_next_idx,
+                        seq: seq_counter,
+                        files,
+                        extra_init_script: None,
+                        initial_physical_rect: None,
+                        initially_visible: true,
+                        dark_mode: current_dark_mode,
+                    },
                 ) {
                     let wid = win.window.id();
                     children.insert(wid, win);
+                    renumber_notebook_windows(&mut children);
                     sync_windows_snapshot(&rt, &ctrl_loop, &children);
                 } else {
-                    open_url_in_browser("https://notebooklm.google.com/");
+                    open_url_in_browser(&nb_url);
                 }
             }
 
@@ -5968,25 +7079,40 @@ fn main() {
                     format!("谷歌翻译 · {}", acc_label)
                 };
                 let tr_url = build_translate_url(text_opt.as_deref());
-                if let Some(mut win) = spawn_google_child_window(
+                let pre_rect = compute_sidecar_spawn_rect(&window, true);
+                let area = current_monitor_work_area_for_window(&window);
+                let spec = compute_adaptive_window_geometry(area);
+                seq_counter += 1;
+                if let Some(mut win) = spawn_google_child_window_opts(
                     target,
                     child_ipc_proxy.clone(),
                     ctx,
-                    win_key,
-                    "translate",
-                    &acc_id,
-                    &acc_label,
-                    &tr_title,
-                    &tr_url,
-                    (420.0, 650.0),
-                    0,
-                    Vec::new(),
+                    ChildWinSpawnOpts {
+                        id: win_key,
+                        kind: "translate",
+                        account_id: &acc_id,
+                        account_label: &acc_label,
+                        title: &tr_title,
+                        custom_title: None,
+                        url: &tr_url,
+                        logical_size: (spec.sidecar_w, spec.logical_h),
+                        cascade_index: 0,
+                        seq: seq_counter,
+                        files: Vec::new(),
+                        extra_init_script: None,
+                        initial_physical_rect: pre_rect,
+                        initially_visible: false,
+                        dark_mode: current_dark_mode,
+                    },
                 ) {
                     position_sidecar_outside_right(&window, &win.window, true);
                     if let Some(pin) = always_on_top {
                         win.always_on_top = pin;
                         win.window.set_always_on_top(pin);
                     }
+                    win.window.set_visible(true);
+                    win.window.set_focus();
+                    win.visible = true;
                     let wid = win.window.id();
                     translate_wins.insert(acc_id, wid);
                     children.insert(wid, win);
@@ -6012,9 +7138,11 @@ fn main() {
                     })
                 };
                 browser_counter += 1;
+                seq_counter += 1;
                 let id = format!("browser-{}", browser_counter);
-                let base_title = match title.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                    Some(t) => t.to_string(),
+                let custom_title = title.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+                let base_title = match custom_title.clone() {
+                    Some(t) => t,
                     None => {
                         let host = url::Url::parse(&br_url)
                             .ok()
@@ -6032,20 +7160,30 @@ fn main() {
                 } else {
                     format!("{} [{}]", base_title, acc_label)
                 };
+                let area = current_monitor_work_area_for_window(&window);
+                let spec = compute_adaptive_window_geometry(area);
                 let ctx = get_or_create_account_context(&mut google_contexts, &ctrl_loop.install_dir, &acc_id);
-                if let Some(win) = spawn_google_child_window(
+                if let Some(win) = spawn_google_child_window_opts(
                     target,
                     child_ipc_proxy.clone(),
                     ctx,
-                    id,
-                    "browser",
-                    &acc_id,
-                    &acc_label,
-                    &full_title,
-                    &br_url,
-                    (1080.0, 740.0),
-                    browser_counter,
-                    Vec::new(),
+                    ChildWinSpawnOpts {
+                        id,
+                        kind: "browser",
+                        account_id: &acc_id,
+                        account_label: &acc_label,
+                        title: &full_title,
+                        custom_title,
+                        url: &br_url,
+                        logical_size: (spec.browser_w, spec.browser_h),
+                        cascade_index: browser_counter,
+                        seq: seq_counter,
+                        files: Vec::new(),
+                        extra_init_script: None,
+                        initial_physical_rect: None,
+                        initially_visible: true,
+                        dark_mode: current_dark_mode,
+                    },
                 ) {
                     let wid = win.window.id();
                     children.insert(wid, win);
@@ -6084,26 +7222,69 @@ fn main() {
                     }
                     sync_windows_snapshot(&rt, &ctrl_loop, &children);
                 } else {
+                    seq_counter += 1;
                     let ctx = get_or_create_account_context(&mut google_contexts, &ctrl_loop.install_dir, &account_id);
-                    if let Some(win) = spawn_google_child_window(
+                    if let Some(win) = spawn_google_child_window_opts(
                         target,
                         child_ipc_proxy.clone(),
                         ctx,
-                        win_key,
-                        "account_login",
-                        &account_id,
-                        &account_label,
-                        "登录 Google 账号",
-                        login_url,
-                        (540.0, 680.0),
-                        1,
-                        Vec::new(),
+                        ChildWinSpawnOpts {
+                            id: win_key,
+                            kind: "account_login",
+                            account_id: &account_id,
+                            account_label: &account_label,
+                            title: "登录 Google 账号",
+                            custom_title: Some("登录 Google 账号".into()),
+                            url: login_url,
+                            logical_size: (540.0, 680.0),
+                            cascade_index: 1,
+                            seq: seq_counter,
+                            files: Vec::new(),
+                            extra_init_script: None,
+                            initial_physical_rect: None,
+                            initially_visible: true,
+                            dark_mode: current_dark_mode,
+                        },
                     ) {
                         let wid = win.window.id();
                         children.insert(wid, win);
                         sync_windows_snapshot(&rt, &ctrl_loop, &children);
                     }
                 }
+            }
+
+            Event::UserEvent(AppEvent::QuotaMembershipDetected {
+                source,
+                kind,
+                detail,
+            }) => {
+                let is_mem = kind == "membership";
+                let source_cn = match source.as_str() {
+                    "gemini" => "Gemini",
+                    "notebooklm" => "NotebookLM",
+                    _ => "Google AI",
+                };
+                let msg = if is_mem {
+                    format!("检测到 {} 会员权益已失效或到期", source_cn)
+                } else {
+                    format!("检测到 {} 额度已达上限", source_cn)
+                };
+                let hint = if detail.trim().is_empty() {
+                    format!("可用当前账号直接发邮件给 {} 处理", SUPPORT_EMAIL)
+                } else {
+                    detail.clone()
+                };
+                rt.block_on(async {
+                    *ctrl_loop.quota_status.write().await = AgyQuotaStatus {
+                        limit_reached: true,
+                        kind: Some(kind.clone()),
+                        source: Some(source.clone()),
+                        message: Some(msg.clone()),
+                        reset_hint: Some(hint),
+                        detected_at: Some(chrono::Local::now().format("%H:%M").to_string()),
+                    };
+                    ctrl_loop.logger.warn("QUOTA", msg);
+                });
             }
 
             Event::UserEvent(AppEvent::RefreshAccountDetect) => {
@@ -6256,6 +7437,8 @@ fn main() {
                                     gemini_wins.retain(|_, v| *v != wid);
                                 } else if removed.kind == "translate" {
                                     translate_wins.retain(|_, v| *v != wid);
+                                } else if removed.kind == "notebooklm" {
+                                    renumber_notebook_windows(&mut children);
                                 }
                             }
                         }
@@ -6349,6 +7532,85 @@ fn main() {
                 });
             }
 
+            Event::UserEvent(AppEvent::RequestExit) => {
+                let exit_mode = rt.block_on(async { ctrl_loop.local_state.read().await.exit_save_mode });
+                match exit_mode {
+                    ExitSaveMode::Ask => {
+                        if let Some(ref wv) = webview_opt {
+                            let names = summarize_open_windows_for_exit(&children);
+                            window.set_visible(true);
+                            window.set_minimized(false);
+                            window.set_focus();
+                            let _ = wv.evaluate_script(
+                                "window.__setAppHidden && window.__setAppHidden(false);",
+                            );
+                            let payload = serde_json::to_string(&names).unwrap_or_else(|_| "[]".into());
+                            let _ = wv.evaluate_script(&format!(
+                                "window.__showExitPrompt && window.__showExitPrompt({});",
+                                payload
+                            ));
+                        } else {
+                            children.clear();
+                            rt.block_on(ctrl_loop.cleanup_before_exit());
+                            *cf = ControlFlow::Exit;
+                        }
+                    }
+                    ExitSaveMode::AlwaysSave => {
+                        let session = capture_open_windows_session(&children);
+                        rt.block_on(async {
+                            let mut st = ctrl_loop.local_state.write().await;
+                            st.saved_window_session = if session.windows.is_empty() {
+                                None
+                            } else {
+                                Some(session)
+                            };
+                            let _ = st.save();
+                        });
+                        children.clear();
+                        rt.block_on(ctrl_loop.cleanup_before_exit());
+                        *cf = ControlFlow::Exit;
+                    }
+                    ExitSaveMode::NeverSave => {
+                        rt.block_on(async {
+                            let mut st = ctrl_loop.local_state.write().await;
+                            if st.saved_window_session.is_some() {
+                                st.saved_window_session = None;
+                                let _ = st.save();
+                            }
+                        });
+                        children.clear();
+                        rt.block_on(ctrl_loop.cleanup_before_exit());
+                        *cf = ControlFlow::Exit;
+                    }
+                }
+            }
+
+            Event::UserEvent(AppEvent::ConfirmQuit {
+                save_windows,
+                dont_ask_again,
+            }) => {
+                let session = if save_windows {
+                    Some(capture_open_windows_session(&children))
+                } else {
+                    None
+                };
+                rt.block_on(async {
+                    let mut st = ctrl_loop.local_state.write().await;
+                    if dont_ask_again {
+                        st.exit_save_mode = if save_windows {
+                            ExitSaveMode::AlwaysSave
+                        } else {
+                            ExitSaveMode::NeverSave
+                        };
+                    }
+                    st.saved_window_session = session.filter(|s| !s.windows.is_empty());
+                    let _ = st.save();
+                });
+                children.clear();
+                rt.block_on(ctrl_loop.cleanup_before_exit());
+                *cf = ControlFlow::Exit;
+            }
+
             Event::UserEvent(AppEvent::Quit) => {
                 children.clear();
                 rt.block_on(ctrl_loop.cleanup_before_exit());
@@ -6362,8 +7624,17 @@ fn main() {
     });
 }
 
+async fn bind_preferred_local_listener() -> Result<TcpListener> {
+    for port in PREFERRED_SERVER_PORT_START..=PREFERRED_SERVER_PORT_END {
+        if let Ok(listener) = TcpListener::bind(("127.0.0.1", port)).await {
+            return Ok(listener);
+        }
+    }
+    Ok(TcpListener::bind("127.0.0.1:0").await?)
+}
+
 async fn start_daily_server(c: Arc<DailyController>) -> Result<u16> {
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let listener = bind_preferred_local_listener().await?;
     let port = listener.local_addr()?.port();
     let app = Router::new()
         .route("/", get(handle_index))
@@ -6388,6 +7659,8 @@ async fn start_daily_server(c: Arc<DailyController>) -> Result<u16> {
         .route("/api/update/check", post(handle_update_check))
         .route("/api/update/apply", post(handle_update_apply))
         .route("/api/update/set-repo", post(handle_set_github_repo))
+        .route("/api/announcement/dismiss", post(handle_dismiss_announcement))
+        .route("/api/support/compose-email", post(handle_support_compose_email))
         .route("/api/agy/launch", post(handle_agy_launch))
         .route("/api/agy/update", post(handle_agy_update))
         .route("/api/auth/browser-login", post(handle_browser_login))
@@ -6407,6 +7680,7 @@ async fn start_daily_server(c: Arc<DailyController>) -> Result<u16> {
         .route("/api/open-url", post(handle_open_url))
         .route("/api/app/open-uninstall", post(handle_open_uninstall))
         .route("/api/app/quit", post(handle_quit))
+        .route("/api/app/confirm-quit", post(handle_confirm_quit))
         // Open Engineering API Catalog & Computer-Use Bridge
         .route("/api/engineering/schema", get(handle_engineering_schema))
         .route("/api/engineering/invoke", post(handle_engineering_invoke))
@@ -6488,12 +7762,11 @@ async fn start_daily_server(c: Arc<DailyController>) -> Result<u16> {
                 *cur = detected;
             }
 
-            // Proxy connectivity auto-heal
-            let heal_on = wd.local_state.read().await.auto_heal_proxy;
-            if !heal_on {
-                consecutive_fail = 0;
-                continue;
-            }
+            // Proxy connectivity auto-heal & external Clash coexistence check
+            let (heal_on, yield_ext) = {
+                let st = wd.local_state.read().await;
+                (st.auto_heal_proxy, st.yield_to_external_proxy)
+            };
             let proxy_port = {
                 let mut m = wd.mihomo.lock().await;
                 if m.is_running() { Some(m.mixed_port) } else { None }
@@ -6502,6 +7775,28 @@ async fn start_daily_server(c: Arc<DailyController>) -> Result<u16> {
                 consecutive_fail = 0;
                 continue;
             };
+
+            // If user opened their own Clash client while Easy2AGY's built-in Mihomo was running,
+            // yield immediately so we NEVER fight over Windows/macOS system proxy!
+            if yield_ext {
+                if let Some(ext) = detect_active_external_proxy() {
+                    wd.cleanup_before_exit().await;
+                    wd.logger.ok(
+                        "PROXY",
+                        format!(
+                            "检测到外部代理 {}（{}）已启动，内置加速已自动避让避免冲突",
+                            ext.app_name, ext.server
+                        ),
+                    );
+                    consecutive_fail = 0;
+                    continue;
+                }
+            }
+
+            if !heal_on {
+                consecutive_fail = 0;
+                continue;
+            }
 
             // Self-check Windows/macOS system proxy so external resets never leave proxy silently bypassed
             let expected_proxy = format!("127.0.0.1:{}", p);
@@ -6583,6 +7878,11 @@ fn run_headless_smoke(exe: PathBuf) -> Result<()> {
             .route("/api/cu/windows", get(handle_cu_windows))
             .route("/api/agent/quota", post(handle_agent_quota))
             .route("/api/update/status", get(handle_update_status))
+            .route("/api/announcement/dismiss", post(handle_dismiss_announcement))
+            .route("/api/support/compose-email", post(handle_support_compose_email))
+            .route("/api/settings/update", post(handle_settings))
+            .route("/api/app/quit", post(handle_quit))
+            .route("/api/app/confirm-quit", post(handle_confirm_quit))
             .with_state(ctrl.clone());
         tokio::spawn(async move {
             let _ = axum::serve(listener, app).await;
@@ -6731,6 +8031,47 @@ fn run_headless_smoke(exe: PathBuf) -> Result<()> {
             bail!("Agent execute endpoint failed: {}", exec_res);
         }
 
+        // 5. Verify v3.0.0-beta.20 endpoints: one-time changelog dismiss, support email composer, exit_save_mode
+        let dis_res: serde_json::Value = client
+            .post(format!("http://127.0.0.1:{}/api/announcement/dismiss", port))
+            .header("X-Easy2AGY-Token", &ctrl.token)
+            .json(&serde_json::json!({"kind": "changelog", "version": APP_VERSION}))
+            .send()
+            .await?
+            .json()
+            .await?;
+        if dis_res["data"]["seen_changelog_version"].as_str() != Some(APP_VERSION) {
+            bail!("Changelog dismiss did not persist seen_changelog_version: {}", dis_res);
+        }
+
+        let mail_res: serde_json::Value = client
+            .post(format!("http://127.0.0.1:{}/api/support/compose-email", port))
+            .header("X-Easy2AGY-Token", &ctrl.token)
+            .json(&serde_json::json!({"reason": "membership_expired", "detail": "Google One AI Pro 会员已到期"}))
+            .send()
+            .await?
+            .json()
+            .await?;
+        let gmail_url = mail_res["data"]["gmail_url"].as_str().unwrap_or("");
+        if mail_res["ok"].as_bool() != Some(true)
+            || !gmail_url.contains("mail.google.com/mail/")
+            || !gmail_url.contains("quiverken1%40gmail.com")
+        {
+            bail!("Support email compose endpoint failed: {}", mail_res);
+        }
+
+        let set_exit_res: serde_json::Value = client
+            .post(format!("http://127.0.0.1:{}/api/settings/update", port))
+            .header("X-Easy2AGY-Token", &ctrl.token)
+            .json(&serde_json::json!({"exit_save_mode": "always_save"}))
+            .send()
+            .await?
+            .json()
+            .await?;
+        if set_exit_res["data"]["exit_save_mode"].as_str() != Some("always_save") {
+            bail!("exit_save_mode setting failed: {}", set_exit_res);
+        }
+
         let emitted_count = captured_events.lock().map(|g| g.len()).unwrap_or(0);
         if emitted_count < 8 {
             bail!("Expected >=8 emitted AppEvents from floating helper controls, got {}", emitted_count);
@@ -6769,5 +8110,37 @@ mod tests {
             Some((true, Some("帮我分析桌面的报告".to_string())))
         );
         assert_eq!(extract_agy_followup_intent("帮我切换日本节点"), None);
+    }
+
+    #[test]
+    fn notebook_renumbering_fills_gaps_after_deletion() {
+        let entries = vec![
+            (2u64, None, String::new()),
+            (5u64, None, String::new()),
+            (3u64, Some("物理复习".to_string()), String::new()),
+            (7u64, None, "ken".to_string()),
+        ];
+        let renumbered = compute_renumbered_notebook_titles(&entries);
+        assert_eq!(
+            renumbered,
+            vec![
+                (2u64, "NotebookLM #1".to_string()),
+                (5u64, "NotebookLM #2".to_string()),
+                (7u64, "NotebookLM #3 [ken]".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn support_email_builder_targets_quiverken1_with_account() {
+        let (gmail, mailto, subject) = build_support_gmail_url(
+            Some("family.user@gmail.com"),
+            "membership_expired",
+            Some("AI Pro 权益已到期"),
+        );
+        assert!(gmail.starts_with("https://mail.google.com/mail/?view=cm&fs=1&to=quiverken1%40gmail.com"));
+        assert!(gmail.contains("authuser=family.user%40gmail.com"));
+        assert!(mailto.starts_with("mailto:quiverken1@gmail.com?"));
+        assert!(subject.contains("family.user@gmail.com"));
     }
 }

@@ -108,8 +108,13 @@ pub async fn run_full_diagnostics(
         });
     }
 
-    // 2. Mihomo core health
+    // 2. Mihomo core / external proxy health
     let mihomo_status = mihomo.query_status().await;
+    let ext_proxy = if !mihomo_status.running {
+        crate::win_sys::detect_active_external_proxy()
+    } else {
+        None
+    };
     if mihomo_status.running {
         items.push(DiagnosticItem {
             id: "mihomo_core".into(),
@@ -121,6 +126,19 @@ pub async fn run_full_diagnostics(
                 mihomo_status.mihomo_version.as_deref().unwrap_or("Mihomo")
             ),
             detail: "内置 Clash (Mihomo) 加速引擎工作正常。".into(),
+            fix_action: None,
+            fix_label: None,
+        });
+    } else if let Some(ref ext) = ext_proxy {
+        items.push(DiagnosticItem {
+            id: "mihomo_core".into(),
+            title: "2. 加速内核状态".into(),
+            status: "ok".into(),
+            summary: format!("已自动避让并复用 {}", ext.app_name),
+            detail: format!(
+                "检测到本机已运行 {}（{}），内置加速自动休眠以避免冲突。",
+                ext.app_name, ext.server
+            ),
             fix_action: None,
             fix_label: None,
         });
@@ -225,11 +243,16 @@ pub async fn run_full_diagnostics(
         });
     }
 
-    // 4 & 5. Proxy exit country & Google/Antigravity reachability via local proxy
-    if mihomo_status.running {
+    // 4 & 5. Proxy exit country & Google/Antigravity reachability via local proxy (built-in or yielded external Clash)
+    let effective_probe_port = if mihomo_status.running {
+        Some(mihomo_status.mixed_port)
+    } else {
+        ext_proxy.as_ref().and_then(|e| e.port)
+    };
+    if let Some(probe_port) = effective_probe_port {
         let proxied_client = reqwest::Client::builder()
             .proxy(
-                reqwest::Proxy::all(format!("http://127.0.0.1:{}", mihomo_status.mixed_port))
+                reqwest::Proxy::all(format!("http://127.0.0.1:{}", probe_port))
                     .unwrap(),
             )
             .timeout(Duration::from_secs(10))
@@ -361,23 +384,35 @@ pub async fn run_full_diagnostics(
         Ok(sys) => {
             let expected = format!("127.0.0.1:{}", mihomo_status.mixed_port);
             if !mihomo_status.running {
-                items.push(DiagnosticItem {
-                    id: "system_proxy".into(),
-                    title: "6. Windows 系统代理状态".into(),
-                    status: if sys.enabled { "warn".into() } else { "ok".into() },
-                    summary: if sys.enabled {
-                        format!("加速未开启，但系统代理指向 {}", sys.server)
-                    } else {
-                        "当前处于正常直连状态".into()
-                    },
-                    detail: if sys.enabled && !procs.other_proxies.is_empty() {
-                        format!("检测到电脑上同时运行了 {}。", procs.other_proxies.join("、"))
-                    } else {
-                        "启动加速后会自动接管系统代理，退出时自动恢复。".into()
-                    },
-                    fix_action: if sys.enabled { Some("sync_sys_proxy".into()) } else { None },
-                    fix_label: if sys.enabled { Some("同步代理设置".into()) } else { None },
-                });
+                if let Some(ref ext) = ext_proxy {
+                    items.push(DiagnosticItem {
+                        id: "system_proxy".into(),
+                        title: "6. Windows 系统代理状态".into(),
+                        status: "ok".into(),
+                        summary: format!("由 {} 托管（{}）", ext.app_name, ext.server),
+                        detail: "已自动避让外部代理，与您的 Clash 和平共存，不覆盖系统代理设置。".into(),
+                        fix_action: None,
+                        fix_label: None,
+                    });
+                } else {
+                    items.push(DiagnosticItem {
+                        id: "system_proxy".into(),
+                        title: "6. Windows 系统代理状态".into(),
+                        status: if sys.enabled { "warn".into() } else { "ok".into() },
+                        summary: if sys.enabled {
+                            format!("加速未开启，但系统代理指向 {}", sys.server)
+                        } else {
+                            "当前处于正常直连状态".into()
+                        },
+                        detail: if sys.enabled && !procs.other_proxies.is_empty() {
+                            format!("检测到电脑上同时运行了 {}。", procs.other_proxies.join("、"))
+                        } else {
+                            "启动加速后会自动接管系统代理，退出时自动恢复。".into()
+                        },
+                        fix_action: if sys.enabled { Some("sync_sys_proxy".into()) } else { None },
+                        fix_label: if sys.enabled { Some("同步代理设置".into()) } else { None },
+                    });
+                }
             } else if sys.enabled && sys.server.eq_ignore_ascii_case(&expected) {
                 let conflict_note = if procs.other_proxies.is_empty() {
                     "系统代理已正确指向内置加速引擎，浏览器登录和 Antigravity 都会自动走加速。".into()

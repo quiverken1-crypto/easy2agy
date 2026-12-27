@@ -23,6 +23,8 @@ pub struct AntigravityLocalInfo {
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct AgyQuotaStatus {
     pub limit_reached: bool,
+    pub kind: Option<String>, // "quota" | "membership"
+    pub source: Option<String>, // "antigravity" | "gemini" | "notebooklm"
     pub message: Option<String>,
     pub reset_hint: Option<String>,
     pub detected_at: Option<String>,
@@ -1027,7 +1029,38 @@ pub fn write_local_bridge_manifest(
     );
 }
 
-/// Passively inspect recent official Antigravity local log files (read-only) for quota/rate-limit signals.
+/// Inspect a single log line for quota exhaustion OR membership/subscription expiry signals.
+pub fn classify_quota_or_membership_line(line: &str) -> Option<(String, String, Option<String>)> {
+    let re_membership = Regex::new(
+        r"(?i)(subscription\s*(expired|ended|inactive|required|not\s+found|cancelled|canceled)|membership\s*(expired|ended|inactive|cancelled|canceled)|google\s*one.*(expired|ended|inactive|not\s+active)|ai\s*(pro|ultra).*(expired|ended|inactive)|no\s+active\s+(subscription|plan|membership)|plan\s*(expired|downgraded|inactive)|entitlement\s*(expired|missing|revoked)|会员.*(过期|失效|到期|结束)|权益.*(失效|过期|到期|不足))"
+    ).ok()?;
+    let re_quota = Regex::new(
+        r"(?i)(quota\s*(limit|exceeded|exhausted)|RESOURCE_EXHAUSTED|usage\s+limit\s+reached|rate_limit_exceeded|out\s+of\s+quota|insufficient\s*(quota|credits?)|credits?\s*(exhausted|depleted|insufficient)|额度.*(不足|上限|用完|耗尽))"
+    ).ok()?;
+    let re_reset = Regex::new(r"(?i)(reset\s+in\s+[0-9a-zA-Z\s:]+|try\s+again\s+in\s+[0-9a-zA-Z\s:]+)").ok()?;
+
+    if re_membership.is_match(line) {
+        return Some((
+            "membership".to_string(),
+            "检测到当前账号会员权益已失效或过期".to_string(),
+            Some("可用当前账号直接发邮件给 quiverken1@gmail.com 反馈处理".to_string()),
+        ));
+    }
+    if re_quota.is_match(line) {
+        let reset_hint = re_reset
+            .find(line)
+            .map(|m| m.as_str().to_string())
+            .or_else(|| Some("稍后将自动恢复 · 可先用 Gemini 或发邮件反馈".to_string()));
+        return Some((
+            "quota".to_string(),
+            "Antigravity 当前周期额度已达上限".to_string(),
+            reset_hint,
+        ));
+    }
+    None
+}
+
+/// Passively inspect recent official Antigravity local log files (read-only) for quota/membership signals.
 pub fn detect_agy_quota_from_logs() -> AgyQuotaStatus {
     let mut candidate_dirs: Vec<PathBuf> = Vec::new();
     if let Some(roaming) = dirs::config_dir() {
@@ -1041,16 +1074,11 @@ pub fn detect_agy_quota_from_logs() -> AgyQuotaStatus {
         .checked_sub(Duration::from_secs(3 * 3600))
         .unwrap_or(std::time::UNIX_EPOCH);
 
-    let re_quota = Regex::new(
-        r"(?i)(quota\s*(limit|exceeded|exhausted)|RESOURCE_EXHAUSTED|usage\s+limit\s+reached|rate_limit_exceeded|out\s+of\s+quota)"
-    ).unwrap();
-    let re_reset = Regex::new(r"(?i)(reset\s+in\s+[0-9a-zA-Z\s:]+|try\s+again\s+in\s+[0-9a-zA-Z\s:]+)").unwrap();
-
     for dir in candidate_dirs {
         if !dir.exists() {
             continue;
         }
-        if let Some(hit) = scan_dir_for_quota(&dir, cutoff, &re_quota, &re_reset, 0) {
+        if let Some(hit) = scan_dir_for_quota(&dir, cutoff, 0) {
             return hit;
         }
     }
@@ -1060,8 +1088,6 @@ pub fn detect_agy_quota_from_logs() -> AgyQuotaStatus {
 fn scan_dir_for_quota(
     dir: &Path,
     cutoff: std::time::SystemTime,
-    re_quota: &Regex,
-    re_reset: &Regex,
     depth: usize,
 ) -> Option<AgyQuotaStatus> {
     if depth > 2 {
@@ -1072,7 +1098,7 @@ fn scan_dir_for_quota(
     for entry in rd.flatten() {
         let p = entry.path();
         if p.is_dir() {
-            if let Some(hit) = scan_dir_for_quota(&p, cutoff, re_quota, re_reset, depth + 1) {
+            if let Some(hit) = scan_dir_for_quota(&p, cutoff, depth + 1) {
                 return Some(hit);
             }
         } else if let Ok(meta) = p.metadata() {
@@ -1090,14 +1116,14 @@ fn scan_dir_for_quota(
     for (_, path) in files.into_iter().take(4) {
         if let Ok(bytes) = read_file_tail(&path, 24 * 1024) {
             let text = String::from_utf8_lossy(&bytes);
-            if let Some(line) = text.lines().rev().find(|l| re_quota.is_match(l)) {
-                let reset_hint = re_reset
-                    .find(line)
-                    .map(|m| m.as_str().to_string())
-                    .or_else(|| Some("稍后将自动恢复，期间可先使用 Gemini 侧窗".to_string()));
+            if let Some((kind, message, reset_hint)) =
+                text.lines().rev().find_map(classify_quota_or_membership_line)
+            {
                 return Some(AgyQuotaStatus {
                     limit_reached: true,
-                    message: Some("Antigravity 当前周期额度已达上限".to_string()),
+                    kind: Some(kind),
+                    source: Some("antigravity".to_string()),
+                    message: Some(message),
                     reset_hint,
                     detected_at: Some(chrono::Local::now().format("%H:%M").to_string()),
                 });
@@ -1335,5 +1361,21 @@ mod tests {
         assert_eq!(v3["new-convo-magic-workspace-selected"].as_str(), Some("false"));
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn classify_quota_and_membership_lines() {
+        let q = classify_quota_or_membership_line("ERROR: RESOURCE_EXHAUSTED quota exceeded, reset in 2h").unwrap();
+        assert_eq!(q.0, "quota");
+        assert!(q.2.as_deref().unwrap_or("").contains("reset in 2h"));
+
+        let m = classify_quota_or_membership_line("WARN: Google One AI Pro membership expired for account").unwrap();
+        assert_eq!(m.0, "membership");
+        assert!(m.1.contains("会员权益"));
+
+        let m2 = classify_quota_or_membership_line("status: no active subscription found").unwrap();
+        assert_eq!(m2.0, "membership");
+
+        assert!(classify_quota_or_membership_line("INFO: connected smoothly to workspace").is_none());
     }
 }

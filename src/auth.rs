@@ -587,7 +587,35 @@ pub struct AgyAssistPlan {
     #[serde(default)]
     pub quota_limited: bool,
     #[serde(default)]
+    pub membership_expired: bool,
+    #[serde(default)]
     pub auth_required: bool,
+}
+
+/// Detect quota exhaustion and membership/plan expiration signals from CLI/service text.
+pub fn detect_quota_or_membership_signal(combined_low: &str) -> (bool, bool) {
+    let membership_expired = combined_low.contains("subscription expired")
+        || combined_low.contains("subscription inactive")
+        || combined_low.contains("membership expired")
+        || combined_low.contains("membership ended")
+        || combined_low.contains("no active subscription")
+        || combined_low.contains("no active plan")
+        || combined_low.contains("plan expired")
+        || combined_low.contains("plan downgraded")
+        || combined_low.contains("entitlement expired")
+        || combined_low.contains("会员过期")
+        || combined_low.contains("会员已过期")
+        || combined_low.contains("会员失效")
+        || combined_low.contains("权益失效");
+    let quota_limited = combined_low.contains("quota")
+        || combined_low.contains("resource_exhausted")
+        || combined_low.contains("rate_limit")
+        || combined_low.contains("usage limit")
+        || combined_low.contains("insufficient credits")
+        || combined_low.contains("credits exhausted")
+        || combined_low.contains("额度不足")
+        || combined_low.contains("额度已达上限");
+    (quota_limited, membership_expired)
 }
 
 /// Parse a structured JSON action plan from `agy -p` output (handles raw JSON, markdown fences,
@@ -637,6 +665,7 @@ pub fn parse_agy_assist_plan(raw_output: &str) -> AgyAssistPlan {
         actions: Vec::new(),
         reply: trimmed.to_string(),
         quota_limited: false,
+        membership_expired: false,
         auth_required: false,
     }
 }
@@ -661,6 +690,7 @@ fn value_to_assist_plan(v: &serde_json::Value) -> Option<AgyAssistPlan> {
         actions,
         reply,
         quota_limited: false,
+        membership_expired: false,
         auth_required: false,
     })
 }
@@ -737,10 +767,7 @@ pub async fn query_internal_agy_plan(
     let stderr = strip_ansi(&String::from_utf8_lossy(&output.stderr)).trim().to_string();
     let combined_low = format!("{}\n{}", stdout, stderr).to_ascii_lowercase();
 
-    let quota_limited = combined_low.contains("quota")
-        || combined_low.contains("resource_exhausted")
-        || combined_low.contains("rate_limit")
-        || combined_low.contains("usage limit");
+    let (quota_limited, membership_expired) = detect_quota_or_membership_signal(&combined_low);
     let auth_required = !output.status.success()
         && (combined_low.contains("not signed in")
             || combined_low.contains("unauthenticated")
@@ -753,15 +780,21 @@ pub async fn query_internal_agy_plan(
             actions: Vec::new(),
             reply: "内部 AGY 组件尚未完成账号授权，请点击下方「一键连接内部 AGY」用浏览器登录一次即可。".into(),
             quota_limited: false,
+            membership_expired: false,
             auth_required: true,
         });
     }
 
-    if quota_limited && stdout.is_empty() {
+    if (quota_limited || membership_expired) && stdout.is_empty() {
         return Ok(AgyAssistPlan {
             actions: Vec::new(),
-            reply: "Antigravity 当前周期额度已达上限，请稍后再试；若需临时查资料，可明确说「帮我问问 Gemini」。".into(),
-            quota_limited: true,
+            reply: if membership_expired {
+                "检测到当前账号会员权益已失效或到期，可直接点击下方按钮用当前账号发邮件给 quiverken1@gmail.com 处理。".into()
+            } else {
+                "Antigravity 当前周期额度已达上限，可稍后再试、切换 Gemini，或直接发邮件给 quiverken1@gmail.com 反馈。".into()
+            },
+            quota_limited,
+            membership_expired,
             auth_required: false,
         });
     }
@@ -769,6 +802,7 @@ pub async fn query_internal_agy_plan(
     if !stdout.is_empty() {
         let mut plan = parse_agy_assist_plan(&stdout);
         plan.quota_limited = quota_limited;
+        plan.membership_expired = membership_expired;
         Ok(plan)
     } else if !stderr.is_empty() {
         bail!(
@@ -839,5 +873,13 @@ mod tests {
         let p3 = parse_agy_assist_plan(prose);
         assert!(p3.actions.is_empty());
         assert_eq!(p3.reply, prose);
+    }
+
+    #[test]
+    fn detect_quota_and_membership_signals_accurately() {
+        assert_eq!(detect_quota_or_membership_signal("error: resource_exhausted"), (true, false));
+        assert_eq!(detect_quota_or_membership_signal("your subscription expired today"), (false, true));
+        assert_eq!(detect_quota_or_membership_signal("额度不足且会员已过期"), (true, true));
+        assert_eq!(detect_quota_or_membership_signal("all good"), (false, false));
     }
 }
