@@ -212,21 +212,46 @@ fn find_antigravity_in_registry() -> (Option<PathBuf>, Option<String>) {
 
 #[cfg(target_os = "windows")]
 fn read_exe_file_version(exe: &Path) -> Option<String> {
-    let escaped = exe.display().to_string().replace('\'', "''");
-    let out = Command::new("powershell.exe")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-WindowStyle",
-            "Hidden",
-            "-Command",
-            &format!("(Get-Item '{}').VersionInfo.FileVersion", escaped),
-        ])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .ok()?;
-    let ver = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if ver.is_empty() { None } else { Some(ver) }
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, VS_FIXEDFILEINFO,
+    };
+
+    let wide: Vec<u16> = OsStr::new(exe)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut handle: u32 = 0;
+    let size = unsafe { GetFileVersionInfoSizeW(wide.as_ptr(), &mut handle) };
+    if size == 0 {
+        return None;
+    }
+    let mut buf = vec![0u8; size as usize];
+    let ok = unsafe { GetFileVersionInfoW(wide.as_ptr(), 0, size, buf.as_mut_ptr() as *mut _) };
+    if ok == 0 {
+        return None;
+    }
+    let root: [u16; 2] = [b'\\' as u16, 0];
+    let mut ptr: *mut std::ffi::c_void = std::ptr::null_mut();
+    let mut len: u32 = 0;
+    let qok = unsafe { VerQueryValueW(buf.as_ptr() as *const _, root.as_ptr(), &mut ptr, &mut len) };
+    if qok == 0 || ptr.is_null() || (len as usize) < std::mem::size_of::<VS_FIXEDFILEINFO>() {
+        return None;
+    }
+    let info = unsafe { &*(ptr as *const VS_FIXEDFILEINFO) };
+    let major = (info.dwFileVersionMS >> 16) & 0xFFFF;
+    let minor = info.dwFileVersionMS & 0xFFFF;
+    let patch = (info.dwFileVersionLS >> 16) & 0xFFFF;
+    let build = info.dwFileVersionLS & 0xFFFF;
+    if major == 0 && minor == 0 && patch == 0 && build == 0 {
+        return None;
+    }
+    if build > 0 {
+        Some(format!("{}.{}.{}.{}", major, minor, patch, build))
+    } else {
+        Some(format!("{}.{}.{}", major, minor, patch))
+    }
 }
 
 #[cfg(not(target_os = "windows"))]

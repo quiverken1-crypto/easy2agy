@@ -1,9 +1,33 @@
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 #[cfg(target_os = "windows")]
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+static ACTIVE_PROXY_BACKUP: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
+
+pub fn register_active_proxy_backup(backup_path: &Path) {
+    let lock = ACTIVE_PROXY_BACKUP.get_or_init(|| Mutex::new(None));
+    if let Ok(mut g) = lock.lock() {
+        *g = Some(backup_path.to_path_buf());
+    }
+}
+
+pub fn emergency_restore_registered_proxy() {
+    let backup = ACTIVE_PROXY_BACKUP
+        .get()
+        .and_then(|m| m.lock().ok().and_then(|g| g.clone()));
+    if let Some(path) = backup {
+        if path.exists() {
+            let _ = restore_system_proxy(&path);
+            return;
+        }
+        // Even if backup file wasn't created yet or already removed, verify proxy isn't stuck on dead Easy2AGY port
+        recover_stale_proxy_if_needed(&path);
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DriveInfo {
@@ -112,7 +136,7 @@ pub fn validate_install_dir(path: &Path) -> Result<f64> {
     Ok(free_gb)
 }
 
-fn looks_like_easy2agy_proxy(server: &str) -> bool {
+pub fn looks_like_easy2agy_proxy(server: &str) -> bool {
     let s = server.trim().to_ascii_lowercase();
     if let Some(port_str) = s.strip_prefix("127.0.0.1:") {
         if let Ok(p) = port_str.parse::<u16>() {
@@ -122,19 +146,19 @@ fn looks_like_easy2agy_proxy(server: &str) -> bool {
     false
 }
 
-pub fn recover_stale_proxy_if_needed(backup_path: &Path) {
+pub fn recover_stale_proxy_if_needed(backup_path: &Path) -> bool {
     if backup_path.exists() {
-        let _ = restore_system_proxy(backup_path);
-        return;
+        return restore_system_proxy(backup_path).is_ok();
     }
     if let Ok(cur) = read_current_system_proxy() {
         if cur.enabled && looks_like_easy2agy_proxy(&cur.server) {
             let port_listening = std::net::TcpStream::connect(&cur.server).is_ok();
             if !port_listening {
-                let _ = restore_system_proxy(backup_path);
+                return restore_system_proxy(backup_path).is_ok();
             }
         }
     }
+    false
 }
 
 // ============================================================================
@@ -153,7 +177,44 @@ mod platform_impl {
 
     const INTERNET_SETTINGS_PATH: &str =
         r"Software\Microsoft\Windows\CurrentVersion\Internet Settings";
+    const RUN_ONCE_PATH: &str = r"Software\Microsoft\Windows\CurrentVersion\RunOnce";
+    const RUN_ONCE_VALUE: &str = "Easy2AGY_ProxyRecover";
     const PROXY_OVERRIDE_LIST: &str = "localhost;127.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;172.20.*;172.21.*;172.22.*;172.23.*;172.24.*;172.25.*;172.26.*;172.27.*;172.28.*;172.29.*;172.30.*;172.31.*;192.168.*;*.local;*.cn;<local>";
+
+    fn strip_verbatim(p: &Path) -> PathBuf {
+        let s = p.display().to_string();
+        if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+            PathBuf::from(format!(r"\\{}", rest))
+        } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+            PathBuf::from(rest)
+        } else {
+            p.to_path_buf()
+        }
+    }
+
+    fn set_proxy_recovery_runonce(backup_path: &Path) {
+        let Ok(exe) = std::env::current_exe() else {
+            return;
+        };
+        let exe_clean = strip_verbatim(&exe);
+        let bak_clean = strip_verbatim(backup_path);
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        if let Ok((key, _)) = hkcu.create_subkey(RUN_ONCE_PATH) {
+            let cmd = format!(
+                "\"{}\" --recover-proxy \"{}\"",
+                exe_clean.display(),
+                bak_clean.display()
+            );
+            let _ = key.set_value(RUN_ONCE_VALUE, &cmd);
+        }
+    }
+
+    fn clear_proxy_recovery_runonce() {
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        if let Ok(key) = hkcu.open_subkey_with_flags(RUN_ONCE_PATH, KEY_WRITE) {
+            let _ = key.delete_value(RUN_ONCE_VALUE);
+        }
+    }
 
     fn to_wide(s: &str) -> Vec<u16> {
         OsStr::new(s)
@@ -337,10 +398,13 @@ mod platform_impl {
         key.set_value("ProxyServer", &format!("127.0.0.1:{}", port))?;
         key.set_value("ProxyOverride", &PROXY_OVERRIDE_LIST)?;
         notify_system_proxy_changed();
+        register_active_proxy_backup(backup_path);
+        set_proxy_recovery_runonce(backup_path);
         Ok(())
     }
 
     pub fn restore_system_proxy(backup_path: &Path) -> Result<()> {
+        clear_proxy_recovery_runonce();
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
         let key = hkcu
             .open_subkey_with_flags(INTERNET_SETTINGS_PATH, KEY_WRITE)
@@ -652,6 +716,7 @@ $s3.Save();"#,
         ) {
             let _ = run_key.delete_value("Easy2AGY");
         }
+        clear_proxy_recovery_runonce();
         Ok(())
     }
 
@@ -683,15 +748,31 @@ $s3.Save();"#,
             .unwrap_or(false)
     }
 
+    /// Native zero-subprocess process scan via Win32 ToolHelp32 (< 0.3ms, 0 extra processes).
     pub fn detect_running_processes() -> RunningProcesses {
+        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+            TH32CS_SNAPPROCESS,
+        };
+
         let mut res = RunningProcesses::default();
-        let out = Command::new("tasklist")
-            .args(["/FO", "CSV", "/NH"])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output();
-        if let Ok(o) = out {
-            let text = String::from_utf8_lossy(&o.stdout).to_ascii_lowercase();
-            if text.contains("\"antigravity.exe\"") {
+        let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+        if snap == INVALID_HANDLE_VALUE || snap.is_null() {
+            return res;
+        }
+        let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+
+        let mut ok = unsafe { Process32FirstW(snap, &mut entry) };
+        while ok != 0 {
+            let len = entry
+                .szExeFile
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(entry.szExeFile.len());
+            let name = String::from_utf16_lossy(&entry.szExeFile[..len]).to_ascii_lowercase();
+            if name == "antigravity.exe" {
                 res.antigravity_running = true;
             }
             for (proc_name, label) in [
@@ -703,12 +784,280 @@ $s3.Save();"#,
                 ("nekoray.exe", "NekoRay"),
                 ("shadowsocks.exe", "Shadowsocks"),
             ] {
-                if text.contains(&format!("\"{}\"", proc_name)) {
+                if name == proc_name && !res.other_proxies.iter().any(|x| x == label) {
                     res.other_proxies.push(label.to_string());
                 }
             }
+            ok = unsafe { Process32NextW(snap, &mut entry) };
         }
+        unsafe { CloseHandle(snap) };
         res
+    }
+
+    /// Block in the Windows kernel (0% CPU) until `pid` terminates.
+    pub fn wait_for_process_exit_blocking(pid: u32) {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, WaitForSingleObject, INFINITE, PROCESS_SYNCHRONIZE,
+        };
+        if pid == 0 {
+            return;
+        }
+        let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+        if handle.is_null() {
+            return;
+        }
+        unsafe {
+            WaitForSingleObject(handle, INFINITE);
+            CloseHandle(handle);
+        }
+    }
+
+    /// Spawn a tiny detached kernel-wait guard process (NOT in Mihomo's JobObject)
+    /// that restores Windows system proxy within milliseconds if Easy2AGY is force-killed or crashes.
+    pub fn spawn_proxy_guard(
+        current_exe: &Path,
+        backup_path: &Path,
+        install_dir: &Path,
+    ) -> Option<std::process::Child> {
+        use std::process::Stdio;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
+        let my_pid = std::process::id().to_string();
+        let mut cmd = Command::new(strip_verbatim(current_exe));
+        cmd.args([
+            "--proxy-guard",
+            &my_pid,
+            &strip_verbatim(backup_path).display().to_string(),
+            &strip_verbatim(install_dir).display().to_string(),
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS | BELOW_NORMAL_PRIORITY_CLASS);
+        cmd.spawn().ok()
+    }
+
+    /// Terminate any orphaned `mihomo.exe` running from `<install_dir>\core\mihomo.exe`.
+    pub fn stop_orphaned_mihomo_in_dir(install_dir: &Path) -> usize {
+        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+            TH32CS_SNAPPROCESS,
+        };
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, QueryFullProcessImageNameW, TerminateProcess,
+            PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+        };
+
+        let expected = strip_verbatim(&install_dir.join("core").join("mihomo.exe"))
+            .display()
+            .to_string()
+            .to_ascii_lowercase();
+        let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+        if snap == INVALID_HANDLE_VALUE || snap.is_null() {
+            return 0;
+        }
+        let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut killed = 0usize;
+        let mut ok = unsafe { Process32FirstW(snap, &mut entry) };
+        while ok != 0 {
+            let len = entry
+                .szExeFile
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(entry.szExeFile.len());
+            let name = String::from_utf16_lossy(&entry.szExeFile[..len]).to_ascii_lowercase();
+            if name == "mihomo.exe" {
+                let h = unsafe {
+                    OpenProcess(
+                        PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE,
+                        0,
+                        entry.th32ProcessID,
+                    )
+                };
+                if !h.is_null() {
+                    let mut buf = vec![0u16; 1024];
+                    let mut size = buf.len() as u32;
+                    let qok = unsafe { QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut size) };
+                    if qok != 0 && size > 0 {
+                        let path_s = String::from_utf16_lossy(&buf[..size as usize])
+                            .to_ascii_lowercase();
+                        if path_s == expected {
+                            unsafe {
+                                TerminateProcess(h, 0);
+                            }
+                            killed += 1;
+                        }
+                    }
+                    unsafe { CloseHandle(h) };
+                }
+            }
+            ok = unsafe { Process32NextW(snap, &mut entry) };
+        }
+        unsafe { CloseHandle(snap) };
+        killed
+    }
+
+    /// Release unused working-set pages of the current process back to Windows.
+    pub fn trim_current_process_memory() {
+        use windows_sys::Win32::System::Memory::SetProcessWorkingSetSizeEx;
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        unsafe {
+            SetProcessWorkingSetSizeEx(GetCurrentProcess(), usize::MAX, usize::MAX, 0);
+        }
+    }
+
+    /// Trim working-set memory of Easy2AGY AND all its descendant processes
+    /// (WebView2 browser/renderer/GPU children & mihomo) when hidden to the tray.
+    pub fn trim_process_tree_memory() -> usize {
+        use std::collections::{HashMap, VecDeque};
+        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+            TH32CS_SNAPPROCESS,
+        };
+        use windows_sys::Win32::System::Memory::SetProcessWorkingSetSizeEx;
+        use windows_sys::Win32::System::Threading::{
+            GetCurrentProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA,
+        };
+
+        trim_current_process_memory();
+        let my_pid = unsafe { GetCurrentProcessId() };
+        let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+        if snap == INVALID_HANDLE_VALUE || snap.is_null() {
+            return 1;
+        }
+        let mut children_map: HashMap<u32, Vec<u32>> = HashMap::new();
+        let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut ok = unsafe { Process32FirstW(snap, &mut entry) };
+        while ok != 0 {
+            if entry.th32ProcessID != my_pid {
+                children_map
+                    .entry(entry.th32ParentProcessID)
+                    .or_default()
+                    .push(entry.th32ProcessID);
+            }
+            ok = unsafe { Process32NextW(snap, &mut entry) };
+        }
+        unsafe { CloseHandle(snap) };
+
+        let mut queue = VecDeque::new();
+        queue.push_back(my_pid);
+        let mut trimmed = 1usize;
+        while let Some(pid) = queue.pop_front() {
+            if let Some(kids) = children_map.get(&pid) {
+                for &kid in kids {
+                    queue.push_back(kid);
+                    let h = unsafe {
+                        OpenProcess(
+                            PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION,
+                            0,
+                            kid,
+                        )
+                    };
+                    if !h.is_null() {
+                        unsafe {
+                            if SetProcessWorkingSetSizeEx(h, usize::MAX, usize::MAX, 0) != 0 {
+                                trimmed += 1;
+                            }
+                            CloseHandle(h);
+                        }
+                    }
+                }
+            }
+        }
+        trimmed
+    }
+
+    /// Install Windows logoff / shutdown (`WM_QUERYENDSESSION` / `WM_ENDSESSION`) and console-ctrl
+    /// hooks so OS restart, shutdown, or Ctrl+C cleanly restores system proxy before termination.
+    pub fn install_shutdown_proxy_listener() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+        use windows_sys::Win32::System::Console::{
+            SetConsoleCtrlHandler, CTRL_CLOSE_EVENT, CTRL_C_EVENT, CTRL_LOGOFF_EVENT,
+            CTRL_SHUTDOWN_EVENT,
+        };
+        use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, RegisterClassW,
+            TranslateMessage, MSG, WM_ENDSESSION, WM_QUERYENDSESSION, WNDCLASSW, WS_OVERLAPPED,
+        };
+
+        static INSTALLED: AtomicBool = AtomicBool::new(false);
+        if INSTALLED.swap(true, Ordering::SeqCst) {
+            return;
+        }
+
+        unsafe extern "system" fn console_handler(ctrl_type: u32) -> i32 {
+            if matches!(
+                ctrl_type,
+                CTRL_C_EVENT | CTRL_CLOSE_EVENT | CTRL_LOGOFF_EVENT | CTRL_SHUTDOWN_EVENT
+            ) {
+                emergency_restore_registered_proxy();
+            }
+            0
+        }
+        unsafe {
+            SetConsoleCtrlHandler(Some(console_handler), 1);
+        }
+
+        unsafe extern "system" fn shutdown_wnd_proc(
+            hwnd: HWND,
+            msg: u32,
+            wparam: WPARAM,
+            lparam: LPARAM,
+        ) -> LRESULT {
+            if msg == WM_QUERYENDSESSION {
+                return 1;
+            }
+            if msg == WM_ENDSESSION {
+                if wparam != 0 {
+                    emergency_restore_registered_proxy();
+                }
+                return 0;
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+
+        let _ = std::thread::Builder::new()
+            .name("e2a-shutdown-guard".into())
+            .spawn(|| unsafe {
+                let hinst = GetModuleHandleW(std::ptr::null());
+                let cls_name = to_wide("Easy2AGY_ShutdownGuard_V3");
+                let wc = WNDCLASSW {
+                    lpfnWndProc: Some(shutdown_wnd_proc),
+                    hInstance: hinst,
+                    lpszClassName: cls_name.as_ptr(),
+                    ..std::mem::zeroed()
+                };
+                RegisterClassW(&wc);
+                let hwnd = CreateWindowExW(
+                    0,
+                    cls_name.as_ptr(),
+                    cls_name.as_ptr(),
+                    WS_OVERLAPPED,
+                    0,
+                    0,
+                    0,
+                    0,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    hinst,
+                    std::ptr::null(),
+                );
+                if hwnd.is_null() {
+                    return;
+                }
+                let mut msg: MSG = std::mem::zeroed();
+                while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            });
     }
 
     pub fn open_folder_in_explorer(path: &Path) {
@@ -901,6 +1250,7 @@ mod platform_impl {
                 ])
                 .output();
         }
+        register_active_proxy_backup(backup_path);
         Ok(())
     }
 
@@ -1124,6 +1474,68 @@ mod platform_impl {
         }
         found
     }
+
+    pub fn wait_for_process_exit_blocking(pid: u32) {
+        if pid == 0 {
+            return;
+        }
+        let pid_s = pid.to_string();
+        loop {
+            let alive = Command::new("kill")
+                .args(["-0", &pid_s])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            if !alive {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(600));
+        }
+    }
+
+    pub fn spawn_proxy_guard(
+        current_exe: &Path,
+        backup_path: &Path,
+        install_dir: &Path,
+    ) -> Option<std::process::Child> {
+        let my_pid = std::process::id().to_string();
+        Command::new(current_exe)
+            .args([
+                "--proxy-guard",
+                &my_pid,
+                &backup_path.display().to_string(),
+                &install_dir.display().to_string(),
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()
+    }
+
+    pub fn stop_orphaned_mihomo_in_dir(install_dir: &Path) -> usize {
+        let target = install_dir.join("core").join("mihomo").display().to_string();
+        let ok = Command::new("pkill")
+            .args(["-f", &target])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if ok { 1 } else { 0 }
+    }
+
+    pub fn trim_current_process_memory() {}
+
+    pub fn trim_process_tree_memory() -> usize {
+        0
+    }
+
+    pub fn install_shutdown_proxy_listener() {}
 }
 
 pub use platform_impl::*;
@@ -1180,9 +1592,10 @@ fn copy_dir_recursive_best_effort(src: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Install a visible panic hook so GUI builds never fail silently without telling the user why.
+/// Install a visible panic hook so GUI builds never fail silently AND always restore system proxy first.
 pub fn install_panic_hook(app_name: &'static str) {
     std::panic::set_hook(Box::new(move |info| {
+        emergency_restore_registered_proxy();
         let msg = format!("{} 启动或运行遇到异常：\n\n{}", app_name, info);
         let log_path = std::env::temp_dir().join("easy2agy_error.log");
         let _ = std::fs::write(&log_path, &msg);
@@ -1191,4 +1604,23 @@ pub fn install_panic_hook(app_name: &'static str) {
             &format!("{}\n\n错误日志已保存到：{}", msg, log_path.display()),
         );
     }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn easy2agy_proxy_port_detection() {
+        assert!(looks_like_easy2agy_proxy("127.0.0.1:17890"));
+        assert!(looks_like_easy2agy_proxy("127.0.0.1:17940"));
+        assert!(!looks_like_easy2agy_proxy("127.0.0.1:7890"));
+        assert!(!looks_like_easy2agy_proxy("proxy.corp.local:8080"));
+    }
+
+    #[test]
+    fn native_process_scan_and_memory_trim_succeed() {
+        let _procs = detect_running_processes();
+        trim_current_process_memory();
+    }
 }

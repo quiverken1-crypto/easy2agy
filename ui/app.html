@@ -7,20 +7,24 @@
 <title>Antigravity</title>
 <style>
 :root, [data-theme="dark"] {
-  --bg: #121316;
-  --rail: #16181C;
-  --surface: #1B1D22;
-  --surface-2: #22252C;
-  --surface-hover: #292D36;
-  --input: #14161A;
+  --font-display: 'Segoe UI Variable Display', 'HarmonyOS Sans SC', 'MiSans', 'PingFang SC', 'Inter', 'Microsoft YaHei UI', system-ui, -apple-system, sans-serif;
+  --font-sans: 'Segoe UI Variable Text', 'HarmonyOS Sans SC', 'MiSans', 'PingFang SC', 'Inter', 'Microsoft YaHei UI', system-ui, -apple-system, sans-serif;
+  --font-mono: 'Cascadia Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Consolas, monospace;
+  --bg: #101216;
+  --rail: #14161B;
+  --surface: rgba(25, 28, 34, 0.86);
+  --surface-solid: #191C22;
+  --surface-2: rgba(34, 38, 46, 0.82);
+  --surface-hover: rgba(42, 47, 57, 0.92);
+  --input: #13151A;
   --border: rgba(255,255,255,0.075);
-  --border-strong: rgba(255,255,255,0.14);
-  --fg: #F1F3F6;
-  --fg-2: #9AA1AE;
-  --fg-3: #646B78;
+  --border-strong: rgba(255,255,255,0.135);
+  --fg: #F3F5F8;
+  --fg-2: #9AA3B2;
+  --fg-3: #666F80;
   --primary: #FFFFFF;
-  --primary-fg: #121316;
-  --primary-hover: #E7E9ED;
+  --primary-fg: #101216;
+  --primary-hover: #E9ECF1;
   --accent: #4C8EFF;
   --accent-soft: rgba(76,142,255,0.14);
   --ok: #34D399;
@@ -31,25 +35,30 @@
   --err-soft: rgba(248,113,113,0.12);
   --pill: rgba(255,255,255,0.048);
   --pill-hover: rgba(255,255,255,0.09);
-  --nav-active: rgba(255,255,255,0.085);
-  --float-bg: rgba(24,26,31,0.95);
-  --home-glow: radial-gradient(72% 48% at 50% -10%, rgba(49,134,255,0.17) 0%, rgba(0,185,92,0.055) 42%, rgba(252,65,61,0.02) 70%, transparent 100%);
+  --nav-active: rgba(255,255,255,0.088);
+  --float-bg: rgba(22,25,31,0.94);
+  --title-grad: linear-gradient(180deg, #FFFFFF 12%, #C9D3E6 100%);
+  --grid-dot: rgba(255,255,255,0.065);
+  --orb-a: radial-gradient(circle, rgba(49,134,255,0.22) 0%, rgba(0,185,92,0.09) 48%, transparent 72%);
+  --orb-b: radial-gradient(circle, rgba(252,65,61,0.13) 0%, rgba(255,228,50,0.07) 48%, transparent 72%);
+  --orb-c: radial-gradient(circle, rgba(52,211,153,0.14) 0%, rgba(76,142,255,0.09) 52%, transparent 72%);
 }
 [data-theme="light"] {
-  --bg: #FFFFFF;
-  --rail: #F6F7F9;
-  --surface: #FFFFFF;
-  --surface-2: #F4F6F9;
+  --bg: #FAFBFD;
+  --rail: #F3F5F8;
+  --surface: rgba(255, 255, 255, 0.88);
+  --surface-solid: #FFFFFF;
+  --surface-2: rgba(244, 246, 250, 0.9);
   --surface-hover: #EBEEF4;
-  --input: #F4F6F9;
-  --border: rgba(15,23,42,0.085);
-  --border-strong: rgba(15,23,42,0.15);
-  --fg: #181A1F;
-  --fg-2: #59606E;
-  --fg-3: #8A92A0;
-  --primary: #181A1F;
+  --input: #F3F5F9;
+  --border: rgba(15,23,42,0.08);
+  --border-strong: rgba(15,23,42,0.14);
+  --fg: #15181E;
+  --fg-2: #586070;
+  --fg-3: #8A93A3;
+  --primary: #15181E;
   --primary-fg: #FFFFFF;
-  --primary-hover: #2E323C;
+  --primary-hover: #2A2F3A;
   --accent: #1A73E8;
   --accent-soft: rgba(26,115,232,0.10);
   --ok: #0F9D58;
@@ -60,9 +69,13 @@
   --err-soft: rgba(217,48,37,0.10);
   --pill: rgba(15,23,42,0.045);
   --pill-hover: rgba(15,23,42,0.085);
-  --nav-active: rgba(15,23,42,0.07);
+  --nav-active: rgba(15,23,42,0.075);
   --float-bg: rgba(255,255,255,0.96);
-  --home-glow: radial-gradient(72% 48% at 50% -10%, rgba(49,134,255,0.10) 0%, rgba(0,185,92,0.04) 40%, transparent 100%);
+  --title-grad: linear-gradient(180deg, #111318 12%, #3B4454 100%);
+  --grid-dot: rgba(15,23,42,0.06);
+  --orb-a: radial-gradient(circle, rgba(49,134,255,0.14) 0%, rgba(0,185,92,0.06) 48%, transparent 72%);
+  --orb-b: radial-gradient(circle, rgba(252,65,61,0.085) 0%, rgba(255,212,59,0.065) 48%, transparent 72%);
+  --orb-c: radial-gradient(circle, rgba(0,185,92,0.095) 0%, rgba(49,134,255,0.07) 52%, transparent 72%);
 }
 [data-scale="normal"] { font-size: 14px; }
 [data-scale="large"] { font-size: 16px; }
@@ -70,14 +83,18 @@
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { height: 100%; overflow: hidden; }
 body {
-  font-family: 'Inter', 'Segoe UI Variable Display', 'PingFang SC', 'Microsoft YaHei UI', system-ui, -apple-system, sans-serif;
+  font-family: var(--font-sans);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  font-optical-sizing: auto;
+  text-rendering: optimizeLegibility;
+  line-height: 1.48;
   background: var(--bg);
   color: var(--fg);
   display: flex;
   -webkit-font-smoothing: antialiased;
 }
 svg { flex-shrink: 0; display: block; }
-button { font-family: inherit; }
+button, input { font-family: inherit; }
 
 /* ===== Left Sidebar (Pure 3-Tab Navigation) ===== */
 .rail {
@@ -87,13 +104,13 @@ button { font-family: inherit; }
   padding: 14px 10px 12px; user-select: none;
 }
 .rail-brand { display: flex; align-items: center; gap: 9px; padding: 4px 10px 12px; flex-shrink: 0; }
-.rail-title { font-size: 0.98rem; font-weight: 660; letter-spacing: -0.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rail-title { font-family: var(--font-display); font-size: 0.99rem; font-weight: 640; letter-spacing: -0.025em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .health-pill {
   display: flex; align-items: center; gap: 7px;
   margin: 0 4px 12px; padding: 7px 10px; flex-shrink: 0;
   border-radius: 10px; background: var(--pill); border: 1px solid var(--border);
-  font-size: 0.78rem; color: var(--fg-2); cursor: pointer;
+  font-size: 0.77rem; font-variant-numeric: tabular-nums; color: var(--fg-2); cursor: pointer;
   white-space: nowrap; overflow: hidden; transition: background .14s;
 }
 .health-pill:hover { background: var(--pill-hover); color: var(--fg); }
@@ -106,12 +123,12 @@ button { font-family: inherit; }
 .nav-btn {
   display: flex; align-items: center; gap: 10px; padding: 8.5px 11px;
   border: none; border-radius: 10px; background: transparent; color: var(--fg-2);
-  font-size: 0.9rem; font-weight: 520; cursor: pointer; text-align: left;
+  font-size: 0.89rem; font-weight: 500; letter-spacing: 0.005em; cursor: pointer; text-align: left;
   white-space: nowrap; overflow: hidden; transition: all .14s;
 }
 .nav-btn span { white-space: nowrap; }
 .nav-btn:hover { background: var(--pill); color: var(--fg); }
-.nav-btn.active { background: var(--nav-active); color: var(--fg); font-weight: 620; }
+.nav-btn.active { background: var(--nav-active); color: var(--fg); font-weight: 600; }
 .nav-btn svg { width: 17px; height: 17px; opacity: 0.86; }
 .nav-count {
   margin-left: auto; font-size: 0.72rem; padding: 1.5px 7px; border-radius: 999px;
@@ -190,16 +207,72 @@ button { font-family: inherit; }
   background: var(--pill); color: var(--fg-2); white-space: nowrap; flex-shrink: 0;
 }
 
-/* ===== Main Canvas ===== */
+/* ===== Main Canvas & Subtle Ambient Aurora Motion ===== */
 .canvas {
   flex: 1; min-width: 0; overflow-y: auto;
-  background: var(--bg); background-image: var(--home-glow); background-repeat: no-repeat;
+  background: var(--bg);
   padding: 28px 34px 72px; position: relative;
 }
 .canvas::-webkit-scrollbar { width: 6px; }
 .canvas::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 99px; }
 
-.view { display: none; min-height: 100%; }
+.bg-ambient {
+  position: fixed; left: 204px; top: 0; right: 0; bottom: 0;
+  overflow: hidden; pointer-events: none; z-index: 0;
+}
+.bg-grid {
+  position: absolute; inset: 0;
+  background-image: radial-gradient(var(--grid-dot) 1px, transparent 1px);
+  background-size: 26px 26px;
+  -webkit-mask-image: radial-gradient(66% 58% at 50% 34%, #000 0%, transparent 100%);
+  mask-image: radial-gradient(66% 58% at 50% 34%, #000 0%, transparent 100%);
+}
+.bg-orb {
+  position: absolute; border-radius: 50%; filter: blur(62px);
+  will-change: transform, opacity;
+  transform: translate3d(0, 0, 0);
+}
+.bg-orb.orb-a {
+  width: 540px; height: 420px; left: 50%; top: -180px; margin-left: -270px;
+  background: var(--orb-a);
+  animation: orbDriftA 24s ease-in-out infinite alternate;
+}
+.bg-orb.orb-b {
+  width: 420px; height: 360px; left: -110px; bottom: -140px;
+  background: var(--orb-b);
+  animation: orbDriftB 29s ease-in-out infinite alternate;
+}
+.bg-orb.orb-c {
+  width: 440px; height: 380px; right: -120px; top: 28%;
+  background: var(--orb-c);
+  animation: orbDriftC 33s ease-in-out infinite alternate;
+}
+@keyframes orbDriftA {
+  0%   { transform: translate3d(-34px, 0px, 0) scale(1); opacity: 0.85; }
+  50%  { transform: translate3d(26px, 24px, 0) scale(1.08); opacity: 1; }
+  100% { transform: translate3d(-12px, 14px, 0) scale(0.96); opacity: 0.88; }
+}
+@keyframes orbDriftB {
+  0%   { transform: translate3d(0px, 0px, 0) scale(1); opacity: 0.72; }
+  50%  { transform: translate3d(42px, -28px, 0) scale(1.1); opacity: 0.95; }
+  100% { transform: translate3d(18px, -10px, 0) scale(0.94); opacity: 0.78; }
+}
+@keyframes orbDriftC {
+  0%   { transform: translate3d(0px, -16px, 0) scale(0.95); opacity: 0.75; }
+  50%  { transform: translate3d(-38px, 26px, 0) scale(1.09); opacity: 0.96; }
+  100% { transform: translate3d(-14px, -6px, 0) scale(1.02); opacity: 0.8; }
+}
+@keyframes heroBreath {
+  0%, 100% { transform: translate3d(0, 0, 0); filter: drop-shadow(0 10px 24px rgba(49,134,255,0.28)); }
+  50%      { transform: translate3d(0, -2.5px, 0); filter: drop-shadow(0 14px 32px rgba(49,134,255,0.40)); }
+}
+body.app-hidden .bg-orb,
+body.app-hidden .hero-logo { animation-play-state: paused !important; }
+@media (prefers-reduced-motion: reduce) {
+  .bg-orb, .hero-logo { animation: none !important; }
+}
+
+.view { display: none; min-height: 100%; position: relative; z-index: 1; }
 .view.active { display: block; }
 .view.home-center.active { display: flex; flex-direction: column; align-items: center; justify-content: center; }
 
@@ -223,33 +296,36 @@ button { font-family: inherit; }
 .gp-detail { font-size: 0.73rem; color: var(--fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ===== VIEW 1: 开始 (Focused Antigravity Hero) ===== */
-.home-focus { width: 100%; max-width: 560px; display: flex; flex-direction: column; align-items: center; }
-.hero-logo { width: 56px; height: 56px; margin-bottom: 12px; filter: drop-shadow(0 10px 26px rgba(49,134,255,0.3)); }
-.hero-title { font-size: 1.84rem; font-weight: 680; letter-spacing: -0.03em; white-space: nowrap; }
+.home-focus { width: 100%; max-width: 540px; display: flex; flex-direction: column; align-items: center; }
+.hero-logo { width: 54px; height: 54px; margin-bottom: 13px; animation: heroBreath 7.5s ease-in-out infinite; will-change: transform; }
+.hero-title {
+  font-family: var(--font-display);
+  font-size: 2.02rem; font-weight: 640; letter-spacing: -0.036em; line-height: 1.12;
+  white-space: nowrap;
+  background: var(--title-grad);
+  -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+}
 .hero-status {
-  margin-top: 7px; font-size: 0.82rem; color: var(--fg-2);
+  margin-top: 8px; font-size: 0.82rem; font-weight: 460; font-variant-numeric: tabular-nums; color: var(--fg-2);
   display: inline-flex; align-items: center; gap: 7px; max-width: 100%;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.hero-sub-meta {
-  margin-top: 4px; font-size: 0.74rem; color: var(--fg-3);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;
-}
 
 .hero-card {
-  width: 100%; margin-top: 22px;
-  background: var(--surface); border: 1px solid var(--border-strong);
+  width: 100%; margin-top: 24px;
+  background: var(--surface); backdrop-filter: blur(18px);
+  border: 1px solid var(--border-strong);
   border-radius: 22px; overflow: hidden;
-  box-shadow: 0 14px 36px rgba(0,0,0,0.2);
-  transition: border-color .18s;
+  box-shadow: 0 16px 40px rgba(0,0,0,0.22);
+  transition: border-color .18s, box-shadow .18s;
 }
-[data-theme="light"] .hero-card { box-shadow: 0 10px 26px rgba(15,23,42,0.06); }
+[data-theme="light"] .hero-card { box-shadow: 0 10px 28px rgba(15,23,42,0.06); }
 .hero-card:hover { border-color: rgba(76,142,255,0.42); }
-.hero-card-main { padding: 20px 20px 16px; }
+.hero-card-main { padding: 18px 18px 15px; }
 .btn-hero-agy {
-  width: 100%; padding: 14.5px 20px; border-radius: 14px; border: none;
+  width: 100%; padding: 14px 20px; border-radius: 14px; border: none;
   background: var(--primary); color: var(--primary-fg);
-  font-size: 1.02rem; font-weight: 660;
+  font-family: var(--font-display); font-size: 1.0rem; font-weight: 620; letter-spacing: -0.014em;
   display: flex; align-items: center; justify-content: center; gap: 10px;
   cursor: pointer; white-space: nowrap; transition: background .14s, transform .1s;
 }
@@ -321,11 +397,11 @@ button { font-family: inherit; }
 
 /* ===== Common Section Header & Buttons ===== */
 .sec-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
-.sec-title { font-size: 1.2rem; font-weight: 660; letter-spacing: -0.02em; white-space: nowrap; }
+.sec-title { font-family: var(--font-display); font-size: 1.24rem; font-weight: 630; letter-spacing: -0.026em; white-space: nowrap; }
 .btn {
   display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 10px;
   border: 1px solid var(--border-strong); background: var(--surface); color: var(--fg);
-  font-size: 0.8rem; font-weight: 560; cursor: pointer; white-space: nowrap; flex-shrink: 0;
+  font-size: 0.8rem; font-weight: 540; cursor: pointer; white-space: nowrap; flex-shrink: 0;
   transition: all .14s;
 }
 .btn:hover { background: var(--surface-hover); }
@@ -461,8 +537,8 @@ button { font-family: inherit; }
 .node-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 9px; }
 .node-card {
   display: flex; align-items: center; justify-content: space-between; gap: 9px;
-  padding: 10.5px 13px; border-radius: 12px; border: 1px solid var(--border);
-  background: var(--surface); color: var(--fg); cursor: pointer; transition: all .14s;
+  padding: 11px 13px; border-radius: 12px; border: 1px solid var(--border);
+  background: var(--surface); backdrop-filter: blur(12px); color: var(--fg); cursor: pointer; transition: all .14s;
 }
 .node-card:hover { background: var(--surface-hover); border-color: var(--border-strong); }
 .node-card.active { border-color: var(--ok); background: var(--ok-soft); }
@@ -471,11 +547,13 @@ button { font-family: inherit; }
 .cc-pill {
   width: 28px; height: 22px; border-radius: 6px; flex-shrink: 0;
   background: var(--pill); border: 1px solid var(--border);
-  font-family: ui-monospace, Consolas, monospace; font-size: 11px; font-weight: 700;
+  font-family: var(--font-mono); font-size: 10.5px; font-weight: 650;
   color: var(--fg-2); display: flex; align-items: center; justify-content: center;
 }
 .node-card.active .cc-pill { background: var(--ok-soft); color: var(--ok); border-color: rgba(52,211,153,0.3); }
-.node-title-row { display: flex; align-items: center; gap: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; font-size: 0.84rem; }
+.node-title-row { display: flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; font-size: 0.84rem; letter-spacing: 0.005em; }
+.node-title-row > span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.node-cur-tag { font-size: 0.66rem; font-weight: 560; padding: 1px 5.5px; border-radius: 5px; background: var(--ok-soft); color: var(--ok); white-space: nowrap; flex-shrink: 0; }
 .delay-tag { font-size: 0.75rem; font-weight: 650; padding: 2px 7.5px; border-radius: 6px; background: var(--ok-soft); color: var(--ok); font-variant-numeric: tabular-nums; white-space: nowrap; flex-shrink: 0; }
 .delay-tag.mid { background: var(--warn-soft); color: var(--warn); }
 .delay-tag.none { background: var(--pill); color: var(--fg-3); }
@@ -491,7 +569,7 @@ button { font-family: inherit; }
 .modal-backdrop.open { display: flex; }
 .tool-modal {
   width: min(540px, 100%); max-height: min(84vh, 620px);
-  background: var(--surface); border: 1px solid var(--border-strong);
+  background: var(--surface-solid); border: 1px solid var(--border-strong);
   border-radius: 18px; box-shadow: 0 22px 60px rgba(0,0,0,0.48);
   display: flex; flex-direction: column; overflow: hidden;
 }
@@ -550,6 +628,8 @@ button { font-family: inherit; }
   position: absolute; inset: 0; background: var(--bg); z-index: 25;
   padding: 24px 30px 76px; overflow-y: auto; display: none; flex-direction: column;
 }
+.maint-sheet::-webkit-scrollbar { width: 6px; }
+.maint-sheet::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 99px; }
 .maint-sheet.open { display: flex; }
 .maint-inner { width: 100%; max-width: 640px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
 .set-card {
@@ -562,7 +642,7 @@ button { font-family: inherit; }
 }
 .set-row:last-child { border-bottom: none; }
 .set-row-info { min-width: 0; flex: 1; }
-.set-row-title { font-size: 0.87rem; font-weight: 600; color: var(--fg); white-space: nowrap; }
+.set-row-title { font-size: 0.87rem; font-weight: 540; letter-spacing: 0.006em; color: var(--fg); white-space: nowrap; }
 .set-row-sub { font-size: 0.75rem; color: var(--fg-2); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .set-row-acts { display: flex; align-items: center; gap: 7px; flex-shrink: 0; }
 
@@ -598,7 +678,7 @@ button { font-family: inherit; }
 .log-row {
   display: grid; grid-template-columns: 60px 44px 62px 1fr; gap: 8px; align-items: baseline;
   padding: 6.5px 10px; border-bottom: 1px solid var(--border);
-  font-family: ui-monospace, Consolas, monospace; font-size: 11px;
+  font-family: var(--font-mono); font-size: 11px;
 }
 .log-row:last-child { border-bottom: none; }
 .log-lv { font-weight: 700; text-align: center; border-radius: 4px; font-size: 10px; white-space: nowrap; }
@@ -607,8 +687,8 @@ button { font-family: inherit; }
 .log-lv.WARN { background: var(--warn-soft); color: var(--warn); }
 .log-lv.ERR { background: var(--err-soft); color: var(--err); }
 .log-lv.AGY { background: rgba(155,114,203,0.18); color: #C084FC; }
-.log-msg { font-family: 'Inter', 'PingFang SC', 'Microsoft YaHei UI', sans-serif; color: var(--fg); font-size: 11.5px; word-break: break-word; }
-.json-preview { padding: 11px 13px; font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: var(--fg-2); white-space: pre-wrap; max-height: 240px; overflow-y: auto; }
+.log-msg { font-family: var(--font-sans); color: var(--fg); font-size: 11.5px; word-break: break-word; }
+.json-preview { padding: 11px 13px; font-family: var(--font-mono); font-size: 11px; color: var(--fg-2); white-space: pre-wrap; max-height: 240px; overflow-y: auto; }
 
 .diag-list { display: flex; flex-direction: column; gap: 7px; padding: 0 16px 14px; }
 .diag-item { padding: 8.5px 11px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 0.78rem; }
@@ -701,11 +781,22 @@ button { font-family: inherit; }
 </style>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute;pointer-events:none;" aria-hidden="true">
+  <defs>
+    <linearGradient id="ag-g" x1="5" y1="26" x2="27" y2="7" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FC413D"/><stop offset="34%" stop-color="#FFE432"/>
+      <stop offset="66%" stop-color="#00B95C"/><stop offset="100%" stop-color="#3186FF"/>
+    </linearGradient>
+    <linearGradient id="gg" x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4285F4"/><stop offset="55%" stop-color="#9B72CB"/>
+      <stop offset="100%" stop-color="#D96570"/>
+    </linearGradient>
+  </defs>
+</svg>
 
 <aside class="rail">
   <div class="rail-brand">
     <svg width="24" height="24" viewBox="0 0 32 32" fill="none">
-      <defs><linearGradient id="ag-g" x1="5" y1="26" x2="27" y2="7" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#FC413D"/><stop offset="34%" stop-color="#FFE432"/><stop offset="66%" stop-color="#00B95C"/><stop offset="100%" stop-color="#3186FF"/></linearGradient></defs>
       <path d="M5.4 25.4 C4.5 24.4 5.0 22.3 6.2 19.6 L11.5 8.9 C13.2 5.4 18.8 5.4 20.5 8.9 L25.8 19.6 C27.0 22.3 27.5 24.4 26.6 25.4 C25.6 26.5 23.4 25.9 21.8 23.9 L19.1 20.2 C17.5 18.0 14.5 18.0 12.9 20.2 L10.2 23.9 C8.6 25.9 6.4 26.5 5.4 25.4 Z" fill="url(#ag-g)"/>
     </svg>
     <span class="rail-title" id="brandTitle">Antigravity</span>
@@ -737,10 +828,10 @@ button { font-family: inherit; }
 
   <div class="acct-box" id="acctBox">
     <div class="acct-menu" id="acctMenu"></div>
-    <button class="acct-pill" id="acctPillBtn" onclick="toggleAcctMenu(event)" title="当前登录账号 · 点击登录或切换">
+    <button class="acct-pill" id="acctPillBtn" onclick="toggleAcctMenu(event)" title="登录或切换 Google 账号">
       <span class="acct-pill-left">
         <span class="dot off" id="acctDot"></span>
-        <span id="acctActiveLabel">未登录 Google</span>
+        <span id="acctActiveLabel">登录 Google</span>
       </span>
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="6 9 12 15 18 9"/></svg>
     </button>
@@ -760,6 +851,13 @@ button { font-family: inherit; }
 </aside>
 
 <main class="canvas">
+  <div class="bg-ambient" aria-hidden="true">
+    <div class="bg-grid"></div>
+    <div class="bg-orb orb-a"></div>
+    <div class="bg-orb orb-b"></div>
+    <div class="bg-orb orb-c"></div>
+  </div>
+
   <div class="top-toast-stack">
     <div class="global-prog" id="globalProg">
       <div class="gp-head"><span id="gpStage">处理中...</span><span class="gp-pct" id="gpPct">0%</span></div>
@@ -777,9 +875,8 @@ button { font-family: inherit; }
       <h1 class="hero-title">Antigravity</h1>
       <div class="hero-status">
         <span class="dot off" id="homeDot"></span>
-        <span id="homeStatusText">正在连接高速线路...</span>
+        <span id="homeStatusText">正在连接...</span>
       </div>
-      <div class="hero-sub-meta" id="homeAgyMeta">默认工作区：我的AI工作区</div>
 
       <div class="hero-card">
         <div class="hero-card-main">
@@ -790,25 +887,25 @@ button { font-family: inherit; }
         </div>
         <div class="drop-line" id="homeDropLine" onclick="openUploadModal('workspace_upload')">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-          <span>拖入文件交给 Antigravity，或点击选择文件</span>
+          <span>拖入或选择文件</span>
         </div>
       </div>
 
       <div class="companion-row">
         <button class="comp-btn" id="compGemini" onclick="openGeminiWing(true)">
           <span class="comp-left">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none"><defs><linearGradient id="gg" x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#4285F4"/><stop offset="55%" stop-color="#9B72CB"/><stop offset="100%" stop-color="#D96570"/></linearGradient></defs><path d="M12 2C12.8 7.5 16.5 11.2 22 12C16.5 12.8 12.8 16.5 12 22C11.2 16.5 7.5 12.8 2 12C7.5 11.2 11.2 7.5 12 2Z" fill="url(#gg)"/></svg>
-            <span>Gemini 侧窗</span>
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none"><path d="M12 2C12.8 7.5 16.5 11.2 22 12C16.5 12.8 12.8 16.5 12 22C11.2 16.5 7.5 12.8 2 12C7.5 11.2 11.2 7.5 12 2Z" fill="url(#gg)"/></svg>
+            <span>Gemini</span>
           </span>
-          <span class="comp-tag" id="compGeminiTag">贴靠</span>
+          <span class="comp-tag" id="compGeminiTag">侧窗</span>
         </button>
 
         <button class="comp-btn" id="compTranslate" onclick="openTranslateWing(true)">
           <span class="comp-left">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8l6 6"/><path d="M4 14l6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="M22 22l-5-10-5 10"/><path d="M14 18h6"/></svg>
-            <span>谷歌翻译</span>
+            <span>翻译</span>
           </span>
-          <span class="comp-tag" id="compTranslateTag">贴靠</span>
+          <span class="comp-tag" id="compTranslateTag">侧窗</span>
         </button>
 
         <button class="comp-btn" id="compNlm" onclick="spawnNotebook()">
@@ -823,14 +920,13 @@ button { font-family: inherit; }
       <!-- Quiet First-Run Google Sign-In Hint -->
       <div class="inline-banner info" id="loginHintBanner">
         <div class="banner-left">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/></svg>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/></svg>
           <div style="min-width:0;">
-            <div class="banner-title">先登录一次 Google 账号，全部窗体自动同步</div>
-            <div class="banner-sub">Gemini、谷歌翻译、NotebookLM 与内置浏览器共用登录</div>
+            <div class="banner-title">登录 Google，全窗体同步</div>
           </div>
         </div>
         <div class="banner-acts">
-          <button class="btn btn-p btn-sm" onclick="openAccountLogin()">立即登录</button>
+          <button class="btn btn-p btn-sm" onclick="openAccountLogin()">登录</button>
           <button class="btn btn-sm" onclick="dismissLoginHint()">稍后</button>
         </div>
       </div>
@@ -838,43 +934,41 @@ button { font-family: inherit; }
       <!-- Quiet Inline Antigravity Client Upgrade Banner -->
       <div class="inline-banner info" id="agyUpdateBanner">
         <div class="banner-left">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.9" stroke-linecap="round"><path d="M12 19V5"/><polyline points="5 12 12 5 19 12"/></svg>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.9" stroke-linecap="round"><path d="M12 19V5"/><polyline points="5 12 12 5 19 12"/></svg>
           <div style="min-width:0;">
-            <div class="banner-title" id="agyUpdateTitle">Antigravity 官方客户端有新版本</div>
-            <div class="banner-sub" id="agyUpdateSub">建议通过高速线路一键升级，工作区与登录保持不变</div>
+            <div class="banner-title" id="agyUpdateTitle">Antigravity 可升级</div>
           </div>
         </div>
         <div class="banner-acts">
-          <button class="btn btn-p btn-sm" id="btnHomeAgyUpdate" onclick="upgradeAgyClient()">立即升级</button>
+          <button class="btn btn-p btn-sm" id="btnHomeAgyUpdate" onclick="upgradeAgyClient()">升级</button>
         </div>
       </div>
 
       <!-- Quiet Inline AGY Quota Alert -->
       <div class="inline-banner warn" id="quotaBanner">
         <div class="banner-left">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="var(--warn)" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--warn)" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
           <div style="min-width:0;">
-            <div class="banner-title" id="quotaTitle">Antigravity 当前周期额度已用完</div>
-            <div class="banner-sub" id="quotaSub">稍后将自动恢复 · 期间可先用 Gemini 侧窗</div>
+            <div class="banner-title" id="quotaTitle">Antigravity 额度已达上限</div>
+            <div class="banner-sub" id="quotaSub">稍后恢复 · 可先用 Gemini</div>
           </div>
         </div>
         <div class="banner-acts">
-          <button class="btn btn-p btn-sm" onclick="openGeminiWing(false)">切到 Gemini</button>
-          <button class="btn btn-sm" onclick="dismissQuota()">知道了</button>
+          <button class="btn btn-p btn-sm" onclick="openGeminiWing(false)">用 Gemini</button>
+          <button class="btn btn-sm" onclick="dismissQuota()">忽略</button>
         </div>
       </div>
 
       <!-- Quiet Inline GitHub OTA Update Banner -->
       <div class="inline-banner info" id="updateBanner">
         <div class="banner-left">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.9" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.9" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
           <div style="min-width:0;">
-            <div class="banner-title" id="updateTitle">发现助手新版本</div>
-            <div class="banner-sub" id="updateSub">点击即可自动更新并重启，配置与工作区保持不变</div>
+            <div class="banner-title" id="updateTitle">助手有新版本</div>
           </div>
         </div>
         <div class="banner-acts">
-          <button class="btn btn-p btn-sm" id="btnQuickUpdate" onclick="applyGithubUpdate()">立即更新</button>
+          <button class="btn btn-p btn-sm" id="btnQuickUpdate" onclick="applyGithubUpdate()">更新</button>
         </div>
       </div>
 
@@ -895,11 +989,11 @@ button { font-family: inherit; }
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
         <button class="btn" onclick="openGeminiWing(true)">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M12 2C12.8 7.5 16.5 11.2 22 12C16.5 12.8 12.8 16.5 12 22C11.2 16.5 7.5 12.8 2 12C7.5 11.2 11.2 7.5 12 2Z" fill="url(#gg)"/></svg>
-          <span>Gemini 侧窗</span>
+          <span>Gemini</span>
         </button>
         <button class="btn" onclick="openTranslateWing(true)">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8l6 6"/><path d="M4 14l6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="M22 22l-5-10-5 10"/><path d="M14 18h6"/></svg>
-          <span>谷歌翻译</span>
+          <span>翻译</span>
         </button>
         <button class="btn btn-p" onclick="spawnNotebook()">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
@@ -909,10 +1003,9 @@ button { font-family: inherit; }
     </div>
 
     <div class="browser-quick-bar">
-      <span class="browser-quick-label">快捷网页</span>
       <button class="chip" onclick="openSharedBrowser('https://www.youtube.com', 'YouTube')">YouTube</button>
-      <button class="chip" onclick="openSharedBrowser('https://www.google.com', 'Google 搜索')">Google 搜索</button>
-      <input class="browser-url-input" id="browserUrlInput" placeholder="输入网址直接打开（共用 Google 登录）" onkeydown="if(event.key==='Enter') openMonitorBrowserUrl()">
+      <button class="chip" onclick="openSharedBrowser('https://www.google.com', 'Google')">Google</button>
+      <input class="browser-url-input" id="browserUrlInput" placeholder="输入网址打开..." onkeydown="if(event.key==='Enter') openMonitorBrowserUrl()">
       <button class="btn btn-sm" onclick="openMonitorBrowserUrl()">打开</button>
     </div>
 
@@ -926,12 +1019,12 @@ button { font-family: inherit; }
       <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
         <div class="sec-title">线路</div>
         <div class="toggle-item" style="font-size:0.78rem;color:var(--fg-2);">
-          <span>断流自动切线</span>
+          <span>自动切线</span>
           <button class="sw on" id="swAutoHeal" onclick="toggleSetting('auto_heal_proxy')"></button>
         </div>
       </div>
       <div style="display:flex;gap:7px;flex-wrap:wrap;">
-        <button class="btn btn-p" id="btnSpeedTest" onclick="testAllNodes()">一键测速</button>
+        <button class="btn btn-p" id="btnSpeedTest" onclick="testAllNodes()">测速</button>
       </div>
     </div>
 
@@ -941,42 +1034,42 @@ button { font-family: inherit; }
         <span class="dot off" id="netHeroDot"></span>
         <div style="min-width:0;flex:1;">
           <div style="display:flex;align-items:center;gap:7px;">
-            <span class="proxy-node-name" id="netHeroNode">正在连接线路...</span>
-            <span class="delay-tag none" id="netHeroDelay">未测</span>
+            <span class="proxy-node-name" id="netHeroNode">正在连接...</span>
+            <span class="delay-tag none" id="netHeroDelay">--</span>
           </div>
-          <div class="proxy-hero-meta" id="netHeroMeta">本地托管代理 · 自动避开受限地区</div>
+          <div class="proxy-hero-meta" id="netHeroMeta">自动优选 · 规则代理</div>
         </div>
       </div>
       <div class="proxy-hero-acts">
-        <button class="btn btn-sm" id="btnProxyToggle" onclick="toggleProxyRunning()">暂停加速</button>
+        <button class="btn btn-sm" id="btnProxyToggle" onclick="toggleProxyRunning()">暂停</button>
         <button class="btn btn-sm" id="btnSwitchFast" onclick="switchFastNode()">换快线</button>
-        <button class="btn btn-sm" id="btnAutoRoute" onclick="restoreAutoRoute()">已自动优选</button>
+        <button class="btn btn-sm" id="btnAutoRoute" onclick="restoreAutoRoute()">自动中</button>
       </div>
     </div>
 
     <!-- Subscription Traffic & Quick Refresh Bar -->
     <div class="sub-bar" id="netSubBar">
-      <span class="sub-bar-left" id="netSubInfo">正在读取订阅节点信息...</span>
-      <button class="btn btn-sm" id="btnNetRefreshSub" onclick="refreshSub('netFb')">刷新订阅</button>
+      <span class="sub-bar-left" id="netSubInfo">读取订阅中...</span>
+      <button class="btn btn-sm" id="btnNetRefreshSub" onclick="refreshSub('netFb')">刷新</button>
     </div>
 
     <div class="soft-confirm" id="softConfirm">
       <span id="softConfirmText"></span>
       <div class="soft-confirm-acts">
         <button class="btn btn-sm" onclick="cancelSoftAction()">取消</button>
-        <button class="btn btn-p btn-sm" onclick="confirmSoftAction()">确定切换</button>
+        <button class="btn btn-p btn-sm" onclick="confirmSoftAction()">确定</button>
       </div>
     </div>
 
     <div class="mode-pills">
       <button class="mode-pill active" id="mode-rule_social" onclick="requestModeChange('rule_social', '规则代理')">
-        <strong>规则代理 · 推荐</strong><span>AI 与外网社媒加速</span>
+        <strong>规则代理 · 推荐</strong><span>AI 与外网社媒</span>
       </button>
       <button class="mode-pill" id="mode-smart_ai_only" onclick="requestModeChange('smart_ai_only', '专注 AI')">
-        <strong>专注 AI</strong><span>仅加速 Google 与 AI</span>
+        <strong>专注 AI</strong><span>仅 Google 与 AI</span>
       </button>
       <button class="mode-pill" id="mode-global_overseas" onclick="requestModeChange('global_overseas', '全局海外')">
-        <strong>全局海外</strong><span>海外全走代理</span>
+        <strong>全局海外</strong><span>海外全代理</span>
       </button>
     </div>
 
@@ -991,7 +1084,7 @@ button { font-family: inherit; }
         <button class="chip" onclick="setRegionFilter('EU', this)">欧洲</button>
         <button class="chip" onclick="setRegionFilter('ALL', this)">全部</button>
       </div>
-      <input class="node-search" id="nodeSearchInput" placeholder="搜索节点名称..." oninput="renderNodes()">
+      <input class="node-search" id="nodeSearchInput" placeholder="搜索节点..." oninput="renderNodes()">
     </div>
 
     <div class="node-grid" id="nodeGrid"></div>
@@ -1013,31 +1106,31 @@ button { font-family: inherit; }
       <div class="set-card">
         <div class="set-row">
           <div class="set-row-info">
-            <div class="set-row-title">当前登录账号</div>
-            <div class="set-row-sub" id="setAcctLine">未登录 Google · 登录一次后所有窗体通用</div>
+            <div class="set-row-title">Google 账号</div>
+            <div class="set-row-sub" id="setAcctLine">未登录</div>
           </div>
           <div class="set-row-acts">
-            <button class="btn btn-sm" id="btnSetAcctAction" onclick="addOrLoginAccount()">登录 Google</button>
+            <button class="btn btn-sm" id="btnSetAcctAction" onclick="addOrLoginAccount()">登录</button>
           </div>
         </div>
         <div class="set-row">
           <div class="set-row-info">
-            <div class="set-row-title">Antigravity 客户端</div>
+            <div class="set-row-title">Antigravity</div>
             <div class="set-row-sub" id="agyVerLine">检测中...</div>
           </div>
           <div class="set-row-acts">
-            <button class="btn btn-sm" onclick="openFolder('workspace')">打开工作区</button>
-            <button class="btn btn-p btn-sm hidden" id="btnSetAgyUpdate" onclick="upgradeAgyClient()">升级客户端</button>
+            <button class="btn btn-sm" onclick="openFolder('workspace')">工作区</button>
+            <button class="btn btn-p btn-sm hidden" id="btnSetAgyUpdate" onclick="upgradeAgyClient()">升级</button>
           </div>
         </div>
         <div class="set-row">
           <div class="set-row-info">
-            <div class="set-row-title">助手版本</div>
+            <div class="set-row-title">版本</div>
             <div class="set-row-sub" id="ghStatusLine">检测中...</div>
           </div>
           <div class="set-row-acts">
             <button class="btn btn-sm" id="btnCheckGh" onclick="checkGithubUpdate()">检查更新</button>
-            <button class="btn btn-p btn-sm hidden" id="btnApplyGh" onclick="applyGithubUpdate()">立即更新</button>
+            <button class="btn btn-p btn-sm hidden" id="btnApplyGh" onclick="applyGithubUpdate()">更新</button>
           </div>
         </div>
       </div>
@@ -1047,21 +1140,18 @@ button { font-family: inherit; }
         <div class="set-row">
           <div class="set-row-info">
             <div class="set-row-title">开机静默启动</div>
-            <div class="set-row-sub">开机自动连好线路，随时打开即用</div>
           </div>
           <button class="sw" id="swAutoStart" onclick="toggleSetting('auto_start_on_login')"></button>
         </div>
         <div class="set-row">
           <div class="set-row-info">
-            <div class="set-row-title">关闭窗口缩小到托盘</div>
-            <div class="set-row-sub">保持后台加速不断线</div>
+            <div class="set-row-title">关闭时最小化到托盘</div>
           </div>
           <button class="sw on" id="swTray" onclick="toggleSetting('minimize_to_tray')"></button>
         </div>
         <div class="set-row">
           <div class="set-row-info">
             <div class="set-row-title">断流自动切线</div>
-            <div class="set-row-sub">节点卡顿或超时后自动切换到更快合规节点</div>
           </div>
           <button class="sw on" id="swAutoHealSet" onclick="toggleSetting('auto_heal_proxy')"></button>
         </div>
@@ -1071,13 +1161,12 @@ button { font-family: inherit; }
       <div class="set-card">
         <div class="set-row">
           <div class="set-row-info">
-            <div class="set-row-title">遇到问题？一键体检与修复</div>
-            <div class="set-row-sub">连不上或打不开时可一键体检修复</div>
+            <div class="set-row-title">体检与修复</div>
           </div>
           <div class="set-row-acts">
-            <button class="btn btn-sm" onclick="runDiag()">一键体检</button>
-            <button class="btn btn-p btn-sm" onclick="runDiagFix('fix_all')">自动修复</button>
-            <button class="btn btn-sm btn-danger" onclick="openUninstall()">安全卸载</button>
+            <button class="btn btn-sm" onclick="runDiag()">体检</button>
+            <button class="btn btn-p btn-sm" onclick="runDiagFix('fix_all')">修复</button>
+            <button class="btn btn-sm btn-danger" onclick="openUninstall()">卸载</button>
           </div>
         </div>
         <div class="diag-list hidden" id="diagList"></div>
@@ -1086,7 +1175,7 @@ button { font-family: inherit; }
       <!-- Collapsed Maintainer Drawer -->
       <details class="adv-details" id="advDetails" ontoggle="if(this.open) loadLogs()">
         <summary>
-          <span>高级维护（订阅、诊断日志与内部引擎）</span>
+          <span>高级维护</span>
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="6 9 12 15 18 9"/></svg>
         </summary>
         <div class="adv-body">
@@ -1164,14 +1253,14 @@ button { font-family: inherit; }
   <div class="modal-backdrop" id="uploadModal" onclick="if(event.target===this) closeUploadModal()">
     <div class="tool-modal">
       <div class="tm-head">
-        <span class="tm-title" id="uploadModalTitle">上传文件交给 Antigravity</span>
+        <span class="tm-title" id="uploadModalTitle">发送文件到 Antigravity</span>
         <button class="btn btn-sm" onclick="closeUploadModal()">关闭</button>
       </div>
       <div class="tm-body">
         <div class="upload-dropzone" id="uploadDropzone">
           <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-          <div class="upload-dz-title">直接把文件或文件夹拖到这里</div>
-          <div class="upload-dz-sub" id="uploadDzSub">自动转入「我的AI工作区」并送入 Antigravity 聊天框</div>
+          <div class="upload-dz-title">拖入文件或文件夹</div>
+          <div class="upload-dz-sub" id="uploadDzSub">自动加入工作区并填入聊天框</div>
           <div style="display:flex;gap:8px;margin-top:4px;">
             <button class="btn btn-p btn-sm" onclick="pickUploadItems(false)">选择文件</button>
             <button class="btn btn-sm" onclick="pickUploadItems(true)">选择文件夹</button>
@@ -1189,8 +1278,8 @@ button { font-family: inherit; }
         <div id="uploadQuickRow" class="chip-row hidden" style="margin-bottom:0;"></div>
 
         <div class="field" style="margin-bottom:0;">
-          <label id="uploadInputLabel">想让 Antigravity 帮你做什么（可选）</label>
-          <input class="text-input" id="uploadNoteInput" placeholder="例如：帮我整理这份表格 / 总结这份文档要点">
+          <label id="uploadInputLabel">附言（可选）</label>
+          <input class="text-input" id="uploadNoteInput" placeholder="如：帮我整理表格 / 总结要点">
         </div>
 
         <div class="done-box hidden" id="uploadDoneBox"></div>
@@ -1199,7 +1288,7 @@ button { font-family: inherit; }
         <button class="btn btn-sm" onclick="closeUploadModal()">取消</button>
         <div style="display:flex;gap:7px;">
           <button class="btn btn-sm hidden" id="btnUploadOpenStaged" onclick="openUploadStagedDir()">打开目录</button>
-          <button class="btn btn-p btn-sm" id="btnUploadSubmit" onclick="submitUploadModal()">交给 Antigravity 处理</button>
+          <button class="btn btn-p btn-sm" id="btnUploadSubmit" onclick="submitUploadModal()">发送给 Antigravity</button>
         </div>
       </div>
     </div>
@@ -1212,17 +1301,17 @@ button { font-family: inherit; }
         <div class="hp-title">
           <svg width="16" height="16" viewBox="0 0 32 32" fill="none"><path d="M5.4 25.4 C4.5 24.4 5.0 22.3 6.2 19.6 L11.5 8.9 C13.2 5.4 18.8 5.4 20.5 8.9 L25.8 19.6 C27.0 22.3 27.5 24.4 26.6 25.4 C25.6 26.5 23.4 25.9 21.8 23.9 L19.1 20.2 C17.5 18.0 14.5 18.0 12.9 20.2 L10.2 23.9 C8.6 25.9 6.4 26.5 5.4 25.4 Z" fill="url(#ag-g)"/></svg>
           <span>随身助手</span>
-          <span class="hp-pill" id="hpStatusPill">随时待命</span>
+          <span class="hp-pill" id="hpStatusPill">待命</span>
         </div>
         <button class="btn btn-sm" onclick="toggleHelpFloat(false)">收起</button>
       </div>
       <div class="hp-body" id="hpBody">
-        <div class="hp-msg ai">有什么需要帮忙的，直接打字或点左侧麦克风说就行。例如：打开 Antigravity、换条更快的线路、打开翻译、一键体检，或说「问问 Gemini ...」。</div>
+        <div class="hp-msg ai">打字或语音，直接帮你操作软件或问 AI。</div>
       </div>
       <div class="hp-quick">
         <button class="hp-chip" onclick="sendHelpPreset('帮我打开 Antigravity')">打开 Antigravity</button>
-        <button class="hp-chip" onclick="sendHelpPreset('帮我换一条更快的线路')">换快线路</button>
-        <button class="hp-chip" onclick="sendHelpPreset('帮我体检一下')">一键体检</button>
+        <button class="hp-chip" onclick="sendHelpPreset('帮我换一条更快的线路')">换快线</button>
+        <button class="hp-chip" onclick="sendHelpPreset('帮我体检一下')">体检</button>
         <button class="hp-chip" onclick="prefillGeminiHelp()">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M12 2C12.8 7.5 16.5 11.2 22 12C16.5 12.8 12.8 16.5 12 22C11.2 16.5 7.5 12.8 2 12C7.5 11.2 11.2 7.5 12 2Z" fill="url(#gg)"/></svg>
           <span>问问 Gemini</span>
@@ -1232,7 +1321,7 @@ button { font-family: inherit; }
         <button class="mic-btn" id="hpMic" title="语音输入" onclick="toggleHelpVoice()">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
         </button>
-        <input class="hp-input" id="hpInput" placeholder="打字或点左侧麦克风说话..." onkeydown="if(event.key==='Enter') sendHelpCmd()">
+        <input class="hp-input" id="hpInput" placeholder="说点什么，或点左侧语音..." onkeydown="if(event.key==='Enter') sendHelpCmd()">
         <button class="btn btn-p btn-sm" onclick="sendHelpCmd()">发送</button>
       </div>
     </div>
@@ -1411,29 +1500,25 @@ function renderAll() {
   if (m.running) {
     railDot.className = 'dot';
     homeDot.className = 'dot';
-    const msTxt = m.active_delay_ms != null ? ` · ${m.active_delay_ms}ms` : '';
-    document.getElementById('railNetText').textContent = (st.auto_route_mode ? '已托管' : '固定') + msTxt;
+    const msTxt = m.active_delay_ms != null ? `${m.active_delay_ms} ms` : '已连接';
+    document.getElementById('railNetText').textContent = (st.auto_route_mode ? '自动' : '固定') + ' · ' + msTxt;
     const nodeLabel = m.active_node || '智能线路';
-    document.getElementById('homeStatusText').textContent = `${nodeLabel}${msTxt} · ${st.auto_route_mode ? '自动优选' : '手动固定'}`;
+    document.getElementById('homeStatusText').textContent = m.active_delay_ms != null
+      ? `${nodeLabel} · ${m.active_delay_ms} ms`
+      : nodeLabel;
     routeBadge.textContent = st.auto_route_mode ? '自动' : '手动';
     routeBadge.className = 'nav-count ok';
   } else {
     railDot.className = 'dot off';
     homeDot.className = 'dot off';
     document.getElementById('railNetText').textContent = '已暂停';
-    document.getElementById('homeStatusText').textContent = '线路未开启 · 点左侧「线路」可一键开启';
+    document.getElementById('homeStatusText').textContent = '线路已暂停';
     routeBadge.textContent = '暂停';
     routeBadge.className = 'nav-count warn';
   }
 
-  // Home Antigravity meta & launch button
-  document.getElementById('btnLaunchLabel').textContent = agy.installed ? '打开 Antigravity' : '安装并打开 Antigravity';
-  const agyMeta = document.getElementById('homeAgyMeta');
-  if (agyMeta) {
-    agyMeta.textContent = agy.installed
-      ? `Antigravity ${agy.version ? 'v' + agy.version : '已就绪'} · 默认工作区：我的AI工作区`
-      : '首次点击将通过高速线路自动安装 Antigravity 到本目录';
-  }
+  // Home launch button
+  document.getElementById('btnLaunchLabel').textContent = agy.installed ? '打开 Antigravity' : '安装 Antigravity';
 
   // Antigravity Client Upgrade Banner & Settings Row
   const agyCanUpd = !!(st.agy_update_available || (agy.installed && agy.needs_proxy_upgrade));
@@ -1442,21 +1527,18 @@ function renderAll() {
     agyUpdBanner.classList.toggle('show', agyCanUpd);
     if (agyCanUpd) {
       document.getElementById('agyUpdateTitle').textContent = st.latest_agy_version
-        ? `Antigravity 官方客户端可升级至 v${st.latest_agy_version}`
-        : '建议升级 Antigravity 官方客户端';
-      document.getElementById('agyUpdateSub').textContent = agy.needs_proxy_upgrade
-        ? '当前版本较旧，升级后网络连接更稳定'
-        : `当前 v${agy.version || '旧版'} · 一键无损升级，工作区与登录保持不变`;
+        ? `Antigravity 可升级至 v${st.latest_agy_version}`
+        : 'Antigravity 有可用升级';
     }
   }
   const agyVerLine = document.getElementById('agyVerLine');
   if (agyVerLine) {
     if (agy.installed) {
       agyVerLine.textContent = st.latest_agy_version && agyCanUpd
-        ? `当前 v${agy.version || '已安装'} · 官方最新版 v${st.latest_agy_version}`
-        : `当前 v${agy.version || '已安装'} · 已绑定默认项目「我的AI工作区」`;
+        ? `v${agy.version || '已安装'} · 可升级至 v${st.latest_agy_version}`
+        : `v${agy.version || '已安装'} · 已就绪`;
     } else {
-      agyVerLine.textContent = '尚未安装 · 在首页点「安装并打开 Antigravity」即可自动完成';
+      agyVerLine.textContent = '未安装';
     }
   }
   const btnSetAgyUpd = document.getElementById('btnSetAgyUpdate');
@@ -1474,32 +1556,32 @@ function renderAll() {
   if (netDot && netNode && netDelay && netMeta) {
     if (m.running) {
       netDot.className = 'dot';
-      netNode.textContent = m.active_node || '智能优选线路';
+      netNode.textContent = m.active_node || '智能线路';
       if (m.active_delay_ms != null) {
         netDelay.textContent = `${m.active_delay_ms} ms`;
         netDelay.className = 'delay-tag' + (m.active_delay_ms > 220 ? ' mid' : '');
       } else {
-        netDelay.textContent = '已连接';
+        netDelay.textContent = '已连';
         netDelay.className = 'delay-tag';
       }
       const modeCn = st.routing_mode === 'smart_ai_only' ? '专注 AI'
         : st.routing_mode === 'global_overseas' ? '全局海外' : '规则代理';
-      netMeta.textContent = `${st.auto_route_mode ? '自动优选' : '手动固定'} · ${modeCn} · 本地端口 ${m.mixed_port || 17890}`;
+      netMeta.textContent = `${st.auto_route_mode ? '自动优选' : '手动固定'} · ${modeCn}`;
     } else {
       netDot.className = 'dot off';
-      netNode.textContent = '本地加速已暂停';
-      netDelay.textContent = '已暂停';
+      netNode.textContent = '加速已暂停';
+      netDelay.textContent = '暂停';
       netDelay.className = 'delay-tag none';
-      netMeta.textContent = m.last_error || '当前走电脑默认直连网络 · 点右侧按钮随时恢复加速';
+      netMeta.textContent = m.last_error || '当前直连网络';
     }
   }
   if (btnProxyToggle) {
-    btnProxyToggle.textContent = m.running ? '暂停加速' : '开启加速';
+    btnProxyToggle.textContent = m.running ? '暂停' : '开启';
     btnProxyToggle.className = 'btn btn-sm' + (m.running ? '' : ' btn-p');
   }
   if (btnSwitchFast) btnSwitchFast.disabled = !m.running;
   if (btnAuto) {
-    btnAuto.textContent = st.auto_route_mode ? '已自动优选' : '恢复自动';
+    btnAuto.textContent = st.auto_route_mode ? '自动中' : '恢复自动';
     btnAuto.disabled = !!st.auto_route_mode || !m.running;
   }
 
@@ -1510,11 +1592,11 @@ function renderAll() {
     netSubBar.classList.toggle('warn', subWarn);
     const parts = [];
     if (m.eligible_node_count || m.total_node_count) {
-      parts.push(`可用节点 ${m.eligible_node_count || 0}/${m.total_node_count || 0}`);
+      parts.push(`可用 ${m.eligible_node_count || 0}/${m.total_node_count || 0}`);
     }
     if (st.sub_userinfo_summary) parts.push(st.sub_userinfo_summary);
-    if (st.last_sub_update) parts.push(`更新于 ${st.last_sub_update}`);
-    netSubInfo.textContent = parts.length ? parts.join(' · ') : (st.redacted_subscription || '等待同步订阅');
+    if (st.last_sub_update) parts.push(st.last_sub_update);
+    netSubInfo.textContent = parts.length ? parts.join(' · ') : (st.redacted_subscription || '等待同步');
   }
 
   // Switches
@@ -1545,14 +1627,14 @@ function renderAll() {
 
   document.getElementById('compGemini').classList.toggle('live', gemLive);
   const gTag = document.getElementById('compGeminiTag');
-  gTag.textContent = gemLive ? '已贴靠' : '贴靠';
+  gTag.textContent = gemLive ? '已开' : '侧窗';
   gTag.className = 'comp-tag' + (gemLive ? ' live' : '');
 
   const trBtn = document.getElementById('compTranslate');
   const trTag = document.getElementById('compTranslateTag');
   if (trBtn && trTag) {
     trBtn.classList.toggle('live', trLive);
-    trTag.textContent = trLive ? '已贴靠' : '贴靠';
+    trTag.textContent = trLive ? '已开' : '侧窗';
     trTag.className = 'comp-tag' + (trLive ? ' live' : '');
   }
 
@@ -1573,7 +1655,7 @@ function renderAll() {
   document.getElementById('updateBanner').classList.toggle('show', hasUpd);
   document.getElementById('maintDot').classList.toggle('show', hasUpd || agyCanUpd);
   if (hasUpd) {
-    document.getElementById('updateTitle').textContent = `发现助手新版本 ${upd.latest_tag || ''}`;
+    document.getElementById('updateTitle').textContent = `助手新版本 ${upd.latest_tag || ''}`;
   }
   const ghInp = document.getElementById('ghRepoInput');
   if (document.activeElement !== ghInp && st.github_repo) {
@@ -1581,11 +1663,11 @@ function renderAll() {
   }
   const ghLine = document.getElementById('ghStatusLine');
   if (hasUpd) {
-    ghLine.textContent = `发现新版本 ${upd.latest_tag}（当前 v${st.app_version}）`;
+    ghLine.textContent = `可更新至 ${upd.latest_tag}`;
   } else if (upd.last_error) {
-    ghLine.textContent = `暂未连上更新服务器：${upd.last_error}`;
+    ghLine.textContent = `检测失败：${upd.last_error}`;
   } else {
-    ghLine.textContent = `当前 v${st.app_version} 已是最新${upd.last_checked ? ' · 检测于 ' + upd.last_checked : ''}`;
+    ghLine.textContent = `v${st.app_version} · 已是最新`;
   }
   document.getElementById('btnApplyGh').classList.toggle('hidden', !hasUpd);
   const notesBox = document.getElementById('ghNotesBox');
@@ -1605,7 +1687,7 @@ function renderAll() {
   const hpPill = document.getElementById('hpStatusPill');
   if (hpPill) {
     const cliReady = !!(st.auth_status && st.auth_status.cli_installed && st.auth_status.signed_in);
-    hpPill.textContent = cliReady ? '随时待命' : '快捷直控';
+    hpPill.textContent = cliReady ? '在线' : '直控';
   }
   const loginBanner = document.getElementById('loginHintBanner');
   if (loginBanner) {
@@ -1630,9 +1712,9 @@ function renderMonitor() {
       : SVG_BOOK;
     const tagPrefix = w.account_label ? `${w.account_label} · ` : '';
     const statusLabel = w.kind === 'antigravity'
-      ? (w.visible ? '运行中' : '点击启动')
+      ? (w.visible ? '运行中' : '未启动')
       : (w.kind === 'gemini' || w.kind === 'translate')
-        ? (w.visible ? `${tagPrefix}已贴靠` : `${tagPrefix}待命中`)
+        ? (w.visible ? `${tagPrefix}已贴靠` : `${tagPrefix}待命`)
         : w.kind === 'account_login'
           ? '登录中'
           : ((w.files && w.files.length) ? `${tagPrefix}${w.files.length} 份文件` : `${tagPrefix}独立窗`);
@@ -1726,7 +1808,7 @@ function renderNodes() {
   });
 
   if (!filtered.length) {
-    grid.innerHTML = `<div style="grid-column:1/-1;padding:20px;text-align:center;border:1px solid var(--border);border-radius:12px;color:var(--fg-2);font-size:0.82rem;">当前筛选暂无节点，可切换到「全部」或点击「刷新订阅」</div>`;
+    grid.innerHTML = `<div style="grid-column:1/-1;padding:20px;text-align:center;border:1px solid var(--border);border-radius:12px;color:var(--fg-2);font-size:0.82rem;">暂无匹配节点</div>`;
     return;
   }
 
@@ -1736,15 +1818,15 @@ function renderNodes() {
     const isPend = pendingNodeName === n.name;
     const msHtml = n.delay_ms != null
       ? `<span class="delay-tag${n.delay_ms > 220 ? ' mid' : ''}">${n.delay_ms} ms</span>`
-      : `<span class="delay-tag none">未测</span>`;
+      : `<span class="delay-tag none">--</span>`;
+    const badgeHtml = !n.region_supported
+      ? '<span class="hk-tag">受限</span>'
+      : (isAct ? '<span class="node-cur-tag">当前</span>' : '');
     return `
       <button class="node-card${isAct ? ' active' : ''}${isPend ? ' pending' : ''}" onclick="requestNodeSelect(${JSON.stringify(n.name).replace(/"/g,'&quot;')}, ${n.region_supported ? 'true' : 'false'})">
         <div class="node-left">
           <span class="cc-pill">${cc}</span>
-          <div style="text-align:left;min-width:0;">
-            <div class="node-title-row"><span>${esc(n.name)}</span>${n.region_supported ? '' : '<span class="hk-tag">AI 受限</span>'}</div>
-            <div style="font-size:0.71rem;color:var(--fg-3);">${isAct ? '当前使用中' : n.region_supported ? '支持 Google 与 AI' : '该地区不支持 Google AI'}</div>
-          </div>
+          <div class="node-title-row" title="${esc(n.name)}"><span>${esc(n.name)}</span>${badgeHtml}</div>
         </div>
         ${msHtml}
       </button>`;
@@ -1830,7 +1912,7 @@ async function testAllNodes() {
   finally {
     stopFastProgressPoll();
     btn.disabled = false;
-    btn.textContent = '一键测速';
+    btn.textContent = '测速';
   }
 }
 
@@ -1865,8 +1947,8 @@ async function upgradeAgyClient() {
     showFb(e.message, maintOpen ? 'maintFb' : 'inlineFb');
   } finally {
     stopFastProgressPoll();
-    if (b1) { b1.disabled = false; b1.textContent = '立即升级'; }
-    if (b2) { b2.disabled = false; b2.textContent = '升级客户端'; }
+    if (b1) { b1.disabled = false; b1.textContent = '升级'; }
+    if (b2) { b2.disabled = false; b2.textContent = '升级'; }
   }
 }
 async function openGeminiWing(toggle) {
@@ -1968,8 +2050,8 @@ async function applyGithubUpdate() {
   } catch (e) {
     stopFastProgressPoll();
     showFb(e.message, maintOpen ? 'maintFb' : 'inlineFb');
-    if (b1) { b1.disabled = false; b1.textContent = '立即更新'; }
-    if (b2) { b2.disabled = false; b2.textContent = '立即更新'; }
+    if (b1) { b1.disabled = false; b1.textContent = '更新'; }
+    if (b2) { b2.disabled = false; b2.textContent = '更新'; }
   }
 }
 
@@ -2035,7 +2117,7 @@ function renderAccountSwitcher() {
   const curId = st.active_account_id || (accts[0] && accts[0].id) || 'shared_google';
   const activeAcc = accts.find(a => a.id === curId) || accts[0] || null;
   const realEmail = activeAcc && activeAcc.email ? activeAcc.email : null;
-  const curLabel = realEmail || st.active_account_label || '未登录 Google';
+  const curLabel = realEmail || (st.active_account_signed_in ? (st.active_account_label || '已登录 Google') : '登录 Google');
   const signedIn = !!st.active_account_signed_in || !!realEmail;
 
   const lb = document.getElementById('acctActiveLabel');
@@ -2043,16 +2125,14 @@ function renderAccountSwitcher() {
   const dot = document.getElementById('acctDot');
   if (dot) dot.className = 'dot' + (signedIn ? '' : ' off');
   const pillBtn = document.getElementById('acctPillBtn');
-  if (pillBtn) pillBtn.title = signedIn ? `当前登录：${curLabel}（全窗体共用 Google 登录）` : '点击登录 Google 账号（登录一次全部窗体通用）';
+  if (pillBtn) pillBtn.title = signedIn ? `当前登录：${curLabel}` : '点击登录 Google 账号';
 
   const setLine = document.getElementById('setAcctLine');
   const setBtn = document.getElementById('btnSetAcctAction');
   if (setLine) {
-    setLine.textContent = signedIn
-      ? `${curLabel} · Gemini / 翻译 / NotebookLM / 浏览器共用登录`
-      : '尚未登录 Google · 登录一次后全部窗体通用';
+    setLine.textContent = signedIn ? curLabel : '未登录';
   }
-  if (setBtn) setBtn.textContent = signedIn ? '登录或切换账号' : '登录 Google';
+  if (setBtn) setBtn.textContent = signedIn ? '切换' : '登录';
 
   const menu = document.getElementById('acctMenu');
   if (menu) {
@@ -2183,7 +2263,7 @@ async function refreshSub(fbId = 'maintFb') {
     showFb(j.message || '订阅已刷新', fbId);
   } catch (e) { showFb(e.message, fbId); }
   finally {
-    if (btn) { btn.disabled = false; btn.textContent = '刷新订阅'; }
+    if (btn) { btn.disabled = false; btn.textContent = '刷新'; }
   }
 }
 async function saveCustomSub() {
@@ -2293,19 +2373,19 @@ async function quitApp() {
 /* ===== In-Page Workspace File Dispatch Modal ===== */
 const UPLOAD_META = {
   workspace_upload: {
-    title: '上传文件交给 Antigravity',
-    sub: '自动转入「我的AI工作区」并送入 Antigravity 聊天框',
-    inputLabel: '想让 Antigravity 帮你做什么（可选）',
-    placeholder: '例如：帮我整理这份表格 / 总结这份文档要点',
-    submitText: '交给 Antigravity 处理',
-    quicks: ['帮我总结要点', '帮我检查与排版', '帮我分析内容']
+    title: '发送文件到 Antigravity',
+    sub: '自动加入工作区并填入聊天框',
+    inputLabel: '附言（可选）',
+    placeholder: '如：帮我整理表格 / 总结要点',
+    submitText: '发送给 Antigravity',
+    quicks: ['总结要点', '检查排版', '分析内容']
   },
   study_notebook: {
     title: '导入资料到 NotebookLM',
-    sub: '可拖入或选择多份学习资料，也可直接开启空白 NotebookLM 窗体',
+    sub: '拖入多份学习资料，或直接开空白笔记本',
     inputLabel: '笔记本名称（可选）',
-    placeholder: '例如：英语复习 / 体检报告整理（留空自动命名）',
-    submitText: '导入并打开 NotebookLM',
+    placeholder: '留空自动命名',
+    submitText: '打开 NotebookLM',
     quicks: []
   }
 };
@@ -2540,8 +2620,32 @@ function toggleHelpVoice() {
   }
 }
 
-pollStatus();
-setInterval(pollStatus, 2500);
+/* ===== Visibility-Aware Adaptive Polling & Zero-Idle Background Mode ===== */
+let appHidden = new URLSearchParams(window.location.search).get('hidden') === '1';
+let statusPollTimer = null;
+
+function updateAppVisibilityState() {
+  const isHidden = appHidden || document.hidden;
+  document.body.classList.toggle('app-hidden', isHidden);
+  if (isHidden) {
+    if (statusPollTimer) {
+      clearInterval(statusPollTimer);
+      statusPollTimer = null;
+    }
+  } else {
+    pollStatus();
+    if (!statusPollTimer) {
+      statusPollTimer = setInterval(pollStatus, 3500);
+    }
+  }
+}
+
+window.__setAppHidden = function(hidden) {
+  appHidden = !!hidden;
+  updateAppVisibilityState();
+};
+document.addEventListener('visibilitychange', updateAppVisibilityState);
+updateAppVisibilityState();
 </script>
 </body>
 </html>

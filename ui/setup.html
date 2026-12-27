@@ -54,7 +54,9 @@ body {
   background: var(--bg);
   background-image: var(--glow);
   color: var(--fg);
-  font-family: 'Inter', 'Segoe UI Variable Display', 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif;
+  font-family: 'Segoe UI Variable Text', 'HarmonyOS Sans SC', 'MiSans', 'PingFang SC', 'Inter', 'Microsoft YaHei UI', system-ui, -apple-system, sans-serif;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  text-rendering: optimizeLegibility;
   font-size: 13.5px;
   line-height: 1.5;
   display: flex;
@@ -76,7 +78,7 @@ body {
 .wrap { width: 100%; max-width: 540px; }
 .header { text-align: center; margin-bottom: 20px; }
 .logo { width: 46px; height: 46px; margin-bottom: 10px; filter: drop-shadow(0 6px 16px rgba(49,134,255,0.28)); }
-.title { font-size: 23px; font-weight: 650; letter-spacing: -0.025em; }
+.title { font-family: 'Segoe UI Variable Display', 'HarmonyOS Sans SC', 'MiSans', 'PingFang SC', 'Inter', 'Microsoft YaHei UI', system-ui, sans-serif; font-size: 23px; font-weight: 640; letter-spacing: -0.03em; }
 .sub { font-size: 13px; color: var(--fg-2); margin-top: 5px; }
 
 .card {

@@ -69,6 +69,7 @@ pub struct MihomoManager {
     pub api_secret: String,
     child: Option<Child>,
     job: Option<ProcessJob>,
+    ctrl_client: reqwest::Client,
     pub mihomo_version: Option<String>,
     last_delays: HashMap<String, u64>,
 }
@@ -82,6 +83,12 @@ impl MihomoManager {
             .take(24)
             .map(char::from)
             .collect();
+        let ctrl_client = reqwest::Client::builder()
+            .no_proxy()
+            .pool_max_idle_per_host(2)
+            .timeout(Duration::from_secs(6))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
         Self {
             install_dir,
             mixed_port,
@@ -89,6 +96,7 @@ impl MihomoManager {
             api_secret,
             child: None,
             job: None,
+            ctrl_client,
             mihomo_version: None,
             last_delays: HashMap::new(),
         }
@@ -282,10 +290,7 @@ impl MihomoManager {
     }
 
     fn controller_client(&self) -> Result<reqwest::Client> {
-        Ok(reqwest::Client::builder()
-            .no_proxy()
-            .timeout(Duration::from_secs(6))
-            .build()?)
+        Ok(self.ctrl_client.clone())
     }
 
     /// Hot-reload Mihomo config after updating subscription or routing mode.
@@ -1377,6 +1382,9 @@ unified-delay: true
 tcp-concurrent: true
 find-process-mode: off
 geo-auto-update: false
+profile:
+  store-selected: false
+  store-fake-ip: false
 
 dns:
   enable: true
@@ -1429,8 +1437,8 @@ proxy-groups:
       - main_sub
     exclude-filter: '{exclude_filter}'
     url: https://www.gstatic.com/generate_204
-    interval: 180
-    lazy: false
+    interval: 300
+    lazy: true
 
   - name: AI-All
     type: url-test
@@ -1438,8 +1446,9 @@ proxy-groups:
       - main_sub
     exclude-filter: '{info_exclude}'
     url: https://www.gstatic.com/generate_204
-    interval: 300
+    interval: 600
     tolerance: 80
+    lazy: true
 
 rules:
 {rules}

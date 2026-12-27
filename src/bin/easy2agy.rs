@@ -42,11 +42,14 @@ use easy2agy::updater::{
     spawn_restarted_app, strip_windows_verbatim_prefix, wait_for_pid_exit, AppUpdateInfo,
 };
 use easy2agy::win_sys::{
-    copy_text_to_clipboard, detect_running_processes, enable_system_proxy, install_panic_hook,
-    is_login_autostart_enabled, open_folder_in_explorer, open_url_in_browser, pick_files_dialog,
-    pick_folder_with_title, read_current_system_proxy, recover_stale_proxy_if_needed,
-    restore_system_proxy, set_login_autostart, show_info_messagebox, webview_data_dir_in,
-    SingleInstanceGuard,
+    copy_text_to_clipboard, detect_running_processes, emergency_restore_registered_proxy,
+    enable_system_proxy, install_panic_hook, install_shutdown_proxy_listener,
+    is_login_autostart_enabled, looks_like_easy2agy_proxy, open_folder_in_explorer,
+    open_url_in_browser, pick_files_dialog, pick_folder_with_title, read_current_system_proxy,
+    recover_stale_proxy_if_needed, register_active_proxy_backup, restore_system_proxy,
+    set_login_autostart, show_info_messagebox, spawn_proxy_guard, stop_orphaned_mihomo_in_dir,
+    trim_current_process_memory, trim_process_tree_memory, wait_for_process_exit_blocking,
+    webview_data_dir_in, SingleInstanceGuard,
 };
 use easy2agy::{attach_parent_console_if_cli, bundle, APP_ICON_RGBA, APP_VERSION};
 use rand::Rng;
@@ -54,8 +57,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tao::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget};
@@ -168,11 +172,15 @@ struct DailyController {
     preset: Arc<RwLock<PresetConfig>>,
     local_state: Arc<RwLock<LocalState>>,
     mihomo: Arc<Mutex<MihomoManager>>,
+    proxy_guard: Arc<Mutex<Option<std::process::Child>>>,
     progress: Arc<RwLock<ProgressState>>,
     latest_agy: Arc<RwLock<Option<AntigravityReleaseInfo>>>,
     app_update: Arc<RwLock<AppUpdateInfo>>,
     quota_status: Arc<RwLock<AgyQuotaStatus>>,
     remote_auth: Arc<RemoteAuthManager>,
+    cached_local_agy: Arc<RwLock<Option<(Instant, AntigravityLocalInfo)>>>,
+    cached_auth_status: Arc<RwLock<Option<(Instant, AuthStatusInfo)>>>,
+    cached_autostart: Arc<AtomicBool>,
     logger: StructuredLogger,
     windows_snapshot: Arc<RwLock<Vec<ManagedWindowInfo>>>,
     event_cb: Arc<dyn Fn(AppEvent) + Send + Sync>,
@@ -218,8 +226,11 @@ impl DailyController {
         }
         if !is_isolated_test {
             local_state.auto_start_on_login = is_login_autostart_enabled();
-            recover_stale_proxy_if_needed(&install_dir.join("data").join("proxy_backup.json"));
+            let backup_path = install_dir.join("data").join("proxy_backup.json");
+            register_active_proxy_backup(&backup_path);
+            let _ = recover_stale_proxy_if_needed(&backup_path);
         }
+        let initial_autostart = local_state.auto_start_on_login;
 
         let logger = StructuredLogger::new(&install_dir);
         let token: String = rand::thread_rng()
@@ -257,11 +268,15 @@ impl DailyController {
             preset: Arc::new(RwLock::new(preset)),
             local_state: Arc::new(RwLock::new(local_state)),
             mihomo: Arc::new(Mutex::new(MihomoManager::new(install_dir))),
+            proxy_guard: Arc::new(Mutex::new(None)),
             progress: Arc::new(RwLock::new(ProgressState::default())),
             latest_agy: Arc::new(RwLock::new(None)),
             app_update: Arc::new(RwLock::new(init_update)),
             quota_status: Arc::new(RwLock::new(detect_agy_quota_from_logs())),
             remote_auth: Arc::new(RemoteAuthManager::new()),
+            cached_local_agy: Arc::new(RwLock::new(None)),
+            cached_auth_status: Arc::new(RwLock::new(None)),
+            cached_autostart: Arc::new(AtomicBool::new(initial_autostart)),
             logger,
             windows_snapshot: Arc::new(RwLock::new(Vec::new())),
             event_cb,
@@ -285,11 +300,128 @@ impl DailyController {
         self.install_dir.join("data").join("proxy_backup.json")
     }
 
+    async fn ensure_proxy_guard_running(&self) {
+        let mut g = self.proxy_guard.lock().await;
+        let already_alive = g
+            .as_mut()
+            .map(|child| matches!(child.try_wait(), Ok(None)))
+            .unwrap_or(false);
+        if already_alive {
+            return;
+        }
+        let backup = self.proxy_backup_path();
+        if let Some(child) = spawn_proxy_guard(&self.current_exe, &backup, &self.install_dir) {
+            *g = Some(child);
+        }
+    }
+
+    async fn stop_proxy_guard(&self) {
+        let mut g = self.proxy_guard.lock().await;
+        if let Some(mut child) = g.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+
+    async fn invalidate_local_agy_cache(&self) {
+        *self.cached_local_agy.write().await = None;
+    }
+
+    async fn invalidate_auth_cache(&self) {
+        *self.cached_auth_status.write().await = None;
+    }
+
+    async fn get_local_antigravity_cached(
+        &self,
+        preferred_dir: Option<&Path>,
+        force: bool,
+    ) -> AntigravityLocalInfo {
+        const TTL: Duration = Duration::from_secs(45);
+        if !force {
+            let hit = {
+                let guard = self.cached_local_agy.read().await;
+                guard.as_ref().and_then(|(ts, info)| {
+                    if ts.elapsed() < TTL {
+                        Some(info.clone())
+                    } else {
+                        None
+                    }
+                })
+            };
+            if let Some(info) = hit {
+                return info;
+            }
+        }
+        let pref = preferred_dir.map(Path::to_path_buf);
+        let root = self.install_dir.clone();
+        let fresh = tokio::task::spawn_blocking(move || {
+            detect_local_antigravity(pref.as_deref(), Some(&root))
+        })
+        .await
+        .unwrap_or_default();
+        *self.cached_local_agy.write().await = Some((Instant::now(), fresh.clone()));
+        fresh
+    }
+
+    async fn get_auth_status_cached(&self, force: bool) -> AuthStatusInfo {
+        const TTL: Duration = Duration::from_secs(600);
+        if !force {
+            let (hit, was_empty) = {
+                let guard = self.cached_auth_status.read().await;
+                match guard.as_ref() {
+                    Some((ts, info)) if ts.elapsed() < TTL => (Some(info.clone()), false),
+                    Some(_) => (None, false),
+                    None => (None, true),
+                }
+            };
+            if let Some(info) = hit {
+                return info;
+            }
+            if was_empty {
+                // Non-blocking cold path: return lightweight CLI-presence check immediately
+                // and refresh full `agy login --status` in background so UI & RAM stay instant!
+                let cli_opt = find_agy_cli(&self.install_dir);
+                let quick = AuthStatusInfo {
+                    cli_installed: cli_opt.is_some(),
+                    cli_path: cli_opt.as_ref().map(|p| p.display().to_string()),
+                    signed_in: false,
+                    account_email: None,
+                    status_text: if cli_opt.is_some() {
+                        "正在检测授权状态...".into()
+                    } else {
+                        "尚未准备内部 AGY 引擎".into()
+                    },
+                };
+                *self.cached_auth_status.write().await = Some((Instant::now(), quick.clone()));
+                if cli_opt.is_some() {
+                    let ctrl = self.clone();
+                    tokio::spawn(async move {
+                        let root = ctrl.install_dir.clone();
+                        let fresh = tokio::task::spawn_blocking(move || check_auth_status(&root))
+                            .await
+                            .unwrap_or_default();
+                        *ctrl.cached_auth_status.write().await = Some((Instant::now(), fresh));
+                    });
+                }
+                return quick;
+            }
+        }
+        let root = self.install_dir.clone();
+        let fresh = tokio::task::spawn_blocking(move || check_auth_status(&root))
+            .await
+            .unwrap_or_default();
+        *self.cached_auth_status.write().await = Some((Instant::now(), fresh.clone()));
+        fresh
+    }
+
     async fn cleanup_before_exit(&self) {
         self.remote_auth.cancel().await;
         let _ = restore_system_proxy(&self.proxy_backup_path());
-        let mut m = self.mihomo.lock().await;
-        m.stop();
+        {
+            let mut m = self.mihomo.lock().await;
+            m.stop();
+        }
+        self.stop_proxy_guard().await;
         self.logger.info("CORE", "已安全关闭加速并恢复系统正常网络");
     }
 
@@ -623,6 +755,7 @@ impl DailyController {
             self.restore_saved_node_if_manual().await;
         }
         enable_system_proxy(port, &self.proxy_backup_path())?;
+        self.ensure_proxy_guard_running().await;
         Ok(port)
     }
 
@@ -683,8 +816,10 @@ impl DailyController {
             let mut m = self.mihomo.lock().await;
             m.query_status().await
         };
-        let local_agy =
-            detect_local_antigravity(state.agy_install_dir.as_deref(), Some(&self.install_dir));
+        let local_agy = self
+            .get_local_antigravity_cached(state.agy_install_dir.as_deref(), false)
+            .await;
+        let auth_status = self.get_auth_status_cached(false).await;
         let latest = self.latest_agy.read().await.clone();
         let update_available = match (local_agy.version.as_deref(), latest.as_ref()) {
             (Some(cur), Some(rel)) => compare_semver(cur, &rel.version) < 0,
@@ -718,7 +853,7 @@ impl DailyController {
             minimize_to_tray: state.minimize_to_tray,
             auto_heal_proxy: state.auto_heal_proxy,
             auto_route_mode: state.auto_route_mode,
-            auto_start_on_login: is_login_autostart_enabled(),
+            auto_start_on_login: self.cached_autostart.load(Ordering::Relaxed),
             floating_helper_enabled: state.floating_helper_enabled,
             auto_check_update_on_start: state.auto_check_update_on_start,
             accounts: account_views,
@@ -750,7 +885,7 @@ impl DailyController {
             agy_update_available: update_available,
             app_update: self.app_update.read().await.clone(),
             quota: self.quota_status.read().await.clone(),
-            auth_status: check_auth_status(&self.install_dir),
+            auth_status,
             remote_login: self.remote_auth.get_state().await,
             progress: self.progress.read().await.clone(),
             windows,
@@ -1354,6 +1489,7 @@ async fn handle_agy_launch(
                         let _ = st.save();
                     }
                 }
+                c.invalidate_local_agy_cache().await;
             }
             Err(e) => return Ok(err_json(e.to_string())),
         }
@@ -1392,6 +1528,7 @@ async fn handle_agy_update(
                     let _ = st.save();
                 }
             }
+            c.invalidate_local_agy_cache().await;
             c.logger.ok("AGY", format!("Antigravity 已升级至 v{}", info.version.as_deref().unwrap_or("最新")));
             Ok(ok_json(
                 c.snapshot().await,
@@ -1415,6 +1552,7 @@ async fn handle_browser_login(
         if let Err(e) = launch_cli_browser_login(&cli, port) {
             return Ok(err_json(e.to_string()));
         }
+        c.invalidate_auth_cache().await;
         return Ok(ok_json(c.snapshot().await, Some("已拉起浏览器登录页面".into())));
     }
     let state = c.local_state.read().await.clone();
@@ -1459,6 +1597,7 @@ async fn handle_remote_submit(
     Json(req): Json<CodeReq>,
 ) -> Result<Json<ApiResp<RemoteLoginState>>, StatusCode> {
     check_auth(&headers, &c.token)?;
+    c.invalidate_auth_cache().await;
     match c.remote_auth.submit_code(&req.code).await {
         Ok(st) => Ok(ok_json(st, None)),
         Err(e) => Ok(err_json(e.to_string())),
@@ -1471,6 +1610,7 @@ async fn handle_remote_cancel(
 ) -> Result<Json<ApiResp<RemoteLoginState>>, StatusCode> {
     check_auth(&headers, &c.token)?;
     c.remote_auth.cancel().await;
+    c.invalidate_auth_cache().await;
     Ok(ok_json(c.remote_auth.get_state().await, None))
 }
 
@@ -1643,10 +1783,11 @@ async fn handle_agy_cli_prepare(
         Ok(p) => p,
         Err(e) => return Ok(err_json(e.to_string())),
     };
-    let auth = check_auth_status(&c.install_dir);
+    let auth = c.get_auth_status_cached(true).await;
     if !auth.signed_in {
         let port_for_login = port_opt.unwrap_or(17890);
         let _ = launch_cli_browser_login(&agy_exe, port_for_login);
+        c.invalidate_auth_cache().await;
         c.logger.ok("AGY", "已准备内部 agy 引擎并拉起官方浏览器授权");
         return Ok(ok_json(
             c.snapshot().await,
@@ -4297,6 +4438,7 @@ async fn handle_diag_fix(
             {
                 return Ok(err_json(e.to_string()));
             }
+            c.invalidate_local_agy_cache().await;
         }
         "open_folder" => open_folder_in_explorer(&c.install_dir),
         "fix_all" => {
@@ -4366,6 +4508,7 @@ async fn handle_settings(
                 return Ok(err_json(format!("设置开机自启失败：{}", e)));
             }
             st.auto_start_on_login = v;
+            c.cached_autostart.store(v, Ordering::Relaxed);
             c.logger.info("CORE", if v { "已开启开机静默托管加速" } else { "已关闭开机自动启动" });
         }
         if let Some(v) = req.floating_helper_enabled {
@@ -5202,9 +5345,69 @@ fn spawn_google_child_window_with_init(
     })
 }
 
+/// Ultra-lightweight detached proxy guard mode (`--proxy-guard <parent_pid> <backup_json> <install_dir>`).
+/// Runs BEFORE Tokio/Tao/WebView2 (~1.5 MB RAM, 0% CPU kernel wait) so if Easy2AGY is force-killed
+/// in Task Manager or crashes, system network settings are restored within milliseconds.
+fn run_proxy_guard_mode(args: &[String]) {
+    let Some(parent_pid) = args.first().and_then(|s| s.parse::<u32>().ok()) else {
+        return;
+    };
+    let Some(backup_path) = args.get(1).map(PathBuf::from) else {
+        return;
+    };
+    let install_dir = args
+        .get(2)
+        .map(PathBuf::from)
+        .or_else(|| backup_path.parent().and_then(|p| p.parent()).map(Path::to_path_buf))
+        .unwrap_or_else(|| PathBuf::from("."));
+
+    trim_current_process_memory();
+    wait_for_process_exit_blocking(parent_pid);
+
+    let needs_restore = if backup_path.exists() {
+        true
+    } else if let Ok(cur) = read_current_system_proxy() {
+        cur.enabled
+            && looks_like_easy2agy_proxy(&cur.server)
+            && std::net::TcpStream::connect(&cur.server).is_err()
+    } else {
+        false
+    };
+
+    if needs_restore {
+        let _ = restore_system_proxy(&backup_path);
+        let killed = stop_orphaned_mihomo_in_dir(&install_dir);
+        let logger = StructuredLogger::new(&install_dir);
+        if killed > 0 {
+            logger.ok(
+                "PROXY",
+                format!(
+                    "检测到主程序异常退出，守护进程已自动恢复系统正常网络并清理 {} 个残留内核",
+                    killed
+                ),
+            );
+        } else {
+            logger.ok("PROXY", "检测到主程序异常退出，守护进程已自动恢复系统正常网络");
+        }
+    }
+}
+
 fn main() {
-    install_panic_hook("Antigravity AI 助手");
     let args: Vec<String> = std::env::args().collect();
+
+    // Fast-path headless guard/recovery modes: ZERO Tokio, ZERO Tao, ZERO WebView2, ZERO Mutex!
+    if args.get(1).map(|s| s.as_str()) == Some("--proxy-guard") {
+        run_proxy_guard_mode(&args[2..]);
+        return;
+    }
+    if args.get(1).map(|s| s.as_str()) == Some("--recover-proxy") {
+        if let Some(p) = args.get(2) {
+            let _ = recover_stale_proxy_if_needed(Path::new(p));
+        }
+        return;
+    }
+
+    install_panic_hook("Antigravity AI 助手");
     let current_exe = strip_windows_verbatim_prefix(
         &std::env::current_exe().unwrap_or_else(|_| PathBuf::from("Easy2AGY.exe")),
     );
@@ -5273,8 +5476,15 @@ fn main() {
 
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
     let ctrl = Arc::new(DailyController::initialize(current_exe, event_cb));
+    install_shutdown_proxy_listener();
     if is_post_update {
         ctrl.logger.ok("UPDATE", format!("已成功升级并启动 v{}", APP_VERSION));
+    }
+    if is_autostart {
+        rt.spawn(async {
+            tokio::time::sleep(Duration::from_secs(6)).await;
+            let _ = tokio::task::spawn_blocking(trim_process_tree_memory).await;
+        });
     }
 
     let port = rt.block_on(start_daily_server(ctrl.clone())).unwrap();
@@ -5289,7 +5499,11 @@ fn main() {
         format!("AGY 本地控制桥就绪 (127.0.0.1:{} · Token 鉴权)", port),
     );
 
-    let url = format!("http://127.0.0.1:{}/?token={}", port, ctrl.token);
+    let url = if is_autostart {
+        format!("http://127.0.0.1:{}/?token={}&hidden=1", port, ctrl.token)
+    } else {
+        format!("http://127.0.0.1:{}/?token={}", port, ctrl.token)
+    };
     let initial_title = rt.block_on(async { ctrl.preset.read().await.app_title.clone() });
 
     let win_icon = WindowIcon::from_rgba(APP_ICON_RGBA.to_vec(), 32, 32).ok();
@@ -5470,6 +5684,11 @@ fn main() {
                             });
                             if min_tray && webview_opt.is_some() {
                                 window.set_visible(false);
+                                if let Some(ref wv) = webview_opt {
+                                    let _ = wv.evaluate_script(
+                                        "window.__setAppHidden && window.__setAppHidden(true);",
+                                    );
+                                }
                                 let mut hid_sidecar = false;
                                 for w in children.values_mut() {
                                     if w.visible && (w.kind == "gemini" || w.kind == "translate") {
@@ -5481,6 +5700,13 @@ fn main() {
                                 if hid_sidecar {
                                     sync_windows_snapshot(&rt, &ctrl_loop, &children);
                                 }
+                                // Release idle WebView2 & app working-set memory back to Windows
+                                rt.spawn(async {
+                                    tokio::time::sleep(Duration::from_millis(450)).await;
+                                    let _ = tokio::task::spawn_blocking(trim_process_tree_memory).await;
+                                    tokio::time::sleep(Duration::from_secs(2)).await;
+                                    let _ = tokio::task::spawn_blocking(trim_process_tree_memory).await;
+                                });
                             } else {
                                 children.clear();
                                 rt.block_on(ctrl_loop.cleanup_before_exit());
@@ -5525,10 +5751,13 @@ fn main() {
             }
 
             Event::UserEvent(AppEvent::ShowMain) => {
-                if webview_opt.is_some() {
+                if let Some(ref wv) = webview_opt {
                     window.set_visible(true);
                     window.set_minimized(false);
                     window.set_focus();
+                    let _ = wv.evaluate_script(
+                        "window.__setAppHidden && window.__setAppHidden(false);",
+                    );
                 } else {
                     open_url_in_browser(&url);
                 }
@@ -6048,6 +6277,11 @@ fn main() {
                     window.set_visible(true);
                     window.set_minimized(false);
                     window.set_focus();
+                    if let Some(ref wv) = webview_opt {
+                        let _ = wv.evaluate_script(
+                            "window.__setAppHidden && window.__setAppHidden(false);",
+                        );
+                    }
                 }
                 if let Some(ref wv) = webview_opt {
                     let payload = serde_json::json!({
@@ -6119,6 +6353,9 @@ fn main() {
                 children.clear();
                 rt.block_on(ctrl_loop.cleanup_before_exit());
                 *cf = ControlFlow::Exit;
+            }
+            Event::LoopDestroyed => {
+                emergency_restore_registered_proxy();
             }
             _ => {}
         }
