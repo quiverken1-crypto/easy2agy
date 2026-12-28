@@ -6,29 +6,36 @@
 <link rel="icon" href="data:,">
 <title>Antigravity</title>
 <style>
+@font-face {
+  font-family: 'E2A-Playfair';
+  src: url(data:font/woff2;base64,d09GMgABAAAAAAfoABAAAAAADhwAAAeLAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGhYbghIcgUoGYD9TVEFURAB8EQgKjCSJYQsaAAE2AiQDMAQgBYVcByAMBxunC8jE6Gmzvt8wMSaOZIDIRJXkIKJkUyT+87kQWSPmRchm1+HOYcWMrFnETp3LnLjPffu1etrF2+HaIRHjMbtf5w9uzcQjofO6eNJ0EvFISVRKoxFCJWWO2PlI0lWbh4IA8IZQS4GwKHYV8LdFIQNUaVmVAb79JssgLgPdRPxUDOjrMA/CM2R2Uhpe8ARRKNLpCQpbW/85EzgKD3jBOEj4BhO1Nz8men+wT8i3u0EEET+Yhic84L4P9KiLoOAOEdFgOPsxbm58OuBW3LyEQ4mu3sAhp7K4mUOGodjAIcFQX8khAiqifbPITBUTKEVY/XiwW/9QWz+0rjHDmGSMQQ5oDjdQTtjojGt2g7fJW8BlkPtuZRq3UllkO50Iyk41Ct+i0j8GRrIcUpJJch0HJRSBW2spM+jT28BhDZ0juPnoB/E3Z9jnpSjq8XoOohng2usBqauLahvr6rYso6PHYuonAvqDWcizlApA4oEiPmR7JTVzUbwEpaOBb6XRXSuHPw3OHRyKYUIXejAIMyxYhTWwLV4WlvC1sCCcEA4Lh4T9wh5ht7BL2KEuYgwmIIIAP8JfCoXFmmw5pdRGXOzOI2V206AEIWYX8Uk0HUNHshkBfoHeUbJ4WQgtKwyMXufj7p3r4+ZtXDg+mcWefVJsvylV7bswn9jncDDLjjhl+bd7PEp1ZzqiOajRh/U2Ol7jeaPB5XKJ7YvExvM8zzhe56SnFsX2l/mPhPVS17k7sY279x9gHPPqMMZweGZCbFcePKUyRk88PwGrM/ruM884YV3o/hvmiO3K/HMa2cRFWF9gHPxL88R2Nqbh7DixXeFb7DNXjx+H1ck45nme2C4nOF6Hddrau2OOiT/LCet5sX38aJjs5syKQ/OM4xK7f0Zsv2y4IbYvpAWLjcfmpxmH88hxtnH/kQXdePlUGCNu2XfooNg+06biBs9ohh0dNusKbuw7Kz94Kkx/bObzLpfLwIhbjnWUJtCM5Z1GnudfWph6kX2E2A5dCNq7t4/1VjUddg6opu3i5rmTYSvO3YntOvto2KELx1h+3HWwnhevq06lM+6emDgtto+Xng8m6o3R7nUyjjuxqugFl8vFHb/GOFY6vc3QfPCg2H4xrcHNs+FLp3kjzxv3Tl1WjalegmySK2//yy7t6Ztr+fczzTgmRY/RU/RUvvlpM2pP6L5ttuquXVUq/H/UvfqqOu/yMtqDjrVEfvWBOv1qSNQP6eofNwYqvzV9qokaScG9Aew7hV1Z9/qV+fdF91Raq7VxqSm6rLSwYe1QeUuDJjkyqvTSmXZVEae8J7MhoY81ZyWGM98P/3rX+km2vytA2hJ/U8Lq+f6d0tg/n5zZCP4Dq3qhxUd89Xd94O9R7ysVvqXZA9E1mWWB4XL/QK4qe7Bkno0zx4cvkV7PV/jFG/bHjL6jkE5WZ6wv4G4+/W29N/ccG/OtQuepC4oIsuXqM3PTspaZ8nSaikytSl6WXlSfcK9a/opOHa38Jyx40t//8WU/P3osAzN3ys8olE+Ul59RKp5Q/FAdGZSudkkU+i8PfSDl3mzavqo35fBKiTS3ySVR6BfXvxqUyG96DGuNYxdzqyz+cmXF4xJWv7wolgt1xlmN6hsRTcVrCitKuKjUJFHpzZWR9gi5pLzycQmrf9OxIGO/X39izfXlIdWdR1m2KbtK05thleqxxjh2cUdfgDxf87iE1X/pWJCGPhxvbThqDhJn1GUMpz0sr2U3cSbt/Zr60+HB3yukaR9JAloD/CfSHw8oxioSqdHdddF6US5/YtmipEZWVJqaEn9y08RB1fCnMXhz7eyvsfJHfSIVNQO94SOZHeW1LUna5ChtiCbP2n5fcf6vmdL/fCXnA/wrrp+WyPRMvFKy66SEvey3s3y4wJTUpuwozbbJU2vTC/6XtJJdBmVsib7yuRreh7mufVzC6qve4MLk7aeLzq6sUZfkVKycClz+R4XFXX5HpnooTh1u0Y4tGcz7eV1VwW/vjvtKXVK5uyzoQVDuoAEaAEKFn0g+9QcIAKL+Y/H75yZX+OX96ikSfQEAi6H/HwOAd9dtv/7fFsGPrqVtX0GivjWEd/9XN/y35d9Zulb0Bf58gwbmTWUgjxoVnBQDL/KIcJykINQOkypFGBlHKKlDOCWDinwo3MG/X7HB3piBB7Z/peYZ/N1fx8AeTqO9ABJFUvgYAo74xlDwJlSMCEV4NIZGCnbHuEGJtTHuSEJNtC8yoVTJKoTxChBSTny+9MHXowNdGEU/TDDDiA70oAvdsNj9LRhGDlK5u0bQBjN6MAwLRpCCg+tBP1IwBDO6kIpalKEKdWNErEEnTNPNKEUPRjBckjEZ5bDAhP7BbWhAB8z4u4cwCA7pSEEG0qDmNuJwXm5On4uXizIYoEfuGubFy5q1VochjGtA4AAhN29EOjTgjtqNDnBrz1gHM4bQiw7oX1+MUbAByN4RcIgDnkZ4+PpDbe0oWunkNgxhAKloG61+FCMXSF1gbpw6e37Jw+ORBA5j4yH3AEB/qxmrlHaKZRcC61JqKA7saXsRvBJB4W/wVD8BwmFIYQycIML9V+ktAAA=) format('woff2');
+  font-weight: 500;
+  font-style: italic;
+  font-display: swap;
+}
+
 :root, [data-theme="dark"] {
+  --font-wordmark: 'E2A-Playfair', 'Playfair Display', 'Sitka Display', Georgia, serif;
   --font-serif: 'Copernicus', 'Anthropic Serif', 'Tiempos Text', 'Noto Serif', 'Sitka Display', Georgia, 'Noto Serif SC', 'Songti SC', serif;
   --font-display: 'Segoe UI Variable Display', 'HarmonyOS Sans SC', 'MiSans', 'PingFang SC', 'Inter', 'Microsoft YaHei UI', system-ui, -apple-system, sans-serif;
   --font-sans: 'Segoe UI Variable Text', 'HarmonyOS Sans SC', 'MiSans', 'PingFang SC', 'Inter', 'Microsoft YaHei UI', system-ui, -apple-system, sans-serif;
   --font-mono: 'Cascadia Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Consolas, monospace;
-  --rail-w: clamp(168px, 12rem, 198px);
-  --chrome-h: 36px;
+  --topbar-h: 50px;
   --bg: #0D1017;
   --bg-wash: linear-gradient(155deg, #0D1017 0%, #101521 48%, #0E131B 100%);
-  --rail: #12151C;
-  --surface: rgba(24, 28, 36, 0.84);
+  --surface: rgba(24, 28, 36, 0.78);
   --surface-solid: #181C24;
-  --surface-2: rgba(34, 39, 49, 0.80);
-  --surface-hover: rgba(42, 48, 60, 0.92);
+  --surface-2: rgba(34, 39, 49, 0.78);
+  --surface-hover: rgba(42, 48, 60, 0.90);
   --input: #12151B;
-  --border: rgba(255,255,255,0.08);
-  --border-strong: rgba(255,255,255,0.14);
+  --border: rgba(255,255,255,0.085);
+  --border-strong: rgba(255,255,255,0.145);
   --fg: #F3F2EE;
   --fg-2: #9CA5B4;
-  --fg-3: #687182;
+  --fg-3: #6D7688;
   --primary: #F7F5F0;
   --primary-fg: #111318;
-  --primary-hover: #E7E4DC;
+  --primary-hover: #E9E6DE;
   --accent: #4C8EFF;
   --accent-soft: rgba(76,142,255,0.14);
   --ok: #34D399;
@@ -39,31 +46,28 @@
   --err-soft: rgba(248,113,113,0.12);
   --pill: rgba(255,255,255,0.05);
   --pill-hover: rgba(255,255,255,0.095);
-  --nav-active: rgba(255,255,255,0.09);
-  --float-bg: rgba(20,24,31,0.94);
+  --float-bg: rgba(19,23,31,0.94);
   --title-fg: #F5F2EB;
-  --title-shadow: 0 2px 24px rgba(49,134,255,0.18), 0 1px 3px rgba(0,0,0,0.34);
-  --logo-drop-hero: drop-shadow(0 10px 20px rgba(0,0,0,0.44)) drop-shadow(0 3px 10px rgba(49,134,255,0.24));
+  --title-shadow: 0 2px 26px rgba(49,134,255,0.18), 0 1px 3px rgba(0,0,0,0.34);
   --logo-drop-sm: drop-shadow(0 2px 5px rgba(0,0,0,0.38)) drop-shadow(0 1px 2px rgba(49,134,255,0.18));
-  --au-op-1: 0.36;
+  --au-op-1: 0.38;
   --au-op-2: 0.30;
   --au-op-3: 0.14;
-  --grain-op: 0.026;
+  --grain-op: 0.025;
 }
 [data-theme="light"] {
   --bg: #FAF9F6;
   --bg-wash: linear-gradient(155deg, #FAF9F6 0%, #F2F6FC 48%, #F8FAF9 100%);
-  --rail: #F3F3F1;
-  --surface: rgba(255, 255, 255, 0.86);
+  --surface: rgba(255, 255, 255, 0.84);
   --surface-solid: #FFFFFF;
   --surface-2: rgba(244, 245, 248, 0.88);
   --surface-hover: #EBEEF3;
   --input: #F4F5F8;
-  --border: rgba(15,23,42,0.08);
-  --border-strong: rgba(15,23,42,0.14);
+  --border: rgba(15,23,42,0.085);
+  --border-strong: rgba(15,23,42,0.145);
   --fg: #191816;
   --fg-2: #575D6A;
-  --fg-3: #89909E;
+  --fg-3: #878E9C;
   --primary: #191816;
   --primary-fg: #FAF9F6;
   --primary-hover: #2E2C29;
@@ -77,13 +81,11 @@
   --err-soft: rgba(217,48,37,0.10);
   --pill: rgba(15,23,42,0.045);
   --pill-hover: rgba(15,23,42,0.085);
-  --nav-active: rgba(15,23,42,0.075);
   --float-bg: rgba(255,255,255,0.96);
   --title-fg: #191816;
   --title-shadow: 0 2px 14px rgba(15,23,42,0.07);
-  --logo-drop-hero: drop-shadow(0 8px 18px rgba(15,23,42,0.18)) drop-shadow(0 2px 8px rgba(49,134,255,0.18));
   --logo-drop-sm: drop-shadow(0 2px 4px rgba(15,23,42,0.20)) drop-shadow(0 1px 2px rgba(49,134,255,0.14));
-  --au-op-1: 0.24;
+  --au-op-1: 0.25;
   --au-op-2: 0.20;
   --au-op-3: 0.12;
   --grain-op: 0.015;
@@ -101,6 +103,7 @@ body {
   background: var(--bg);
   color: var(--fg);
   display: flex;
+  flex-direction: column;
   -webkit-font-smoothing: antialiased;
 }
 svg { flex-shrink: 0; display: block; }
@@ -117,20 +120,19 @@ button, input { font-family: inherit; }
 
 html.theme-transitioning,
 html.theme-transitioning body,
-html.theme-transitioning .rail,
+html.theme-transitioning .topbar,
 html.theme-transitioning .canvas,
 html.theme-transitioning .bg-sheen,
 html.theme-transitioning .au-band,
 html.theme-transitioning .hero-title,
-html.theme-transitioning .rail-title,
 html.theme-transitioning .sec-title,
 html.theme-transitioning .btn,
 html.theme-transitioning .btn-hero-agy,
-html.theme-transitioning .comp-btn,
-html.theme-transitioning .health-pill,
-html.theme-transitioning .acct-pill,
-html.theme-transitioning .nav-btn,
-html.theme-transitioning .foot-icon,
+html.theme-transitioning .ws-launch-card,
+html.theme-transitioning .top-tab,
+html.theme-transitioning .top-icon-btn,
+html.theme-transitioning .foot-status-btn,
+html.theme-transitioning .foot-acct-btn,
 html.theme-transitioning .win-tile,
 html.theme-transitioning .node-card,
 html.theme-transitioning .set-card,
@@ -155,28 +157,77 @@ html.theme-transitioning .tool-modal {
   0%   { transform: rotate(-75deg) scale(0.74); opacity: 0.45; }
   100% { transform: rotate(0deg) scale(1); opacity: 1; }
 }
-.foot-icon.theme-pop svg {
+.top-icon-btn.theme-pop svg {
   animation: themeIconSpin 0.42s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* ===== Seamless Integrated Frameless Window Chrome & Resize Edges ===== */
-.win-drag-strip {
-  position: fixed; top: 0; left: 0; right: 0; height: var(--chrome-h);
-  z-index: 60; display: flex; align-items: center; justify-content: flex-end;
-  pointer-events: none; user-select: none;
+/* ===== Scheme B: Borderless Editorial Top Bar & Integrated Frameless Window Chrome ===== */
+.topbar {
+  position: fixed; top: 0; left: 0; right: 0; height: var(--topbar-h);
+  z-index: 60; display: flex; align-items: center;
+  padding: 0 8px 0 24px; user-select: none;
 }
+[data-platform="macos"] .topbar { padding-left: 84px; padding-right: 18px; }
+.top-nav {
+  display: flex; align-items: center; gap: 22px; height: 100%;
+  -webkit-app-region: no-drag; flex-shrink: 0;
+}
+.top-tab {
+  position: relative; height: 100%; padding: 0 2px;
+  border: none; background: transparent; color: var(--fg-3);
+  font-size: 0.9rem; font-weight: 460; letter-spacing: 0.01em;
+  display: inline-flex; align-items: center; gap: 5px;
+  cursor: pointer; white-space: nowrap; transition: color .16s;
+}
+.top-tab:hover { color: var(--fg-2); }
+.top-tab.active { color: var(--fg); font-weight: 580; }
+.top-tab::after {
+  content: ''; position: absolute; left: 0; right: 0; bottom: 10px; height: 2px;
+  border-radius: 2px; background: var(--fg);
+  opacity: 0; transform: scaleX(0.45);
+  transition: opacity .2s ease, transform .22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.top-tab.active::after { opacity: 0.92; transform: scaleX(1); }
+.top-tab-num {
+  font-size: 0.7rem; font-weight: 560; color: var(--fg-3);
+  font-variant-numeric: tabular-nums;
+}
+.top-tab.active .top-tab-num { color: var(--fg-2); }
+
 .win-drag-zone {
-  flex: 1; height: 100%; pointer-events: auto;
+  flex: 1; min-width: 36px; height: 100%;
 }
-[data-platform="macos"] .win-drag-zone { margin-left: 78px; -webkit-app-region: drag; }
+[data-platform="macos"] .win-drag-zone { -webkit-app-region: drag; }
+
+.top-right {
+  display: flex; align-items: center; gap: 2px; height: 100%;
+  -webkit-app-region: no-drag; flex-shrink: 0;
+}
+.top-utils { display: flex; align-items: center; gap: 2px; }
+.top-icon-btn {
+  width: 32px; height: 30px; border: none; border-radius: 8px;
+  background: transparent; color: var(--fg-2);
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 0.84rem; font-weight: 560; cursor: pointer;
+  position: relative; transition: background .14s, color .14s;
+}
+.top-icon-btn:hover { background: var(--pill-hover); color: var(--fg); }
+.top-icon-btn.active { background: var(--accent-soft); color: var(--accent); }
+.top-icon-btn.danger:hover { background: var(--err-soft); color: var(--err); }
+.top-sep {
+  width: 1px; height: 14px; background: var(--border-strong);
+  margin: 0 5px 0 6px; flex-shrink: 0;
+}
+[data-platform="macos"] .top-sep { display: none; }
+
 .win-ctrl-group {
   display: flex; align-items: center; height: 100%;
-  padding-right: 4px; gap: 2px; pointer-events: auto;
+  gap: 1px; pointer-events: auto;
   -webkit-app-region: no-drag;
 }
 [data-platform="macos"] .win-ctrl-group { display: none; }
 .win-ctrl-btn {
-  width: 38px; height: 28px; border: none; border-radius: 7px;
+  width: 36px; height: 30px; border: none; border-radius: 8px;
   background: transparent; color: var(--fg-2);
   display: flex; align-items: center; justify-content: center;
   cursor: pointer; transition: background .13s, color .13s;
@@ -195,74 +246,20 @@ body.win-maximized .win-edge { display: none; }
 .win-edge-se { bottom: 0; right: 0; width: 10px; height: 10px; cursor: se-resize; }
 .win-edge-sw { bottom: 0; left: 0; width: 10px; height: 10px; cursor: sw-resize; }
 
-/* ===== Left Sidebar (Pure 3-Tab Navigation) ===== */
-.rail {
-  width: var(--rail-w); height: 100vh; overflow: hidden; flex-shrink: 0;
-  background: var(--rail); border-right: 1px solid var(--border);
-  display: flex; flex-direction: column;
-  padding: 20px 10px 12px; user-select: none; position: relative; z-index: 12;
-}
-[data-platform="macos"] .rail { padding-top: 38px; }
-.rail-brand { display: flex; align-items: center; gap: 9px; padding: 6px 10px 18px; flex-shrink: 0; }
-.rail-title { font-family: var(--font-serif); font-style: normal; font-size: 1.13rem; font-weight: 500; letter-spacing: -0.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .agy-mark { filter: var(--logo-drop-sm); overflow: visible; }
-.agy-mark-hero { filter: var(--logo-drop-hero); overflow: visible; }
 [data-theme="dark"] .btn-hero-agy .agy-mark { filter: drop-shadow(0 1.5px 3px rgba(15,23,42,0.24)); }
 
-.dot { width: 6.5px; height: 6.5px; border-radius: 50%; background: var(--ok); flex-shrink: 0; box-shadow: 0 0 7px rgba(52,211,153,0.45); }
+.dot { width: 6.5px; height: 6.5px; border-radius: 50%; background: var(--ok); flex-shrink: 0; box-shadow: 0 0 8px rgba(52,211,153,0.48); }
 .dot.off { background: var(--fg-3); box-shadow: none; }
-.dot.warn { background: var(--warn); box-shadow: 0 0 7px rgba(251,191,36,0.45); }
+.dot.warn { background: var(--warn); box-shadow: 0 0 8px rgba(251,191,36,0.45); }
 
-.nav { display: flex; flex-direction: column; gap: 3px; flex: 0 0 auto; }
-.nav-btn {
-  display: flex; align-items: center; gap: 10px; padding: 8.5px 11px;
-  border: none; border-radius: 10px; background: transparent; color: var(--fg-2);
-  font-size: 0.88rem; font-weight: 500; letter-spacing: 0.005em; cursor: pointer; text-align: left;
-  white-space: nowrap; overflow: hidden; transition: all .14s;
-}
-.nav-btn span { white-space: nowrap; }
-.nav-btn:hover { background: var(--pill); color: var(--fg); }
-.nav-btn.active { background: var(--nav-active); color: var(--fg); font-weight: 600; }
-.nav-btn svg { width: 17px; height: 17px; opacity: 0.86; }
 .nav-count {
-  margin-left: auto; font-size: 0.72rem; padding: 1.5px 7px; border-radius: 999px;
+  font-size: 0.72rem; padding: 2px 8px; border-radius: 999px;
   background: var(--pill); color: var(--fg-2); font-variant-numeric: tabular-nums;
   white-space: nowrap; flex-shrink: 0;
 }
-.nav-count.ok { background: var(--ok-soft); color: var(--ok); }
-.nav-count.warn { background: var(--warn-soft); color: var(--warn); }
-.nav-meta-num {
-  margin-left: auto; font-size: 0.74rem; font-weight: 520;
-  color: var(--fg-3); font-variant-numeric: tabular-nums;
-  padding-right: 2px; white-space: nowrap; flex-shrink: 0;
-}
-.nav-status-dot {
-  margin-left: auto; margin-right: 3px;
-  width: 6px; height: 6px; border-radius: 50%;
-  background: var(--ok); opacity: 0.82; flex-shrink: 0;
-  transition: background .2s, opacity .2s;
-}
-.nav-status-dot.off { background: var(--fg-3); opacity: 0.55; }
-.nav-status-dot.warn { background: var(--warn); opacity: 0.9; }
-
-.rail-spacer { flex: 1; min-height: 12px; }
-
-.rail-foot {
-  border-top: 1px solid var(--border); padding-top: 9px; flex-shrink: 0;
-  display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
-}
-.foot-icon {
-  height: 2.25rem; border-radius: 9px; border: 1px solid transparent;
-  background: transparent; color: var(--fg-3);
-  display: flex; align-items: center; justify-content: center;
-  font-size: 0.84rem; font-weight: 600; cursor: pointer; white-space: nowrap;
-  position: relative; transition: all .14s;
-}
-.foot-icon:hover { background: var(--pill); color: var(--fg); }
-.foot-icon.active { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
-.foot-icon.danger:hover { background: var(--err-soft); color: var(--err); }
 .update-dot {
-  position: absolute; top: 6px; right: 7px; width: 6px; height: 6px;
+  position: absolute; top: 5px; right: 5px; width: 5.5px; height: 5.5px;
   border-radius: 50%; background: var(--accent); display: none;
 }
 .update-dot.show { display: block; }
@@ -271,60 +268,91 @@ body.win-maximized .win-edge { display: none; }
   box-shadow: 0 0 0 2px var(--accent), 0 0 20px rgba(76,142,255,0.5) !important;
 }
 
-/* ===== Account Pill in Sidebar ===== */
-.acct-box { position: relative; margin: 0 4px 8px; flex-shrink: 0; }
-.acct-pill {
-  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 7px;
-  padding: 6.5px 10px; border-radius: 10px; background: var(--pill);
-  border: 1px solid var(--border); color: var(--fg); font-size: 0.77rem; font-weight: 550;
-  cursor: pointer; white-space: nowrap; transition: all .14s;
+/* ===== Scheme B: Bottom-Left Egress Country+Latency & Clickable Account Popover ===== */
+.bottom-left {
+  position: fixed; left: 22px; bottom: 16px; z-index: 44;
+  display: flex; align-items: center; gap: 4px;
+  user-select: none; max-width: calc(100vw - 170px);
+  transition: opacity .2s ease;
 }
-.acct-pill:hover { background: var(--pill-hover); border-color: var(--border-strong); }
-.acct-pill-left { display: flex; align-items: center; gap: 7px; min-width: 0; overflow: hidden; }
-.acct-pill-left span { overflow: hidden; text-overflow: ellipsis; }
+body.maint-open .bottom-left,
+body.maint-open .help-float-wrap { opacity: 0; pointer-events: none; }
+.foot-status-btn {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 5px 9px; border-radius: 999px; border: 1px solid transparent;
+  background: transparent; color: var(--fg-2);
+  font-size: 0.8rem; font-weight: 460; cursor: pointer;
+  white-space: nowrap; font-variant-numeric: tabular-nums;
+  transition: background .14s, color .14s, border-color .14s;
+}
+.foot-status-btn:hover { background: var(--pill); color: var(--fg); border-color: var(--border); }
+.foot-dot-sep { color: var(--fg-3); opacity: 0.52; font-size: 0.8rem; pointer-events: none; }
+
+.acct-box { position: relative; min-width: 0; }
+.foot-acct-btn {
+  display: inline-flex; align-items: center; gap: 5px; max-width: 240px;
+  padding: 5px 9px; border-radius: 999px; border: 1px solid transparent;
+  background: transparent; color: var(--fg-3);
+  font-size: 0.8rem; font-weight: 450; cursor: pointer; white-space: nowrap;
+  transition: background .14s, color .14s, border-color .14s;
+}
+.foot-acct-btn:hover,
+.foot-acct-btn.open { background: var(--pill); color: var(--fg); border-color: var(--border); }
+.foot-acct-btn span { overflow: hidden; text-overflow: ellipsis; }
+.foot-acct-chev { opacity: 0.65; transition: transform .18s ease; flex-shrink: 0; }
+.foot-acct-btn.open .foot-acct-chev { transform: rotate(180deg); opacity: 1; }
+
 .acct-menu {
-  position: absolute; left: 0; right: 0; bottom: calc(100% + 6px);
-  background: var(--float-bg); backdrop-filter: blur(18px);
-  border: 1px solid var(--border-strong); border-radius: 13px;
-  box-shadow: 0 14px 36px rgba(0,0,0,0.46); padding: 6px;
-  display: none; flex-direction: column; gap: 3px; z-index: 50;
+  position: absolute; left: 0; bottom: calc(100% + 10px);
+  min-width: 248px; max-width: 300px;
+  background: var(--float-bg); backdrop-filter: blur(22px);
+  border: 1px solid var(--border-strong); border-radius: 14px;
+  box-shadow: 0 16px 42px rgba(0,0,0,0.48); padding: 7px;
+  display: none; flex-direction: column; gap: 3px; z-index: 55;
 }
-[data-theme="light"] .acct-menu { box-shadow: 0 10px 30px rgba(15,23,42,0.16); }
+[data-theme="light"] .acct-menu { box-shadow: 0 12px 34px rgba(15,23,42,0.16); }
 .acct-menu.open { display: flex; }
+.acct-head {
+  padding: 3px 9px 5px; font-size: 0.7rem; font-weight: 600;
+  color: var(--fg-3); letter-spacing: 0.02em;
+}
 .acct-item-row { display: flex; align-items: center; gap: 3px; }
 .acct-item {
-  flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 6px;
-  padding: 7px 9px; border-radius: 9px; border: none; background: transparent;
-  color: var(--fg-2); font-size: 0.77rem; font-weight: 550; cursor: pointer; text-align: left;
-  white-space: nowrap; overflow: hidden; transition: background .12s;
+  flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 7.5px 9px; border-radius: 9px; border: none; background: transparent;
+  color: var(--fg-2); font-size: 0.79rem; font-weight: 520; cursor: pointer; text-align: left;
+  white-space: nowrap; overflow: hidden; transition: background .12s, color .12s;
 }
-.acct-item > span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.acct-item-l { display: inline-flex; align-items: center; gap: 7px; min-width: 0; overflow: hidden; }
+.acct-item-l span { overflow: hidden; text-overflow: ellipsis; }
 .acct-item:hover { background: var(--pill-hover); color: var(--fg); }
-.acct-item.active { background: var(--accent-soft); color: var(--accent); font-weight: 620; }
+.acct-item.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.acct-item.danger { color: var(--fg-2); }
+.acct-item.danger:hover { background: var(--err-soft); color: var(--err); }
 .acct-del {
   width: 24px; height: 24px; flex-shrink: 0; border-radius: 7px; border: none;
   background: transparent; color: var(--fg-3); display: flex; align-items: center; justify-content: center;
   cursor: pointer; transition: all .12s;
 }
 .acct-del:hover { background: var(--err-soft); color: var(--err); }
-.acct-div { height: 1px; background: var(--border); margin: 3px 4px; }
-.acct-hint { padding: 4px 9px 2px; font-size: 0.7rem; color: var(--fg-3); }
+.acct-div { height: 1px; background: var(--border); margin: 4px 4px; }
+.acct-hint { padding: 3px 9px 2px; font-size: 0.71rem; color: var(--fg-3); }
 .acct-tag {
   font-size: 0.67rem; font-weight: 600; padding: 1.5px 6px; border-radius: 999px;
   background: var(--pill); color: var(--fg-2); white-space: nowrap; flex-shrink: 0;
 }
 
-/* ===== Main Canvas & Smooth Banding-Free Antigravity Aurora ===== */
+/* ===== Full-Bleed Main Canvas & Smooth Banding-Free Antigravity Silk Aurora ===== */
 .canvas {
-  flex: 1; min-width: 0; overflow-y: auto;
+  flex: 1; min-width: 0; width: 100%; overflow-y: auto;
   background: var(--bg);
-  padding: 40px clamp(22px, 3vw, 44px) 44px; position: relative;
+  padding: 62px clamp(24px, 3.8vw, 48px) 62px; position: relative;
 }
 .canvas::-webkit-scrollbar { width: 6px; }
 .canvas::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 99px; }
 
 .bg-ambient {
-  position: fixed; left: var(--rail-w); top: 0; right: 0; bottom: 0;
+  position: fixed; inset: 0;
   overflow: hidden; pointer-events: none; z-index: 0;
 }
 .bg-sheen {
@@ -359,23 +387,20 @@ body.win-maximized .win-edge { display: none; }
   0%   { transform: translate3d(-1.5%, 1%, 0) scale(1, 1); }
   100% { transform: translate3d(3%, -2%, 0) scale(1.06, 0.95); }
 }
-@keyframes heroFloat {
-  0%, 100% { transform: translate3d(0, 0, 0); }
-  50%      { transform: translate3d(0, -3px, 0); }
-}
-body.app-hidden .au-band,
-body.app-hidden .hero-logo { animation-play-state: paused !important; }
+body.app-hidden .au-band { animation-play-state: paused !important; }
 @media (prefers-reduced-motion: reduce) {
-  .au-band, .hero-logo { animation: none !important; }
+  .au-band { animation: none !important; }
 }
 
 .view { display: none; min-height: 100%; position: relative; z-index: 1; }
 .view.active { display: block; }
 .view.home-center.active { display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.view-shell { width: 100%; max-width: 780px; margin: 0 auto; }
 
 /* ===== Top Floating Progress ===== */
 .top-toast-stack {
-  position: fixed; left: calc(var(--rail-w) + 20px); right: 132px; top: 10px; z-index: 64;
+  position: fixed; left: 50%; transform: translateX(-50%); width: min(440px, calc(100vw - 48px));
+  top: 52px; z-index: 64;
   display: flex; flex-direction: column; gap: 8px; pointer-events: none;
 }
 .top-toast-stack > * { pointer-events: auto; }
@@ -389,7 +414,7 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
 [data-theme="light"] .global-prog { box-shadow: 0 8px 24px rgba(15,23,42,0.14); }
 .global-prog.show { display: flex; }
 .global-quota-toast {
-  margin-bottom: 14px; padding: 10px 14px; border-radius: 13px;
+  max-width: 780px; margin: 0 auto 14px; padding: 10px 14px; border-radius: 13px;
   background: var(--warn-soft); border: 1px solid rgba(251,191,36,0.38);
   display: none; align-items: center; justify-content: space-between; gap: 10px;
   position: relative; z-index: 2;
@@ -399,8 +424,12 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
 .gp-pct { font-variant-numeric: tabular-nums; color: var(--accent); white-space: nowrap; flex-shrink: 0; }
 .gp-detail { font-size: 0.73rem; color: var(--fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* ===== VIEW 1: 开始 (Anthropic Editorial Hero + Centered Intro -> Smooth Ascent) ===== */
-.home-focus { width: 100%; max-width: clamp(368px, 27.6rem, 424px); display: flex; flex-direction: column; align-items: center; }
+/* ===== VIEW 1: 开始 (Scheme A Centerpiece + Playfair Display Italic + Centered Intro -> Smooth Ascent) ===== */
+.home-focus {
+  width: 100%; max-width: clamp(360px, 28rem, 430px);
+  display: flex; flex-direction: column; align-items: center;
+  margin-top: -10px;
+}
 .hero-brand {
   display: flex; flex-direction: column; align-items: center;
   will-change: transform;
@@ -408,14 +437,12 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
 .hero-reveal {
   width: 100%; display: flex; flex-direction: column; align-items: center;
 }
-/* Intro Phase 1: Centered Logo + Typewriter, controls concealed */
+/* Intro Phase 1: Centered Wordmark Typewriter, controls concealed */
 .home-focus.intro-typing .hero-brand {
-  transform: translate3d(0, var(--intro-dy, 72px), 0);
+  transform: translate3d(0, var(--intro-dy, 54px), 0);
   transition: none;
 }
-.home-focus.intro-typing .hero-status,
 .home-focus.intro-typing .hero-cta-wrap,
-.home-focus.intro-typing .companion-row,
 .home-focus.intro-typing .inline-banner,
 .home-focus.intro-typing .prog-wrap,
 .home-focus.intro-typing .inline-fb {
@@ -429,31 +456,21 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
   transform: translate3d(0, 0, 0);
   transition: transform 0.68s cubic-bezier(0.22, 1, 0.36, 1);
 }
-.home-focus.intro-rising .hero-status {
-  opacity: 1; transform: translate3d(0, 0, 0);
-  transition: opacity 0.44s ease-out 0.24s, transform 0.52s cubic-bezier(0.22, 1, 0.36, 1) 0.24s;
-}
 .home-focus.intro-rising .hero-cta-wrap {
   opacity: 1; transform: translate3d(0, 0, 0);
-  transition: opacity 0.48s ease-out 0.34s, transform 0.56s cubic-bezier(0.22, 1, 0.36, 1) 0.34s;
-}
-.home-focus.intro-rising .companion-row {
-  opacity: 1; transform: translate3d(0, 0, 0);
-  transition: opacity 0.48s ease-out 0.44s, transform 0.56s cubic-bezier(0.22, 1, 0.36, 1) 0.44s;
+  transition: opacity 0.48s ease-out 0.26s, transform 0.56s cubic-bezier(0.22, 1, 0.36, 1) 0.26s;
 }
 .home-focus.intro-rising .inline-banner,
 .home-focus.intro-rising .prog-wrap {
-  transition: opacity 0.44s ease-out 0.52s, transform 0.50s cubic-bezier(0.22, 1, 0.36, 1) 0.52s;
+  transition: opacity 0.44s ease-out 0.44s, transform 0.50s cubic-bezier(0.22, 1, 0.36, 1) 0.44s;
 }
-.hero-logo-wrap { position: relative; width: 4.1rem; height: 4.1rem; margin-bottom: 12px; display: flex; align-items: center; justify-content: center; }
-.hero-logo { width: 100%; height: 100%; animation: heroFloat 6.8s ease-in-out infinite; will-change: transform; }
 .hero-title {
   display: inline-flex; align-items: center; justify-content: center;
-  min-height: 1.38em; padding: 0.06em 0.14em 0.14em; margin: 0;
+  min-height: 1.24em; padding: 0.04em 0.18em 0.1em; margin: 0;
   overflow: visible;
-  font-family: var(--font-serif);
-  font-size: clamp(2.45rem, 4.3vw, 3.3rem);
-  font-weight: 400; font-style: normal; letter-spacing: -0.026em; line-height: 1.24;
+  font-family: var(--font-wordmark);
+  font-size: clamp(3.3rem, 5.8vw, 4.35rem);
+  font-weight: 500; font-style: italic; letter-spacing: -0.025em; line-height: 1.14;
   color: var(--title-fg);
   text-shadow: var(--title-shadow);
   white-space: nowrap;
@@ -472,7 +489,7 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
   100% { opacity: 1; transform: translateY(0); }
 }
 .hero-caret {
-  display: inline-block; width: 2px; height: 0.86em; margin-left: 3px;
+  display: inline-block; width: 2px; height: 0.78em; margin-left: 5px;
   border-radius: 1.5px; background: var(--title-fg);
   opacity: 0.72;
   animation: heroCaretBlink 0.78s steps(2, start) infinite;
@@ -483,26 +500,18 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
   0%, 49% { opacity: 0.72; }
   50%, 100% { opacity: 0.1; }
 }
-.hero-status {
-  margin-top: 8px; padding: 3px 10px; border-radius: 999px;
-  font-size: 0.8rem; font-weight: 460; color: var(--fg-2);
-  display: inline-flex; align-items: center; gap: 7px; max-width: 100%;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  cursor: pointer; transition: background .15s, color .15s;
-}
-.hero-status:hover { background: var(--pill); color: var(--fg); }
 
-.hero-cta-wrap { width: 100%; margin-top: 28px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.hero-cta-wrap { width: 100%; margin-top: 28px; display: flex; flex-direction: column; align-items: center; gap: 12px; }
 .btn-hero-agy {
-  width: 100%; padding: 14px 22px; border-radius: 15px; border: none;
+  width: 100%; padding: 15px 24px; border-radius: 15px; border: none;
   background: var(--primary); color: var(--primary-fg);
-  font-family: var(--font-display); font-size: 0.99rem; font-weight: 620; letter-spacing: -0.01em;
+  font-family: var(--font-display); font-size: 1rem; font-weight: 620; letter-spacing: -0.01em;
   display: flex; align-items: center; justify-content: center; gap: 10px;
   cursor: pointer; white-space: nowrap;
-  box-shadow: 0 12px 28px rgba(0,0,0,0.24), inset 0 1px 0 rgba(255,255,255,0.45);
+  box-shadow: 0 12px 30px rgba(0,0,0,0.26), inset 0 1px 0 rgba(255,255,255,0.45);
   transition: background .15s, transform .12s, box-shadow .16s;
 }
-[data-theme="light"] .btn-hero-agy { box-shadow: 0 10px 24px rgba(15,23,42,0.16), inset 0 1px 0 rgba(255,255,255,0.16); }
+[data-theme="light"] .btn-hero-agy { box-shadow: 0 10px 26px rgba(15,23,42,0.16), inset 0 1px 0 rgba(255,255,255,0.16); }
 .btn-hero-agy:hover { background: var(--primary-hover); transform: translateY(-1px); }
 .btn-hero-agy:active { transform: scale(0.988); }
 .btn-hero-agy:disabled { opacity: 0.6; cursor: wait; }
@@ -511,36 +520,18 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
   padding: 7px 14px; border-radius: 999px;
   border: 1px dashed transparent; background: transparent;
   display: inline-flex; align-items: center; justify-content: center; gap: 7px;
-  font-size: 0.78rem; color: var(--fg-3); cursor: pointer; white-space: nowrap;
+  font-size: 0.8rem; color: var(--fg-3); cursor: pointer; white-space: nowrap;
   transition: all .15s;
 }
 .drop-line:hover, .drop-line.drag-over {
   color: var(--fg); background: var(--pill); border-color: var(--border-strong);
 }
 
-@media (max-width: 840px) {
-  .canvas { padding: 38px 18px 42px; }
+@media (max-width: 720px) {
+  .canvas { padding: 58px 18px 60px; }
+  .topbar { padding: 0 6px 0 16px; }
+  .bottom-left { left: 14px; bottom: 14px; }
 }
-.companion-row { width: 100%; margin-top: 20px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
-.comp-btn {
-  display: flex; align-items: center; justify-content: center; gap: 5px;
-  padding: 10px 8px; border-radius: 13px; background: var(--pill);
-  border: 1px solid var(--border); color: var(--fg-2); cursor: pointer; min-width: 0;
-  white-space: nowrap; transition: all .15s;
-}
-[data-scale="large"] .comp-btn { padding: 9.5px 6px; gap: 4px; }
-.comp-btn:hover { background: var(--surface); color: var(--fg); border-color: var(--border-strong); transform: translateY(-1px); }
-.comp-btn.live { background: var(--surface); color: var(--fg); border-color: rgba(76,142,255,0.38); }
-.comp-left { display: flex; align-items: center; gap: 5.5px; font-size: 0.82rem; font-weight: 560; white-space: nowrap; min-width: 0; overflow: hidden; }
-[data-scale="large"] .comp-left { font-size: 0.77rem; gap: 4.5px; }
-.comp-left span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.comp-live-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); display: none; flex-shrink: 0; }
-.comp-btn.live .comp-live-dot { display: inline-block; }
-.comp-live-num {
-  font-size: 0.68rem; font-weight: 600; color: var(--ok); font-variant-numeric: tabular-nums;
-  display: none; flex-shrink: 0;
-}
-.comp-btn.live .comp-live-num.has-num { display: inline-block; }
 
 /* Quiet Inline Alerts */
 .inline-banner {
@@ -627,11 +618,48 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
 .btn-danger { color: var(--err); border-color: rgba(248,113,113,0.34); }
 .btn-danger:hover { background: var(--err-soft); }
 
-/* ===== VIEW 2: 监视窗 ===== */
+/* ===== VIEW 2: 工作台 (AI Companions + Quick Web + Active Windows) ===== */
+.ws-sub-label {
+  display: flex; align-items: center; justify-content: space-between;
+  font-size: 0.75rem; font-weight: 580; color: var(--fg-3);
+  letter-spacing: 0.02em; margin: 18px 0 9px;
+}
+.ws-launch-grid {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px;
+  margin-bottom: 12px;
+}
+@media (max-width: 620px) {
+  .ws-launch-grid { grid-template-columns: 1fr; }
+}
+.ws-launch-card {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 13px 14px; border-radius: 15px;
+  background: var(--surface); backdrop-filter: blur(14px);
+  border: 1px solid var(--border); color: var(--fg);
+  cursor: pointer; text-align: left; min-width: 0;
+  transition: all .16s ease;
+}
+.ws-launch-card:hover { background: var(--surface-hover); border-color: var(--border-strong); transform: translateY(-1px); }
+.ws-launch-card.live { border-color: rgba(76,142,255,0.42); background: var(--surface-2); }
+.ws-launch-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.ws-launch-ico {
+  width: 36px; height: 36px; border-radius: 10px; flex-shrink: 0;
+  background: var(--pill); border: 1px solid var(--border);
+  display: flex; align-items: center; justify-content: center; color: var(--fg);
+}
+.ws-launch-text { min-width: 0; }
+.ws-launch-name { font-size: 0.89rem; font-weight: 600; color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ws-launch-sub { font-size: 0.72rem; color: var(--fg-3); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ws-launch-pill {
+  font-size: 0.71rem; font-weight: 560; padding: 2.5px 8px; border-radius: 999px;
+  background: var(--pill); color: var(--fg-2); white-space: nowrap; flex-shrink: 0;
+}
+.ws-launch-card.live .ws-launch-pill { background: var(--ok-soft); color: var(--ok); }
+
 .browser-quick-bar {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  padding: 10px 12px; border-radius: 13px; background: var(--surface); border: 1px solid var(--border);
-  margin-bottom: 14px;
+  padding: 9px 12px; border-radius: 13px; background: var(--surface); backdrop-filter: blur(12px);
+  border: 1px solid var(--border);
 }
 .browser-quick-label { font-size: 0.78rem; font-weight: 620; color: var(--fg-2); white-space: nowrap; flex-shrink: 0; }
 .browser-url-input {
@@ -642,32 +670,32 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
 
 .square-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(10.4rem, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(11.6rem, 1fr));
+  gap: 10px;
 }
 .win-tile {
-  height: 10.1rem;
-  background: var(--surface);
+  min-height: 6.2rem;
+  background: var(--surface); backdrop-filter: blur(12px);
   border: 1px solid var(--border);
-  border-radius: 16px;
-  padding: 15px 14px 14px;
-  display: flex; flex-direction: column; justify-content: space-between;
+  border-radius: 14px;
+  padding: 12px 13px;
+  display: flex; flex-direction: column; justify-content: space-between; gap: 10px;
   cursor: pointer; position: relative; transition: all .15s;
 }
-.win-tile:hover { background: var(--surface-2); border-color: var(--border-strong); transform: translateY(-2px); }
-.win-tile.live { border-color: rgba(76,142,255,0.42); }
+.win-tile:hover { background: var(--surface-hover); border-color: var(--border-strong); transform: translateY(-1px); }
+.win-tile.live { border-color: rgba(76,142,255,0.40); }
 .wt-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .wt-ico {
-  width: 36px; height: 36px; border-radius: 11px;
+  width: 32px; height: 32px; border-radius: 9px;
   background: var(--pill); border: 1px solid var(--border);
   display: flex; align-items: center; justify-content: center; color: var(--fg);
 }
-.wt-ctrl { display: flex; align-items: center; gap: 5px; }
+.wt-ctrl { display: flex; align-items: center; gap: 4px; }
 .wt-close {
   width: 24px; height: 24px; border-radius: 7px; border: 1px solid transparent;
   background: transparent; color: var(--fg-3);
   display: flex; align-items: center; justify-content: center;
-  cursor: pointer; opacity: 0.7; transition: all .14s;
+  cursor: pointer; opacity: 0.72; transition: all .14s;
 }
 .wt-close:hover { background: var(--err-soft); color: var(--err); opacity: 1; }
 .wt-pin {
@@ -677,19 +705,8 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
   cursor: pointer; transition: all .14s;
 }
 .wt-pin:hover, .wt-pin.on { background: var(--accent-soft); color: var(--accent); }
-.wt-name { font-size: 0.9rem; font-weight: 640; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.wt-meta { margin-top: 3px; font-size: 0.74rem; color: var(--fg-2); display: flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-
-.win-add-tile {
-  height: 10.1rem;
-  border-radius: 16px;
-  border: 1.5px dashed var(--border-strong);
-  background: transparent; color: var(--fg-2);
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
-  font-size: 0.84rem; font-weight: 600; cursor: pointer; white-space: nowrap;
-  transition: all .15s;
-}
-.win-add-tile:hover { background: var(--pill); color: var(--fg); border-color: var(--accent); }
+.wt-name { font-size: 0.86rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wt-meta { margin-top: 2px; font-size: 0.72rem; color: var(--fg-2); display: flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ===== VIEW 3: 线路 (Upgraded Proxy Control Center) ===== */
 .proxy-hero-bar {
@@ -784,11 +801,11 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
 
 /* ===== In-Page Workspace File Dispatch Modal ===== */
 .modal-backdrop {
-  position: fixed; inset: 0; left: var(--rail-w); z-index: 70;
+  position: fixed; inset: 0; z-index: 70;
   background: rgba(8, 10, 14, 0.62); backdrop-filter: blur(8px);
   display: none; align-items: center; justify-content: center; padding: 20px;
 }
-.modal-backdrop.full-cover { left: 0; z-index: 80; }
+.modal-backdrop.full-cover { z-index: 80; }
 .exit-win-tags { display: flex; flex-wrap: wrap; gap: 6px; }
 .exit-win-tag {
   font-size: 0.74rem; padding: 3px 9px; border-radius: 999px;
@@ -871,8 +888,8 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
 
 /* ===== CLEAN SETTINGS SHEET ===== */
 .maint-sheet {
-  position: absolute; inset: 0; background: var(--bg); z-index: 25;
-  padding: 42px clamp(20px, 3vw, 34px) 76px; overflow-y: auto; display: none; flex-direction: column;
+  position: fixed; inset: 0; background: var(--bg); z-index: 46;
+  padding: 64px clamp(20px, 3vw, 34px) 76px; overflow-y: auto; display: none; flex-direction: column;
 }
 .maint-sheet::-webkit-scrollbar { width: 6px; }
 .maint-sheet::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 99px; }
@@ -943,7 +960,7 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
 /* ===== IN-APP FLOATING HELP ORB & POPOVER ===== */
 .hp-act-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; align-self: flex-start; flex-shrink: 0; }
 .help-float-wrap {
-  position: fixed; right: 16px; bottom: 14px; z-index: 45;
+  position: fixed; right: 20px; bottom: 16px; z-index: 48;
   display: flex; flex-direction: column; align-items: flex-end; gap: 10px;
   pointer-events: none;
 }
@@ -951,9 +968,9 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
 .help-orb {
   display: inline-flex; align-items: center; gap: 7px;
   padding: 7.5px 13px 7.5px 10px; border-radius: 999px;
-  border: 1px solid var(--border); background: rgba(20,24,31,0.74);
+  border: 1px solid var(--border); background: rgba(20,24,31,0.72);
   backdrop-filter: blur(18px); color: var(--fg-2);
-  font-size: 0.79rem; font-weight: 580; cursor: pointer; white-space: nowrap;
+  font-size: 0.79rem; font-weight: 560; cursor: pointer; white-space: nowrap;
   box-shadow: 0 6px 20px rgba(0,0,0,0.24);
   transition: transform .14s, border-color .14s, color .14s, background .14s;
 }
@@ -964,8 +981,8 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
 }
 .help-orb:hover { transform: translateY(-1px); color: var(--fg); border-color: var(--border-strong); background: var(--float-bg); }
 .help-panel {
-  width: min(364px, calc(100vw - 240px));
-  max-height: min(440px, calc(100vh - 94px));
+  width: min(364px, calc(100vw - 44px));
+  max-height: min(440px, calc(100vh - 104px));
   background: var(--float-bg); backdrop-filter: blur(22px);
   border: 1px solid var(--border-strong); border-radius: 18px;
   box-shadow: 0 18px 50px rgba(0,0,0,0.48);
@@ -1069,70 +1086,49 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
 <div class="win-edge win-edge-se" data-dir="SouthEast"></div>
 <div class="win-edge win-edge-sw" data-dir="SouthWest"></div>
 
-<!-- Seamless Integrated Window Titlebar Drag Strip & Controls -->
-<div class="win-drag-strip" id="winDragStrip">
-  <div class="win-drag-zone" id="winDragZone"></div>
-  <div class="win-ctrl-group" id="winCtrlGroup">
-    <button class="win-ctrl-btn" title="最小化" onclick="winCtrl('win_minimize')">
-      <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3"><line x1="2" y1="6" x2="10" y2="6"/></svg>
-    </button>
-    <button class="win-ctrl-btn" id="btnWinMax" title="最大化 / 还原" onclick="winCtrl('win_toggle_max')">
-      <svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.25"><rect x="2" y="2" width="8" height="8" rx="1"/></svg>
-    </button>
-    <button class="win-ctrl-btn close" title="关闭" onclick="winCtrl('win_close')">
-      <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><line x1="2.5" y1="2.5" x2="9.5" y2="9.5"/><line x1="9.5" y1="2.5" x2="2.5" y2="9.5"/></svg>
-    </button>
-  </div>
-</div>
-
-<aside class="rail">
-  <div class="rail-brand">
-    <svg class="agy-mark" width="24" height="24" viewBox="0 0 64 64" fill="none"><use href="#agy-logo-mark"/></svg>
-    <span class="rail-title" id="brandTitle">Antigravity</span>
-  </div>
-
-  <nav class="nav">
-    <button class="nav-btn active" id="nav-home" data-v="home" onclick="switchView('home')">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"/></svg>
+<!-- Scheme B: Borderless Editorial Top Navigation, Drag Strip & Window Controls -->
+<header class="topbar" id="winDragStrip">
+  <nav class="top-nav">
+    <button class="top-tab active" id="nav-home" data-v="home" onclick="switchView('home')">
       <span>开始</span>
     </button>
-    <button class="nav-btn" id="nav-monitor" data-v="monitor" onclick="switchView('monitor')">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="4" width="8" height="7" rx="1.5"/><rect x="13" y="4" width="8" height="7" rx="1.5"/><rect x="3" y="13" width="8" height="7" rx="1.5"/><rect x="13" y="13" width="8" height="7" rx="1.5"/></svg>
-      <span>监视窗</span>
-      <span class="nav-meta-num hidden" id="monCount"></span>
+    <button class="top-tab" id="nav-monitor" data-v="monitor" onclick="switchView('monitor')">
+      <span>工作台</span>
+      <span class="top-tab-num hidden" id="monCount"></span>
     </button>
-    <button class="nav-btn" id="nav-network" data-v="network" onclick="switchView('network')">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8"/></svg>
+    <button class="top-tab" id="nav-network" data-v="network" onclick="switchView('network')">
       <span>线路</span>
-      <span class="nav-status-dot off" id="routeNavDot" title="网络状态"></span>
     </button>
   </nav>
 
-  <div class="rail-spacer"></div>
+  <div class="win-drag-zone" id="winDragZone"></div>
 
-  <div class="acct-box" id="acctBox">
-    <div class="acct-menu" id="acctMenu"></div>
-    <button class="acct-pill" id="acctPillBtn" onclick="toggleAcctMenu(event)" title="登录或切换 Google 账号">
-      <span class="acct-pill-left">
-        <span class="dot off" id="acctDot"></span>
-        <span id="acctActiveLabel">登录 Google</span>
-      </span>
-      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="6 9 12 15 18 9"/></svg>
-    </button>
+  <div class="top-right">
+    <div class="top-utils">
+      <button class="top-icon-btn" id="btnTheme" title="浅色 / 深色" onclick="toggleTheme(event)"></button>
+      <button class="top-icon-btn" id="btnScale" title="关怀大字" onclick="toggleScale()">Aa</button>
+      <button class="top-icon-btn" id="btnMaint" title="设置" onclick="toggleMaint()">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span class="update-dot" id="maintDot"></span>
+      </button>
+      <button class="top-icon-btn danger" id="btnQuit" title="退出并恢复正常网络" onclick="quitApp()">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg>
+      </button>
+    </div>
+    <div class="top-sep"></div>
+    <div class="win-ctrl-group" id="winCtrlGroup">
+      <button class="win-ctrl-btn" title="最小化" onclick="winCtrl('win_minimize')">
+        <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3"><line x1="2" y1="6" x2="10" y2="6"/></svg>
+      </button>
+      <button class="win-ctrl-btn" id="btnWinMax" title="最大化 / 还原" onclick="winCtrl('win_toggle_max')">
+        <svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.25"><rect x="2" y="2" width="8" height="8" rx="1"/></svg>
+      </button>
+      <button class="win-ctrl-btn close" title="关闭" onclick="winCtrl('win_close')">
+        <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><line x1="2.5" y1="2.5" x2="9.5" y2="9.5"/><line x1="9.5" y1="2.5" x2="2.5" y2="9.5"/></svg>
+      </button>
+    </div>
   </div>
-
-  <div class="rail-foot">
-    <button class="foot-icon" id="btnTheme" title="浅色 / 深色" onclick="toggleTheme(event)"></button>
-    <button class="foot-icon" id="btnScale" title="关怀大字" onclick="toggleScale()">Aa</button>
-    <button class="foot-icon" id="btnMaint" title="设置" onclick="toggleMaint()">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-      <span class="update-dot" id="maintDot"></span>
-    </button>
-    <button class="foot-icon danger" title="退出并恢复正常网络" onclick="quitApp()">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg>
-    </button>
-  </div>
-</aside>
+</header>
 
 <main class="canvas">
   <div class="bg-ambient" aria-hidden="true">
@@ -1195,70 +1191,22 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
     </div>
   </div>
 
-  <!-- ===== VIEW 1: 开始 ===== -->
+  <!-- ===== VIEW 1: 开始 (Scheme A Centerpiece + Playfair Display Italic) ===== -->
   <section class="view home-center active" id="view-home">
     <div class="home-focus intro-typing" id="homeFocus">
       <div class="hero-brand" id="heroBrand">
-        <div class="hero-logo-wrap">
-          <svg class="hero-logo agy-mark-hero" viewBox="0 0 64 64" fill="none"><use href="#agy-logo-mark"/></svg>
-        </div>
         <h1 class="hero-title" aria-label="Antigravity"><span class="hero-title-text" id="heroTitleText">Antigravity</span><span class="hero-caret done" id="heroCaret" aria-hidden="true"></span></h1>
       </div>
 
       <div class="hero-reveal" id="heroReveal">
-      <div class="hero-status" onclick="switchView('network')" title="点击查看线路">
-        <span class="dot off" id="homeDot"></span>
-        <span id="homeStatusText">正在连接...</span>
-      </div>
-
       <div class="hero-cta-wrap">
         <button class="btn-hero-agy" id="btnLaunchAgy" onclick="launchAgy()">
-          <svg class="agy-mark" width="19" height="19" viewBox="0 0 64 64" fill="none"><use href="#agy-logo-mark"/></svg>
+          <svg class="agy-mark" width="20" height="20" viewBox="0 0 64 64" fill="none"><use href="#agy-logo-mark"/></svg>
           <span id="btnLaunchLabel">打开 Antigravity</span>
         </button>
         <div class="drop-line" id="homeDropLine" onclick="openUploadModal('workspace_upload')">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
           <span>拖入或选择文件</span>
-        </div>
-      </div>
-
-      <div class="companion-row">
-        <button class="comp-btn" id="compGemini" onclick="openGeminiWing(true)">
-          <span class="comp-left">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M12 2C12.8 7.5 16.5 11.2 22 12C16.5 12.8 12.8 16.5 12 22C11.2 16.5 7.5 12.8 2 12C7.5 11.2 11.2 7.5 12 2Z" fill="url(#gg)"/></svg>
-            <span>Gemini</span>
-          </span>
-          <span class="comp-live-dot" id="compGeminiTag"></span>
-        </button>
-
-        <button class="comp-btn" id="compTranslate" onclick="openTranslateWing(true)">
-          <span class="comp-left">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8l6 6"/><path d="M4 14l6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="M22 22l-5-10-5 10"/><path d="M14 18h6"/></svg>
-            <span>翻译</span>
-          </span>
-          <span class="comp-live-dot" id="compTranslateTag"></span>
-        </button>
-
-        <button class="comp-btn" id="compNlm" onclick="spawnNotebook()">
-          <span class="comp-left">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-            <span>NotebookLM</span>
-          </span>
-          <span class="comp-live-num" id="compNlmTag"></span>
-        </button>
-      </div>
-
-      <!-- Quiet First-Run Google Sign-In Hint -->
-      <div class="inline-banner info" id="loginHintBanner">
-        <div class="banner-left">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/></svg>
-          <div style="min-width:0;">
-            <div class="banner-title">登录 Google，全窗体同步</div>
-          </div>
-        </div>
-        <div class="banner-acts">
-          <button class="btn btn-p btn-sm" onclick="openAccountLogin()">登录</button>
-          <button class="btn btn-sm" onclick="dismissLoginHint()">稍后</button>
         </div>
       </div>
 
@@ -1330,39 +1278,74 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
     </div>
   </section>
 
-  <!-- ===== VIEW 2: 监视窗 ===== -->
+  <!-- ===== VIEW 2: 工作台 (AI Companions + Quick Web + Active Windows) ===== -->
   <section class="view" id="view-monitor">
-    <div class="sec-head">
-      <div class="sec-title">监视窗</div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button class="btn" onclick="openGeminiWing(true)">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M12 2C12.8 7.5 16.5 11.2 22 12C16.5 12.8 12.8 16.5 12 22C11.2 16.5 7.5 12.8 2 12C7.5 11.2 11.2 7.5 12 2Z" fill="url(#gg)"/></svg>
-          <span>Gemini</span>
+    <div class="view-shell">
+      <div class="sec-head">
+        <div class="sec-title">工作台</div>
+        <span class="nav-count" id="wsHeaderStat">常用 AI 工具与窗口</span>
+      </div>
+
+      <div class="ws-launch-grid">
+        <button class="ws-launch-card" id="compGemini" onclick="openGeminiWing(true)">
+          <span class="ws-launch-left">
+            <span class="ws-launch-ico">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M12 2C12.8 7.5 16.5 11.2 22 12C16.5 12.8 12.8 16.5 12 22C11.2 16.5 7.5 12.8 2 12C7.5 11.2 11.2 7.5 12 2Z" fill="url(#gg)"/></svg>
+            </span>
+            <span class="ws-launch-text">
+              <div class="ws-launch-name">Gemini</div>
+              <div class="ws-launch-sub">右侧快问侧窗</div>
+            </span>
+          </span>
+          <span class="ws-launch-pill" id="compGeminiTag">展开</span>
         </button>
-        <button class="btn" onclick="openTranslateWing(true)">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8l6 6"/><path d="M4 14l6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="M22 22l-5-10-5 10"/><path d="M14 18h6"/></svg>
-          <span>翻译</span>
+
+        <button class="ws-launch-card" id="compTranslate" onclick="openTranslateWing(true)">
+          <span class="ws-launch-left">
+            <span class="ws-launch-ico">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8l6 6"/><path d="M4 14l6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="M22 22l-5-10-5 10"/><path d="M14 18h6"/></svg>
+            </span>
+            <span class="ws-launch-text">
+              <div class="ws-launch-name">谷歌翻译</div>
+              <div class="ws-launch-sub">右侧对照翻译</div>
+            </span>
+          </span>
+          <span class="ws-launch-pill" id="compTranslateTag">展开</span>
         </button>
-        <button class="btn btn-p" onclick="spawnNotebook()">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-          <span>新开笔记本</span>
+
+        <button class="ws-launch-card" id="compNlm" onclick="spawnNotebook()">
+          <span class="ws-launch-left">
+            <span class="ws-launch-ico">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+            </span>
+            <span class="ws-launch-text">
+              <div class="ws-launch-name">NotebookLM</div>
+              <div class="ws-launch-sub">多开学习笔记本</div>
+            </span>
+          </span>
+          <span class="ws-launch-pill" id="compNlmTag">新开</span>
         </button>
       </div>
-    </div>
 
-    <div class="browser-quick-bar">
-      <button class="chip" onclick="openSharedBrowser('https://www.youtube.com', 'YouTube')">YouTube</button>
-      <button class="chip" onclick="openSharedBrowser('https://www.google.com', 'Google')">Google</button>
-      <input class="browser-url-input" id="browserUrlInput" placeholder="输入网址打开..." onkeydown="if(event.key==='Enter') openMonitorBrowserUrl()">
-      <button class="btn btn-sm" onclick="openMonitorBrowserUrl()">打开</button>
-    </div>
+      <div class="browser-quick-bar">
+        <button class="chip" onclick="openSharedBrowser('https://www.youtube.com', 'YouTube')">YouTube</button>
+        <button class="chip" onclick="openSharedBrowser('https://www.google.com', 'Google')">Google</button>
+        <input class="browser-url-input" id="browserUrlInput" placeholder="输入网址在共用窗口打开..." onkeydown="if(event.key==='Enter') openMonitorBrowserUrl()">
+        <button class="btn btn-sm" onclick="openMonitorBrowserUrl()">打开</button>
+      </div>
 
-    <div class="square-grid" id="squareGrid"></div>
-    <div class="inline-fb" id="monFb" style="margin-top:12px;"></div>
+      <div class="ws-sub-label">
+        <span>当前窗口</span>
+        <span id="wsActiveCount"></span>
+      </div>
+      <div class="square-grid" id="squareGrid"></div>
+      <div class="inline-fb" id="monFb" style="margin-top:12px;"></div>
+    </div>
   </section>
 
   <!-- ===== VIEW 3: 线路 (Upgraded Proxy Control Center) ===== -->
   <section class="view" id="view-network">
+    <div class="view-shell">
     <div class="sec-head">
       <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
         <div class="sec-title">线路</div>
@@ -1414,10 +1397,7 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
 
     <div class="ext-clash-card hidden" id="extClashCard">
       <div class="ext-clash-title" id="extClashTitle">当前网络已畅通</div>
-      <div class="ext-clash-desc" id="extClashDesc">电脑当前网络已可直接访问，无需重复开启。如遇卡顿，可随时切换使用内置线路。</div>
-      <div class="ext-clash-acts">
-        <button class="btn btn-sm" onclick="toggleProxyRunning()">改用内置线路</button>
-      </div>
+      <div class="ext-clash-desc" id="extClashDesc">电脑当前网络已可直接访问，无需重复开启。如遇卡顿，可随时点击右上「改用内置线路」。</div>
     </div>
 
     <div class="mode-pills" id="modePills">
@@ -1439,6 +1419,7 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
 
     <div class="node-grid" id="nodeGrid"></div>
     <div class="inline-fb" id="netFb" style="margin-top:12px;"></div>
+    </div>
   </section>
 
   <!-- ===== LIGHTWEIGHT SETTINGS SHEET ===== -->
@@ -1461,6 +1442,7 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
           </div>
           <div class="set-row-acts">
             <button class="btn btn-sm" id="btnSetAcctAction" onclick="addOrLoginAccount()">登录</button>
+            <button class="btn btn-sm btn-danger hidden" id="btnSetAcctLogout" onclick="logoutAccount()">退出登录</button>
           </div>
         </div>
         <div class="set-row">
@@ -1732,6 +1714,22 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
     </div>
   </div>
 
+  <!-- ===== BOTTOM-LEFT: IP COUNTRY+LATENCY & ACCOUNT POPOVER ===== -->
+  <div class="bottom-left" id="bottomLeftBar">
+    <button class="foot-status-btn" id="netFootBtn" onclick="switchView('network')" title="点击查看或切换线路">
+      <span class="dot off" id="homeDot"></span>
+      <span id="homeStatusText">正在检测...</span>
+    </button>
+    <span class="foot-dot-sep">·</span>
+    <div class="acct-box" id="acctBox">
+      <div class="acct-menu" id="acctMenu"></div>
+      <button class="foot-acct-btn" id="acctPillBtn" onclick="toggleAcctMenu(event)" title="切换、新增或退出 Google 账号">
+        <span id="acctActiveLabel">登录 Google</span>
+        <svg class="foot-acct-chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="6 15 12 9 18 15"/></svg>
+      </button>
+    </div>
+  </div>
+
   <!-- ===== IN-APP FLOATING HELP ORB ===== -->
   <div class="help-float-wrap" id="helpFloatWrap">
     <div class="help-panel" id="helpPanel">
@@ -1783,6 +1781,9 @@ const SVG_TR = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stro
 const SVG_GLOBE = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8"/><path d="M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>`;
 const SVG_X = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
 const SVG_PIN = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="17" x2="12" y2="22"/><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"/></svg>`;
+const SVG_PLUS = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>`;
+const SVG_LOGOUT = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>`;
+const SVG_USER = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/></svg>`;
 const SVG_FOLDER = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>`;
 const SVG_FILE = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>`;
 
@@ -1793,7 +1794,6 @@ let currentLogFilter = 'ALL';
 let pendingSoftAction = null;
 let pendingNodeName = null;
 let cachedLogs = [];
-let loginHintDismissed = false;
 let heroTypedOnce = false;
 let heroTypeTimer = null;
 let heroSettleTimer = null;
@@ -2110,10 +2110,11 @@ function showErrFb(text, elId = 'inlineFb') {
 }
 
 function switchView(v) {
+  if (v === 'workspace') v = 'monitor';
   if (!['home', 'monitor', 'network'].includes(v)) v = 'home';
   toggleMaint(false);
   cancelSoftAction();
-  document.querySelectorAll('.nav-btn[data-v]').forEach(b => b.classList.toggle('active', b.dataset.v === v));
+  document.querySelectorAll('.top-tab[data-v]').forEach(b => b.classList.toggle('active', b.dataset.v === v));
   document.querySelectorAll('.view').forEach(s => s.classList.toggle('active', s.id === 'view-' + v));
   updateGlobalQuotaToastVisibility();
   if (v === 'monitor') renderMonitor();
@@ -2124,6 +2125,7 @@ function toggleMaint(force) {
   maintOpen = typeof force === 'boolean' ? force : !maintOpen;
   document.getElementById('maintSheet').classList.toggle('open', maintOpen);
   document.getElementById('btnMaint').classList.toggle('active', maintOpen);
+  document.body.classList.toggle('maint-open', maintOpen);
   updateGlobalQuotaToastVisibility();
   const adv = document.getElementById('advDetails');
   if (maintOpen && adv && adv.open) loadLogs();
@@ -2205,26 +2207,32 @@ function renderAll() {
   if (!st) return;
   if (st.platform) document.documentElement.setAttribute('data-platform', st.platform);
   document.getElementById('verTag').textContent = st.app_version ? 'v' + st.app_version : '';
-  if (st.app_title) document.getElementById('brandTitle').textContent = st.app_title.replace(/AI\s*助手/i, '').trim() || 'Antigravity';
 
   const m = st.mihomo || {};
   const ext = st.external_proxy || null;
   const agy = st.antigravity || {};
   const homeDot = document.getElementById('homeDot');
-  const routeDot = document.getElementById('routeNavDot');
+  const homeStatusEl = document.getElementById('homeStatusText');
+  const isConnected = !!(m.running || ext);
+  const countryName = st.egress_country || null;
+  const liveLatency = (st.egress_latency_ms != null)
+    ? st.egress_latency_ms
+    : (m.running && m.active_delay_ms != null ? m.active_delay_ms : null);
 
-  if (m.running) {
-    homeDot.className = 'dot';
-    document.getElementById('homeStatusText').textContent = '网络畅通';
-    if (routeDot) routeDot.className = 'nav-status-dot';
-  } else if (ext) {
-    homeDot.className = 'dot';
-    document.getElementById('homeStatusText').textContent = '网络畅通';
-    if (routeDot) routeDot.className = 'nav-status-dot';
+  if (isConnected) {
+    homeDot.className = (liveLatency != null && liveLatency > 400) ? 'dot warn' : 'dot';
+    if (countryName && liveLatency != null) {
+      homeStatusEl.textContent = `${countryName} · ${liveLatency}ms`;
+    } else if (countryName) {
+      homeStatusEl.textContent = countryName;
+    } else if (liveLatency != null) {
+      homeStatusEl.textContent = `已连接 · ${liveLatency}ms`;
+    } else {
+      homeStatusEl.textContent = '检测线路中...';
+    }
   } else {
     homeDot.className = 'dot off';
-    document.getElementById('homeStatusText').textContent = '网络未连接';
-    if (routeDot) routeDot.className = 'nav-status-dot warn';
+    homeStatusEl.textContent = '网络未连接';
   }
 
   // Home launch button
@@ -2279,9 +2287,14 @@ function renderAll() {
       netMeta.textContent = `${st.auto_route_mode ? '自动优选' : '已固定线路'} · ${modeCn}`;
     } else if (ext) {
       netDot.className = 'dot';
-      netNode.textContent = '当前网络已畅通';
-      netDelay.textContent = '正常';
-      netDelay.className = 'delay-tag';
+      netNode.textContent = countryName ? `当前出口 · ${countryName}` : '当前网络已畅通';
+      if (liveLatency != null) {
+        netDelay.textContent = `${liveLatency} ms`;
+        netDelay.className = 'delay-tag' + (liveLatency > 380 ? ' mid' : '');
+      } else {
+        netDelay.textContent = '正常';
+        netDelay.className = 'delay-tag';
+      }
       netMeta.textContent = '已接入电脑当前网络，可直接使用';
     } else {
       netDot.className = 'dot off';
@@ -2376,7 +2389,7 @@ function renderAll() {
     if (el) el.classList.toggle('active', st.routing_mode === k);
   });
 
-  // Companion pills & monitor badge
+  // Workspace companion cards & nav badge
   const wins = st.windows || [];
   const activeAcct = st.active_account_id || 'shared_google';
   const gemWin = wins.find(w => w.kind === 'gemini' && w.account_id === activeAcct) || wins.find(w => w.kind === 'gemini' && w.visible);
@@ -2384,22 +2397,35 @@ function renderAll() {
   const trWin = wins.find(w => w.kind === 'translate' && w.account_id === activeAcct) || wins.find(w => w.kind === 'translate' && w.visible);
   const trLive = !!(trWin && trWin.visible);
   const nlmList = wins.filter(w => w.kind === 'notebooklm');
+  const runningCount = wins.filter(w => w.visible).length;
   const monEl = document.getElementById('monCount');
   if (monEl) {
     monEl.textContent = wins.length > 1 ? String(wins.length) : '';
     monEl.classList.toggle('hidden', wins.length <= 1);
   }
+  const wsStat = document.getElementById('wsHeaderStat');
+  if (wsStat) {
+    wsStat.textContent = runningCount > 0 ? `${runningCount} 个窗口运行中` : '常用 AI 工具与窗口';
+  }
+  const wsCnt = document.getElementById('wsActiveCount');
+  if (wsCnt) {
+    wsCnt.textContent = `共 ${wins.length} 项`;
+  }
 
-  document.getElementById('compGemini').classList.toggle('live', gemLive);
+  const gemBtn = document.getElementById('compGemini');
+  if (gemBtn) gemBtn.classList.toggle('live', gemLive);
+  const gemTag = document.getElementById('compGeminiTag');
+  if (gemTag) gemTag.textContent = gemLive ? '已贴靠' : '展开';
+
   const trBtn = document.getElementById('compTranslate');
   if (trBtn) trBtn.classList.toggle('live', trLive);
+  const trTag = document.getElementById('compTranslateTag');
+  if (trTag) trTag.textContent = trLive ? '已贴靠' : '展开';
 
-  document.getElementById('compNlm').classList.toggle('live', nlmList.length > 0);
+  const nlmBtn = document.getElementById('compNlm');
+  if (nlmBtn) nlmBtn.classList.toggle('live', nlmList.length > 0);
   const nTag = document.getElementById('compNlmTag');
-  if (nTag) {
-    nTag.textContent = nlmList.length > 0 ? String(nlmList.length) : '';
-    nTag.classList.toggle('has-num', nlmList.length > 0);
-  }
+  if (nTag) nTag.textContent = nlmList.length > 0 ? `已开 ${nlmList.length}` : '新开';
 
   // Quota / Membership alert (Home banner + global toast on non-Home views)
   const q = st.quota || {};
@@ -2458,22 +2484,21 @@ function renderAll() {
     const cliReady = !!(st.auth_status && st.auth_status.cli_installed && st.auth_status.signed_in);
     hpPill.textContent = cliReady ? '在线' : '就绪';
   }
-  const loginBanner = document.getElementById('loginHintBanner');
-  if (loginBanner) {
-    const signed = !!st.active_account_signed_in;
-    loginBanner.classList.toggle('show', !signed && !loginHintDismissed);
-  }
   renderRemoteAuth(st.remote_login);
 
   if (document.getElementById('view-monitor').classList.contains('active')) renderMonitor();
   if (document.getElementById('view-network').classList.contains('active')) renderNodes();
 }
 
-/* ===== Monitor Square Tiles ===== */
+/* ===== Workspace Active Window Tiles ===== */
 function renderMonitor() {
   const grid = document.getElementById('squareGrid');
   const wins = (st && st.windows) || [];
-  let html = wins.map(w => {
+  if (!wins.length) {
+    grid.innerHTML = `<div style="grid-column:1/-1;padding:18px;text-align:center;border:1px solid var(--border);border-radius:13px;color:var(--fg-3);font-size:0.8rem;">暂无运行中的窗口</div>`;
+    return;
+  }
+  grid.innerHTML = wins.map(w => {
     const icon = w.kind === 'antigravity' ? SVG_AG
       : w.kind === 'gemini' ? SVG_GEM
       : w.kind === 'translate' ? SVG_TR
@@ -2481,7 +2506,7 @@ function renderMonitor() {
       : SVG_BOOK;
     const tagPrefix = w.account_label ? `${w.account_label} · ` : '';
     const statusLabel = w.kind === 'antigravity'
-      ? (w.visible ? '运行中' : '未启动')
+      ? (w.visible ? '运行中' : '点击打开')
       : (w.kind === 'gemini' || w.kind === 'translate')
         ? (w.visible ? `${tagPrefix}已贴靠` : `${tagPrefix}待命`)
         : w.kind === 'account_login'
@@ -2507,13 +2532,6 @@ function renderMonitor() {
         </div>
       </div>`;
   }).join('');
-
-  html += `
-    <button class="win-add-tile" onclick="spawnNotebook()">
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-      <span>新开笔记本</span>
-    </button>`;
-  grid.innerHTML = html;
 }
 
 /* ===== Proxy Controls & Soft-Guard Route Selection ===== */
@@ -2828,11 +2846,6 @@ async function winAct(id, action) {
     setTimeout(pollStatus, 450);
   } catch (e) {}
 }
-function dismissLoginHint() {
-  loginHintDismissed = true;
-  const el = document.getElementById('loginHintBanner');
-  if (el) el.classList.remove('show');
-}
 async function dismissQuota() {
   try {
     await api('/api/agent/quota', 'POST', { limit_reached: false });
@@ -3131,102 +3144,120 @@ function stopFastProgressPoll() {
   renderProgress({ active: false });
 }
 
-/* ===== Shared Multi-Account Switcher ===== */
+/* ===== Shared Multi-Account Popover (Switch / Add / Sign Out) ===== */
 let acctMenuOpen = false;
+function setAcctMenuOpen(open) {
+  acctMenuOpen = !!open;
+  const menu = document.getElementById('acctMenu');
+  const btn = document.getElementById('acctPillBtn');
+  if (menu) menu.classList.toggle('open', acctMenuOpen);
+  if (btn) btn.classList.toggle('open', acctMenuOpen);
+}
 function toggleAcctMenu(e) {
   if (e) e.stopPropagation();
-  acctMenuOpen = !acctMenuOpen;
-  document.getElementById('acctMenu').classList.toggle('open', acctMenuOpen);
+  setAcctMenuOpen(!acctMenuOpen);
 }
 document.addEventListener('click', () => {
-  if (acctMenuOpen) {
-    acctMenuOpen = false;
-    const m = document.getElementById('acctMenu');
-    if (m) m.classList.remove('open');
-  }
+  if (acctMenuOpen) setAcctMenuOpen(false);
 });
 function renderAccountSwitcher() {
   if (!st) return;
   const accts = st.accounts || [];
-  const curId = st.active_account_id || (accts[0] && accts[0].id) || 'shared_google';
+  const curId = st.active_account_id || (accts[0] && accts[0].id) || 'default';
   const activeAcc = accts.find(a => a.id === curId) || accts[0] || null;
   const realEmail = activeAcc && activeAcc.email ? activeAcc.email : null;
-  const curLabel = realEmail || (st.active_account_signed_in ? (st.active_account_label || '已登录 Google') : '登录 Google');
   const signedIn = !!st.active_account_signed_in || !!realEmail;
+  const curLabel = signedIn
+    ? (realEmail || st.active_account_label || '已登录 Google')
+    : '登录 Google';
 
   const lb = document.getElementById('acctActiveLabel');
   if (lb) lb.textContent = curLabel;
-  const dot = document.getElementById('acctDot');
-  if (dot) dot.className = 'dot' + (signedIn ? '' : ' off');
   const pillBtn = document.getElementById('acctPillBtn');
-  if (pillBtn) pillBtn.title = signedIn ? `当前登录：${curLabel}` : '点击登录 Google 账号';
+  if (pillBtn) {
+    pillBtn.title = signedIn ? `当前账号：${curLabel}（点击切换、新增或退出）` : '点击登录或新增 Google 账号';
+  }
 
   const setLine = document.getElementById('setAcctLine');
   const setBtn = document.getElementById('btnSetAcctAction');
-  if (setLine) {
-    setLine.textContent = signedIn ? curLabel : '未登录';
-  }
-  if (setBtn) setBtn.textContent = signedIn ? '切换' : '登录';
+  const setLogoutBtn = document.getElementById('btnSetAcctLogout');
+  if (setLine) setLine.textContent = signedIn ? curLabel : '未登录';
+  if (setBtn) setBtn.textContent = signedIn ? '新增 / 切换' : '登录';
+  if (setLogoutBtn) setLogoutBtn.classList.toggle('hidden', !signedIn);
 
   const menu = document.getElementById('acctMenu');
   if (menu) {
-    let html = '';
-    if (!signedIn && accts.length <= 1) {
-      html = `
-        <button class="acct-item active" onclick="openAccountLogin()">
-          <span>登录 Google 账号</span>
-        </button>
-        <div class="acct-hint">登录一次，全部窗体通用</div>`;
-    } else {
-      html = accts.map(a => {
+    let html = `<div class="acct-head">Google 账号</div>`;
+    const namedAccts = accts.filter(a => a.email || a.display_name || a.signed_in);
+    if (namedAccts.length > 0 && signedIn) {
+      html += namedAccts.map(a => {
         const isCur = a.id === curId;
-        const canRemove = accts.length > 1;
+        const canRemove = namedAccts.length > 1;
         const disp = a.email || a.label || '已登录 Google';
         return `
           <div class="acct-item-row">
             <button class="acct-item${isCur ? ' active' : ''}" title="${esc(disp)}" onclick="selectAccount('${esc(a.id)}')">
-              <span>${esc(disp)}</span>
+              <span class="acct-item-l">${SVG_USER}<span>${esc(disp)}</span></span>
               ${isCur ? '<span class="acct-tag">当前</span>' : ''}
             </button>
-            ${canRemove ? `<button class="acct-del" title="移除此账号" onclick="event.stopPropagation(); removeAccount('${esc(a.id)}')">${SVG_X}</button>` : ''}
+            ${canRemove ? `<button class="acct-del" title="移除记录" onclick="event.stopPropagation(); removeAccount('${esc(a.id)}')">${SVG_X}</button>` : ''}
           </div>`;
       }).join('');
-      html += `<div class="acct-div"></div>
+      html += `
+        <div class="acct-div"></div>
         <button class="acct-item" onclick="addOrLoginAccount()">
-          <span>+ 登录或切换 Google 账号</span>
+          <span class="acct-item-l">${SVG_PLUS}<span>新增账号</span></span>
+        </button>
+        <button class="acct-item danger" onclick="logoutAccount()">
+          <span class="acct-item-l">${SVG_LOGOUT}<span>退出登录</span></span>
         </button>`;
+    } else {
+      html += `
+        <button class="acct-item active" onclick="openAccountLogin()">
+          <span class="acct-item-l">${SVG_USER}<span>登录 Google 账号</span></span>
+        </button>
+        <button class="acct-item" onclick="addOrLoginAccount()">
+          <span class="acct-item-l">${SVG_PLUS}<span>新增账号</span></span>
+        </button>
+        <div class="acct-hint">登录一次，全部窗体共用</div>`;
     }
     menu.innerHTML = html;
   }
 }
 async function selectAccount(id) {
-  acctMenuOpen = false;
-  document.getElementById('acctMenu').classList.remove('open');
+  setAcctMenuOpen(false);
   try {
     const j = await api('/api/accounts/select', 'POST', { id });
     st = j.data;
     renderAll();
     showFb(j.message || '账号已切换', maintOpen ? 'maintFb' : 'inlineFb');
-  } catch (e) { showFb(e.message); }
+  } catch (e) { showErrFb(e.message, maintOpen ? 'maintFb' : 'inlineFb'); }
 }
 async function openAccountLogin(id) {
-  acctMenuOpen = false;
-  document.getElementById('acctMenu').classList.remove('open');
+  setAcctMenuOpen(false);
   try {
     const j = await api('/api/accounts/open-login', 'POST', id ? { id } : {});
     showFb(j.message || '已打开 Google 登录窗口', maintOpen ? 'maintFb' : 'inlineFb');
     setTimeout(pollStatus, 260);
-  } catch (e) { showFb(e.message); }
+  } catch (e) { showErrFb(e.message, maintOpen ? 'maintFb' : 'inlineFb'); }
 }
 async function addOrLoginAccount() {
-  acctMenuOpen = false;
-  document.getElementById('acctMenu').classList.remove('open');
+  setAcctMenuOpen(false);
   try {
     const j = await api('/api/accounts/add-login', 'POST');
     st = j.data;
     renderAll();
     showFb(j.message || '已打开 Google 登录窗口', maintOpen ? 'maintFb' : 'inlineFb');
     setTimeout(pollStatus, 260);
+  } catch (e) { showErrFb(e.message, maintOpen ? 'maintFb' : 'inlineFb'); }
+}
+async function logoutAccount() {
+  setAcctMenuOpen(false);
+  try {
+    const j = await api('/api/accounts/logout', 'POST');
+    st = j.data;
+    renderAll();
+    showFb(j.message || '已退出当前 Google 账号', maintOpen ? 'maintFb' : 'inlineFb');
   } catch (e) { showErrFb(e.message, maintOpen ? 'maintFb' : 'inlineFb'); }
 }
 async function removeAccount(id) {

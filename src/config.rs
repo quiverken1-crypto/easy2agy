@@ -346,6 +346,30 @@ pub fn has_webview_session_cookies(install_dir: &Path, account_id: &str) -> bool
     false
 }
 
+/// Remove persisted WebView cookie files for the shared Google profile during account sign-out.
+pub fn clear_webview_session_cookies(install_dir: &Path) {
+    let subdir = unified_google_webview_subdir();
+    let base = install_dir.join("data").join("webview").join(subdir);
+    let files = [
+        base.join("EBWebView").join("Default").join("Network").join("Cookies"),
+        base.join("EBWebView").join("Default").join("Network").join("Cookies-journal"),
+        base.join("EBWebView").join("Default").join("Cookies"),
+        base.join("EBWebView").join("Default").join("Cookies-journal"),
+        base.join("Default").join("Network").join("Cookies"),
+        base.join("Default").join("Network").join("Cookies-journal"),
+    ];
+    for p in files {
+        let _ = std::fs::remove_file(&p);
+    }
+    let dirs_to_clear = [
+        base.join("WebsiteData"),
+        base.join("EBWebView").join("Default").join("Session Storage"),
+    ];
+    for d in dirs_to_clear {
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
 /// Behavior when exiting the app regarding saving currently open child/sidecar windows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -430,6 +454,8 @@ pub struct LocalState {
     pub accounts: Vec<AccountProfile>,
     #[serde(default = "default_active_account_id")]
     pub active_account_id: String,
+    #[serde(default)]
+    pub account_signed_out: bool,
     #[serde(default = "default_true")]
     pub auto_check_update_on_start: bool,
     #[serde(default)]
@@ -475,6 +501,7 @@ impl LocalState {
             saved_window_session: None,
             accounts: default_account_profiles(),
             active_account_id: default_active_account_id(),
+            account_signed_out: false,
             auto_check_update_on_start: true,
             custom_output_dir: None,
             custom_output_projects: None,
@@ -511,15 +538,24 @@ impl LocalState {
             }
         }
 
+        let has_any_named = self.accounts.iter().any(|acc| {
+            acc.email
+                .as_deref()
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false)
+                || acc
+                    .display_name
+                    .as_deref()
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false)
+                || (!acc.label.trim().is_empty() && !is_legacy_synthetic_label(&acc.label))
+        });
         let primary_id = self
             .accounts
             .first()
             .map(|a| a.id.clone())
             .unwrap_or_else(|| "default".to_string());
         self.accounts.retain(|acc| {
-            if acc.id == primary_id {
-                return true;
-            }
             let has_identity = acc
                 .email
                 .as_deref()
@@ -531,7 +567,11 @@ impl LocalState {
                     .map(|s| !s.trim().is_empty())
                     .unwrap_or(false)
                 || (!acc.label.trim().is_empty() && !is_legacy_synthetic_label(&acc.label));
-            has_identity
+            if has_any_named {
+                has_identity
+            } else {
+                acc.id == primary_id || has_identity
+            }
         });
 
         if self.accounts.is_empty() {

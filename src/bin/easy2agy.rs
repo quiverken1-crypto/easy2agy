@@ -21,7 +21,7 @@ use easy2agy::auth::{
     query_internal_agy_plan, AuthStatusInfo, RemoteAuthManager, RemoteLoginState,
 };
 use easy2agy::config::{
-    has_webview_session_cookies, normalize_github_repo, redact_url,
+    clear_webview_session_cookies, has_webview_session_cookies, normalize_github_repo, redact_url,
     unified_google_webview_subdir, AccountProfile, ExitSaveMode, InstallPointer, LocalState,
     PresetConfig, RemoteConfigUpdate, RoutingMode, SavedSessionState, SavedWindowEntry,
 };
@@ -167,6 +167,7 @@ enum AppEvent {
         account_label: String,
         add_session: bool,
     },
+    LogoutAccount,
     RefreshAccountDetect,
     GoogleAccountDetected {
         account_id: String,
@@ -229,6 +230,146 @@ impl ProxyTarget {
     }
 }
 
+#[derive(Debug, Clone, Default, Serialize)]
+struct EgressGeoStatus {
+    country_code: Option<String>,
+    country_name: Option<String>,
+    latency_ms: Option<u32>,
+}
+
+fn map_iso_country_to_cn(code: &str) -> String {
+    match code.trim().to_ascii_uppercase().as_str() {
+        "JP" => "日本",
+        "US" => "美国",
+        "SG" => "新加坡",
+        "TW" => "台湾",
+        "HK" => "香港",
+        "MO" => "澳门",
+        "KR" => "韩国",
+        "GB" | "UK" => "英国",
+        "DE" => "德国",
+        "FR" => "法国",
+        "NL" => "荷兰",
+        "CA" => "加拿大",
+        "AU" => "澳大利亚",
+        "NZ" => "新西兰",
+        "CN" => "中国",
+        "IN" => "印度",
+        "MY" => "马来西亚",
+        "TH" => "泰国",
+        "VN" => "越南",
+        "PH" => "菲律宾",
+        "ID" => "印度尼西亚",
+        "CH" => "瑞士",
+        "SE" => "瑞典",
+        "NO" => "挪威",
+        "FI" => "芬兰",
+        "DK" => "丹麦",
+        "IT" => "意大利",
+        "ES" => "西班牙",
+        "PT" => "葡萄牙",
+        "IE" => "爱尔兰",
+        "BE" => "比利时",
+        "AT" => "奥地利",
+        "PL" => "波兰",
+        "CZ" => "捷克",
+        "TR" => "土耳其",
+        "AE" => "阿联酋",
+        "IL" => "以色列",
+        "BR" => "巴西",
+        "AR" => "阿根廷",
+        "MX" => "墨西哥",
+        "RU" => "俄罗斯",
+        "ZA" => "南非",
+        other => return other.to_string(),
+    }
+    .to_string()
+}
+
+fn parse_cloudflare_trace_country(body: &str) -> Option<String> {
+    for line in body.lines() {
+        if let Some(val) = line.trim().strip_prefix("loc=") {
+            let code = val.trim().to_ascii_uppercase();
+            if code.len() == 2 && code.chars().all(|c| c.is_ascii_alphabetic()) {
+                return Some(code);
+            }
+        }
+    }
+    None
+}
+
+fn parse_country_is_json(body: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(body).ok()?;
+    let code = v.get("country")?.as_str()?.trim().to_ascii_uppercase();
+    if code.len() == 2 && code.chars().all(|c| c.is_ascii_alphabetic()) {
+        Some(code)
+    } else {
+        None
+    }
+}
+
+async fn probe_egress_geo_latency(proxy_port: Option<u16>) -> Option<EgressGeoStatus> {
+    let mut builder = reqwest::Client::builder()
+        .user_agent(format!("Easy2AGY/{}", APP_VERSION))
+        .timeout(Duration::from_secs(4));
+    if let Some(p) = proxy_port {
+        if let Ok(pr) = reqwest::Proxy::all(format!("http://127.0.0.1:{}", p)) {
+            builder = builder.proxy(pr);
+        }
+    }
+    let client = builder.build().ok()?;
+
+    // Run Clash-standard lightweight HTTP 204 latency ping & egress-IP country lookup in parallel!
+    let ping_fut = async {
+        let t = Instant::now();
+        match client
+            .get("http://www.gstatic.com/generate_204")
+            .timeout(Duration::from_secs(3))
+            .send()
+            .await
+        {
+            Ok(r) if r.status().as_u16() == 204 || r.status().is_success() => {
+                Some(t.elapsed().as_millis().clamp(1, 9999) as u32)
+            }
+            _ => None,
+        }
+    };
+
+    let geo_fut = async {
+        let t0 = Instant::now();
+        if let Ok(resp) = client.get("https://www.cloudflare.com/cdn-cgi/trace").send().await {
+            let ms = t0.elapsed().as_millis().clamp(1, 9999) as u32;
+            if resp.status().is_success() {
+                if let Ok(txt) = resp.text().await {
+                    if let Some(code) = parse_cloudflare_trace_country(&txt) {
+                        return Some((code, ms));
+                    }
+                }
+            }
+        }
+        let t1 = Instant::now();
+        if let Ok(resp) = client.get("https://api.country.is/").send().await {
+            let ms = t1.elapsed().as_millis().clamp(1, 9999) as u32;
+            if resp.status().is_success() {
+                if let Ok(txt) = resp.text().await {
+                    if let Some(code) = parse_country_is_json(&txt) {
+                        return Some((code, ms));
+                    }
+                }
+            }
+        }
+        None
+    };
+
+    let (ping_ms, geo_res) = tokio::join!(ping_fut, geo_fut);
+    let (code, geo_ms) = geo_res?;
+    Some(EgressGeoStatus {
+        country_name: Some(map_iso_country_to_cn(&code)),
+        country_code: Some(code),
+        latency_ms: Some(ping_ms.unwrap_or(geo_ms)),
+    })
+}
+
 #[derive(Clone)]
 struct DailyController {
     token: String,
@@ -249,6 +390,9 @@ struct DailyController {
     cached_local_agy: Arc<RwLock<Option<(Instant, AntigravityLocalInfo)>>>,
     cached_auth_status: Arc<RwLock<Option<(Instant, AuthStatusInfo)>>>,
     cached_autostart: Arc<AtomicBool>,
+    egress_geo: Arc<RwLock<EgressGeoStatus>>,
+    egress_last_checked: Arc<RwLock<Option<Instant>>>,
+    egress_probe_inflight: Arc<AtomicBool>,
     logger: StructuredLogger,
     windows_snapshot: Arc<RwLock<Vec<ManagedWindowInfo>>>,
     event_cb: Arc<dyn Fn(AppEvent) + Send + Sync>,
@@ -347,10 +491,54 @@ impl DailyController {
             cached_local_agy: Arc::new(RwLock::new(None)),
             cached_auth_status: Arc::new(RwLock::new(None)),
             cached_autostart: Arc::new(AtomicBool::new(initial_autostart)),
+            egress_geo: Arc::new(RwLock::new(EgressGeoStatus::default())),
+            egress_last_checked: Arc::new(RwLock::new(None)),
+            egress_probe_inflight: Arc::new(AtomicBool::new(false)),
             logger,
             windows_snapshot: Arc::new(RwLock::new(Vec::new())),
             event_cb,
         }
+    }
+
+    async fn clear_egress_geo(&self) {
+        *self.egress_geo.write().await = EgressGeoStatus::default();
+        *self.egress_last_checked.write().await = None;
+    }
+
+    fn spawn_egress_geo_refresh(&self, force: bool) {
+        let ctrl = self.clone();
+        tokio::spawn(async move {
+            if !force {
+                let fresh = ctrl
+                    .egress_last_checked
+                    .read()
+                    .await
+                    .map(|t| t.elapsed() < Duration::from_secs(90))
+                    .unwrap_or(false);
+                if fresh && ctrl.egress_geo.read().await.country_code.is_some() {
+                    return;
+                }
+            }
+            if ctrl
+                .egress_probe_inflight
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_err()
+            {
+                return;
+            }
+            let proxy_port = ctrl.active_proxy_port().await;
+            let has_proxy = proxy_port.is_some() || ctrl.should_yield_to_external_proxy().await.is_some();
+            if has_proxy {
+                if let Some(geo) = probe_egress_geo_latency(proxy_port).await {
+                    *ctrl.egress_geo.write().await = geo;
+                    *ctrl.egress_last_checked.write().await = Some(Instant::now());
+                }
+            } else {
+                *ctrl.egress_geo.write().await = EgressGeoStatus::default();
+                *ctrl.egress_last_checked.write().await = None;
+            }
+            ctrl.egress_probe_inflight.store(false, Ordering::SeqCst);
+        });
     }
 
     async fn active_proxy_port(&self) -> Option<u16> {
@@ -599,6 +787,7 @@ impl DailyController {
                     ext.app_name, ext.server
                 ),
             );
+            self.spawn_egress_geo_refresh(true);
             let ext_port = ext.port;
             let _ = self.apply_remote_config_if_configured(ext_port).await;
             if let Ok(rel) = fetch_latest_official_release(ext_port).await {
@@ -637,6 +826,7 @@ impl DailyController {
                     self.logger
                         .ok("PROXY", format!("本地加速引擎已极速启动（端口 {}）", port));
                     self.spawn_background_delay_warmup();
+                    self.spawn_egress_geo_refresh(true);
                 }
                 Err(e) => self.logger.warn("PROXY", format!("启动加速引擎失败：{}", e)),
             }
@@ -692,6 +882,7 @@ impl DailyController {
                     self.logger
                         .ok("PROXY", format!("本地加速引擎已托管（端口 {}）", port));
                     self.spawn_background_delay_warmup();
+                    self.spawn_egress_geo_refresh(true);
                 }
                 Err(e) => self.logger.warn("PROXY", format!("等待订阅配置或引擎启动：{}", e)),
             }
@@ -895,8 +1086,9 @@ impl DailyController {
             .iter()
             .enumerate()
             .map(|(idx, acc)| {
-                let has_cookies = has_webview_session_cookies(&self.install_dir, &acc.id);
-                let signed_in = acc.email.is_some() || has_cookies;
+                let has_cookies =
+                    !state.account_signed_out && has_webview_session_cookies(&self.install_dir, &acc.id);
+                let signed_in = !state.account_signed_out && (acc.email.is_some() || has_cookies);
                 AccountView {
                     id: acc.id.clone(),
                     email: acc.email.clone(),
@@ -994,6 +1186,11 @@ impl DailyController {
         } else {
             None
         };
+        let egress_geo = if mihomo_status.running || external_proxy.is_some() {
+            self.egress_geo.read().await.clone()
+        } else {
+            EgressGeoStatus::default()
+        };
 
         DailyStatus {
             app_version: APP_VERSION.to_string(),
@@ -1015,6 +1212,9 @@ impl DailyController {
             auto_route_mode: state.auto_route_mode,
             yield_to_external_proxy: state.yield_to_external_proxy,
             external_proxy,
+            egress_country: egress_geo.country_name,
+            egress_country_code: egress_geo.country_code,
+            egress_latency_ms: egress_geo.latency_ms,
             auto_start_on_login: self.cached_autostart.load(Ordering::Relaxed),
             floating_helper_enabled: state.floating_helper_enabled,
             auto_check_update_on_start: state.auto_check_update_on_start,
@@ -1125,6 +1325,9 @@ struct DailyStatus {
     auto_route_mode: bool,
     yield_to_external_proxy: bool,
     external_proxy: Option<ExternalProxyInfo>,
+    egress_country: Option<String>,
+    egress_country_code: Option<String>,
+    egress_latency_ms: Option<u32>,
     auto_start_on_login: bool,
     floating_helper_enabled: bool,
     auto_check_update_on_start: bool,
@@ -1216,6 +1419,7 @@ async fn handle_proxy_start(
         Ok(target) => {
             let p = target.port().unwrap_or(17890);
             c.logger.ok("PROXY", format!("内置加速引擎已手动接管（端口 {}）", p));
+            c.spawn_egress_geo_refresh(true);
             Ok(ok_json(c.snapshot().await, Some("已切换为内置线路".into())))
         }
         Err(e) => {
@@ -1233,7 +1437,30 @@ async fn handle_proxy_stop(
     check_auth(&headers, &c.token)?;
     c.manual_builtin_override.store(false, Ordering::Relaxed);
     c.cleanup_before_exit().await;
+    c.clear_egress_geo().await;
+    if c.should_yield_to_external_proxy().await.is_some() {
+        c.spawn_egress_geo_refresh(true);
+    }
     Ok(ok_json(c.snapshot().await, Some("已关闭加速并恢复正常网络".into())))
+}
+
+async fn handle_probe_egress(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+) -> Result<Json<ApiResp<EgressGeoStatus>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    let proxy_port = c.active_proxy_port().await;
+    let has_proxy = proxy_port.is_some() || c.should_yield_to_external_proxy().await.is_some();
+    if !has_proxy {
+        c.clear_egress_geo().await;
+        return Ok(ok_json(EgressGeoStatus::default(), None));
+    }
+    if let Some(geo) = probe_egress_geo_latency(proxy_port).await {
+        *c.egress_geo.write().await = geo.clone();
+        *c.egress_last_checked.write().await = Some(Instant::now());
+        return Ok(ok_json(geo, None));
+    }
+    Ok(ok_json(c.egress_geo.read().await.clone(), None))
 }
 
 async fn handle_switch_fast(
@@ -1255,6 +1482,7 @@ async fn handle_switch_fast(
     match res {
         Ok((n, ms)) => {
             c.record_switched_fast_node(&n).await;
+            c.spawn_egress_geo_refresh(true);
             c.logger.ok("PROXY", format!("已切换至高速合规节点：{} ({}ms)", n, ms));
             Ok(ok_json(c.snapshot().await, Some(format!("已切至高速线路：{} ({}ms)", n, ms))))
         }
@@ -1373,6 +1601,7 @@ async fn handle_select_node(
             } else {
                 c.logger.info("PROXY", format!("已手动固定线路 -> {}", req.node));
             }
+            c.spawn_egress_geo_refresh(true);
             Ok(ok_json(
                 c.snapshot().await,
                 Some(if is_auto { "已恢复自动优选".into() } else { format!("已固定线路：{}", req.node) }),
@@ -1834,6 +2063,7 @@ async fn handle_account_select(
             return Ok(err_json("未找到该账号"));
         };
         st.active_account_id = acc.id.clone();
+        st.account_signed_out = false;
         let _ = st.save();
         let has_cookies = has_webview_session_cookies(&c.install_dir, &acc.id);
         acc.display_label(acc.email.is_some() || has_cookies)
@@ -1852,9 +2082,12 @@ async fn handle_account_add_login(
         let mut st = c.local_state.write().await;
         st.sanitize_accounts(Some(&c.install_dir));
         let cur = st.active_account();
-        let cur_signed = cur.email.is_some() || has_webview_session_cookies(&c.install_dir, &cur.id);
+        let cur_signed = !st.account_signed_out
+            && (cur.email.is_some() || has_webview_session_cookies(&c.install_dir, &cur.id));
         if !cur_signed {
             // Current slot isn't logged in yet — just sign in directly to it!
+            st.account_signed_out = false;
+            let _ = st.save();
             (cur.id.clone(), cur.display_label(false), false)
         } else {
             // Create a fresh persistent Google session slot; auto-pruned if closed without signing in.
@@ -1867,6 +2100,7 @@ async fn handle_account_add_login(
                 note: None,
             });
             st.active_account_id = new_id.clone();
+            st.account_signed_out = false;
             let _ = st.save();
             (new_id, "登录其他账号".to_string(), true)
         }
@@ -1931,6 +2165,38 @@ async fn handle_account_remove(
     ))
 }
 
+async fn handle_account_logout(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+) -> Result<Json<ApiResp<DailyStatus>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    let prev_label = {
+        let mut st = c.local_state.write().await;
+        let active = st.active_account();
+        let label = active.display_label(true);
+        if let Some(acc) = st.accounts.iter_mut().find(|a| a.id == active.id) {
+            acc.email = None;
+            acc.display_name = None;
+            acc.label.clear();
+        }
+        st.account_signed_out = true;
+        st.sanitize_accounts(Some(&c.install_dir));
+        let _ = st.save();
+        label
+    };
+    c.logger.ok("ACCOUNT", format!("已退出当前 Google 账号：{}", prev_label));
+    c.emit(AppEvent::LogoutAccount);
+    let dir = c.install_dir.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(260)).await;
+        clear_webview_session_cookies(&dir);
+    });
+    Ok(ok_json(
+        c.snapshot().await,
+        Some("已退出当前 Google 账号".into()),
+    ))
+}
+
 #[derive(Deserialize)]
 struct AccountLoginReq {
     id: Option<String>,
@@ -1945,7 +2211,7 @@ async fn handle_account_open_login(
     let _ = c.ensure_proxy_running().await;
     let target_id = body.and_then(|b| b.0.id);
     let (acc_id, acc_label, add_session) = {
-        let st = c.local_state.read().await;
+        let mut st = c.local_state.write().await;
         let acc = if let Some(id) = target_id {
             st.accounts
                 .iter()
@@ -1955,7 +2221,10 @@ async fn handle_account_open_login(
         } else {
             st.active_account()
         };
-        let signed = acc.email.is_some() || has_webview_session_cookies(&c.install_dir, &acc.id);
+        let signed = !st.account_signed_out
+            && (acc.email.is_some() || has_webview_session_cookies(&c.install_dir, &acc.id));
+        st.account_signed_out = false;
+        let _ = st.save();
         (acc.id.clone(), acc.display_label(signed), signed)
     };
     c.logger.info("ACCOUNT", format!("打开 Google 登录窗口（{}）", acc_label));
@@ -2677,6 +2946,31 @@ async fn execute_engineering_op(
         "account.switch" => {
             let (tag, note) = execute_legacy_action(c, "account_switch", params).await;
             (tag, note, Some(serde_json::json!({"ok": true})))
+        }
+        "account.logout" => {
+            {
+                let mut st = c.local_state.write().await;
+                let active_id = st.active_account_id.clone();
+                if let Some(acc) = st.accounts.iter_mut().find(|a| a.id == active_id) {
+                    acc.email = None;
+                    acc.display_name = None;
+                    acc.label.clear();
+                }
+                st.account_signed_out = true;
+                st.sanitize_accounts(Some(&c.install_dir));
+                let _ = st.save();
+            }
+            c.emit(AppEvent::LogoutAccount);
+            let dir = c.install_dir.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(260)).await;
+                clear_webview_session_cookies(&dir);
+            });
+            (
+                "account.logout".into(),
+                Some("已为您退出当前 Google 账号。".into()),
+                Some(serde_json::json!({"ok": true})),
+            )
         }
         "folder.open" => {
             let (tag, note) = execute_legacy_action(c, "open_folder", params).await;
@@ -3707,10 +4001,10 @@ fn match_local_control_actions(raw: &str) -> (Vec<serde_json::Value>, Vec<String
     } else if raw.contains("关闭设置") || raw.contains("退出设置") {
         ui_tool = Some("close_settings");
         notes.push("已关闭设置页面".into());
-    } else if raw.contains("监视窗") || raw.contains("监视") || raw.contains("打开了哪些窗") || raw.contains("多开管理") {
+    } else if raw.contains("工作台") || raw.contains("监视窗") || raw.contains("监视") || raw.contains("打开了哪些窗") || raw.contains("多开管理") {
         ui_nav = Some("monitor");
         ui_spot = Some("nav-monitor");
-        notes.push("已切换到「监视窗」".into());
+        notes.push("已切换到「工作台」".into());
     } else if raw.contains("打开线路") || raw.contains("查看线路") || raw.contains("线路页") || raw == "线路" {
         ui_nav = Some("network");
         notes.push("已切换到「线路」页面".into());
@@ -3838,7 +4132,9 @@ fn match_local_control_actions(raw: &str) -> (Vec<serde_json::Value>, Vec<String
     }
 
     // 8. Accounts
-    if raw.contains("切换账号") || raw.contains("换号") || raw.contains("换个号") {
+    if raw.contains("退出账号") || raw.contains("退出登录") || raw.contains("注销账号") {
+        actions.push(serde_json::json!({ "op": "account.logout", "params": {} }));
+    } else if raw.contains("切换账号") || raw.contains("换号") || raw.contains("换个号") {
         actions.push(serde_json::json!({ "type": "account_switch" }));
     } else if raw.contains("登录账号") || raw.contains("登录google") || low.contains("登录 google") {
         actions.push(serde_json::json!({ "type": "account_login" }));
@@ -4157,7 +4453,7 @@ fn humanize_action_trace(executed: &[String]) -> String {
                     "theme:light" => push_unique("浅色主题"),
                     "theme:dark" => push_unique("深色主题"),
                     "navigate:home" => push_unique("返回首页"),
-                    "navigate:monitor" => push_unique("打开监视窗"),
+                    "navigate:monitor" => push_unique("打开工作台"),
                     "navigate:network" => push_unique("打开线路"),
                     "tool:study_notebook" => push_unique("建学习笔记本"),
                     "tool:workspace_upload" => push_unique("上传文件"),
@@ -6065,6 +6361,26 @@ fn configure_local_webview_permissions(webview: &WebView, port: u16) {
 
 #[cfg(not(target_os = "windows"))]
 fn configure_local_webview_permissions(_webview: &WebView, _port: u16) {}
+
+#[cfg(target_os = "windows")]
+fn clear_webview_cookies_live(webview: &WebView) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_2;
+    use windows_core::Interface;
+    use wry::WebViewExtWindows;
+
+    unsafe {
+        if let Ok(core) = webview.controller().CoreWebView2() {
+            if let Ok(core2) = core.cast::<ICoreWebView2_2>() {
+                if let Ok(mgr) = core2.CookieManager() {
+                    let _ = mgr.DeleteAllCookies();
+                }
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn clear_webview_cookies_live(_webview: &WebView) {}
 
 fn parse_resize_direction(s: &str) -> Option<ResizeDirection> {
     match s {
@@ -8003,6 +8319,24 @@ fn main() {
                 }
             }
 
+            Event::UserEvent(AppEvent::LogoutAccount) => {
+                // Wipe live WebView2 cookie jar before tearing down shared Google child windows
+                if let Some(first_child) = children.values().next() {
+                    clear_webview_cookies_live(&first_child.webview);
+                }
+                children.clear();
+                gemini_wins.clear();
+                translate_wins.clear();
+                tray_hidden_sidecar = None;
+                feedback_mail_win = None;
+                google_contexts.clear();
+                clear_webview_session_cookies(&ctrl_loop.install_dir);
+                sync_windows_snapshot(&rt, &ctrl_loop, &children);
+                if let Some(ref wv) = webview_opt {
+                    let _ = wv.evaluate_script("window.pollStatus && window.pollStatus();");
+                }
+            }
+
             Event::UserEvent(AppEvent::RefreshAccountDetect) => {
                 for w in children.values() {
                     let _ = w
@@ -8019,6 +8353,10 @@ fn main() {
                 let changed_win_tag = rt.block_on(async {
                     let mut st = ctrl_loop.local_state.write().await;
                     let mut changed = false;
+                    if st.account_signed_out {
+                        st.account_signed_out = false;
+                        changed = true;
+                    }
                     // If another existing slot already holds this exact email, switch to it cleanly
                     if let Some(existing_id) = st
                         .accounts
@@ -8359,8 +8697,10 @@ async fn start_daily_server(c: Arc<DailyController>) -> Result<u16> {
         .route("/api/accounts/select", post(handle_account_select))
         .route("/api/accounts/add-login", post(handle_account_add_login))
         .route("/api/accounts/remove", post(handle_account_remove))
+        .route("/api/accounts/logout", post(handle_account_logout))
         .route("/api/accounts/open-login", post(handle_account_open_login))
         .route("/api/accounts/refresh", post(handle_accounts_refresh))
+        .route("/api/network/probe-egress", post(handle_probe_egress))
         .route("/api/agy/prepare-cli", post(handle_agy_cli_prepare))
         .route("/api/proxy/start", post(handle_proxy_start))
         .route("/api/proxy/stop", post(handle_proxy_stop))
@@ -8509,8 +8849,14 @@ async fn start_daily_server(c: Arc<DailyController>) -> Result<u16> {
             };
             let Some(p) = proxy_port else {
                 consecutive_fail = 0;
+                if yield_ext && detect_active_external_proxy().is_some() {
+                    wd.spawn_egress_geo_refresh(false);
+                } else {
+                    wd.clear_egress_geo().await;
+                }
                 continue;
             };
+            wd.spawn_egress_geo_refresh(false);
 
             // If user opened their own Clash client while Easy2AGY's built-in Mihomo was running,
             // yield immediately so we NEVER fight over Windows/macOS system proxy!
@@ -8606,6 +8952,8 @@ fn run_headless_smoke(exe: PathBuf) -> Result<()> {
         *ctrl.server_port.write().await = port;
         let app = Router::new()
             .route("/api/status", get(handle_status))
+            .route("/api/accounts/logout", post(handle_account_logout))
+            .route("/api/network/probe-egress", post(handle_probe_egress))
             .route("/api/logs", get(handle_logs_get))
             .route("/api/agent/windows", get(handle_agent_windows))
             .route("/api/agent/ui/control", post(handle_agent_ui_control))
@@ -8838,6 +9186,19 @@ fn run_headless_smoke(exe: PathBuf) -> Result<()> {
             bail!("exit_save_mode setting failed: {}", set_exit_res);
         }
 
+        let logout_res: serde_json::Value = client
+            .post(format!("http://127.0.0.1:{}/api/accounts/logout", port))
+            .header("X-Easy2AGY-Token", &ctrl.token)
+            .send()
+            .await?
+            .json()
+            .await?;
+        if logout_res["ok"].as_bool() != Some(true)
+            || logout_res["data"]["active_account_signed_in"].as_bool() != Some(false)
+        {
+            bail!("Account logout endpoint failed: {}", logout_res);
+        }
+
         let emitted_count = captured_events.lock().map(|g| g.len()).unwrap_or(0);
         if emitted_count < 8 {
             bail!("Expected >=8 emitted AppEvents from floating helper controls, got {}", emitted_count);
@@ -8947,5 +9308,18 @@ mod tests {
         assert!(!ProxyTarget::ExternalPort(7897).is_builtin());
         assert_eq!(ProxyTarget::ExternalTun.port(), None);
         assert!(!ProxyTarget::ExternalTun.is_builtin());
+    }
+
+    #[test]
+    fn egress_geo_parsers_and_country_mapping_work() {
+        let trace = "fl=21f123\nh=www.cloudflare.com\nip=1.2.3.4\nloc=JP\ntls=TLSv1.3\n";
+        assert_eq!(parse_cloudflare_trace_country(trace).as_deref(), Some("JP"));
+        assert_eq!(parse_country_is_json(r#"{"ip":"1.2.3.4","country":"us"}"#).as_deref(), Some("US"));
+        assert_eq!(parse_cloudflare_trace_country("loc=INVALID"), None);
+        assert_eq!(map_iso_country_to_cn("JP"), "日本");
+        assert_eq!(map_iso_country_to_cn("us"), "美国");
+        assert_eq!(map_iso_country_to_cn("SG"), "新加坡");
+        assert_eq!(map_iso_country_to_cn("TW"), "台湾");
+        assert_eq!(map_iso_country_to_cn("GB"), "英国");
     }
 }

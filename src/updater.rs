@@ -17,11 +17,11 @@ const GITHUB_MIRRORS: &[&str] = &[
     "https://gh-proxy.com/",
 ];
 
-pub const CURRENT_CHANGELOG_TITLE: &str = "更均衡、跟随系统的新外观";
+pub const CURRENT_CHANGELOG_TITLE: &str = "无框画卷界面、IP 国家延迟与全新工作台";
 pub const CURRENT_CHANGELOG_ITEMS: &[&str] = &[
-    "主题默认跟随系统深浅模式并实时同步，也可在左下角或设置中随时手动切换",
-    "精简左侧边栏冗余状态胶囊，首页三键等宽居中对齐，画面比例更舒展平衡",
-    "重复打开直接唤出主窗口，无多余弹窗打扰，默认窗口更轻巧顺手",
+    "全新无边框极光画卷布局搭配 Playfair Display 斜体艺术字，去除冗余侧栏与装饰，视觉对称纯净",
+    "左下角实时根据出口 IP 识别当前国家与延迟，点击账号即可快速切换、新增或退出登录",
+    "原监视窗升级为「工作台」，将 Gemini、翻译、NotebookLM 启动入口与运行窗口管理合二为一",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
