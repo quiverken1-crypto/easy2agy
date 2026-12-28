@@ -91,52 +91,52 @@ pub fn compute_adaptive_window_geometry(area: MonitorWorkArea) -> AdaptiveWindow
     // or too boxy on 4:3 displays.
     let target_ar = (mon_ar * 0.88).clamp(1.42, 1.58);
 
-    // Adaptive viewport fill ratio: balanced across 720p, 1080p, 2.8K@200%, 2K, 4K, and ultrawide
-    // so the main window feels roomy yet leaves breathing space on the desktop (and room to dock sidecars).
+    // Adaptive viewport fill ratio (~20% sleeker footprint): crisp & centered across 720p,
+    // 1080p, 2.8K@200%, 2K, 4K, and ultrawide so main window + right sidecar dock side-by-side comfortably.
     let height_fill = if work_h <= 760.0 {
-        0.84
+        0.70
     } else if work_h <= 960.0 {
-        0.79
+        0.64
     } else if work_h <= 1160.0 {
-        0.76
+        0.61
     } else if work_h <= 1500.0 {
-        0.69
-    } else {
-        0.60
-    };
-    let width_fill = if work_w <= 1366.0 {
-        0.78
-    } else if work_w <= 1600.0 {
-        0.72
-    } else if work_w <= 2000.0 {
-        0.66
-    } else if work_w <= 2800.0 {
-        0.58
+        0.55
     } else {
         0.48
+    };
+    let width_fill = if work_w <= 1366.0 {
+        0.64
+    } else if work_w <= 1600.0 {
+        0.58
+    } else if work_w <= 2000.0 {
+        0.53
+    } else if work_w <= 2800.0 {
+        0.46
+    } else {
+        0.38
     };
 
     let margin_w = if work_w <= 1100.0 { 24.0 } else { 48.0 };
     let margin_h = if work_h <= 720.0 { 20.0 } else { 44.0 };
-    let max_w = (work_w - margin_w).max(640.0);
-    let max_h = (work_h - margin_h).max(460.0);
+    let max_w = (work_w - margin_w).max(620.0);
+    let max_h = (work_h - margin_h).max(450.0);
 
-    let mut logical_h = (work_h * height_fill).clamp(540.0, 1120.0).min(max_h);
+    let mut logical_h = (work_h * height_fill).clamp(470.0, 900.0).min(max_h);
     let mut logical_w = (logical_h * target_ar)
         .min(work_w * width_fill)
-        .clamp(820.0, 1740.0)
+        .clamp(720.0, 1400.0)
         .min(max_w);
 
     // Re-harmonize height if width cap pulled the aspect ratio too tall
     if logical_w / logical_h < 1.34 {
-        logical_h = (logical_w / 1.42).clamp(480.0, max_h);
+        logical_h = (logical_w / 1.42).clamp(450.0, max_h);
     }
 
     logical_w = logical_w.round();
     logical_h = logical_h.round();
 
-    let min_w = (work_w * 0.56).clamp(660.0, 760.0).min(logical_w).round();
-    let min_h = (work_h * 0.60).clamp(480.0, 560.0).min(logical_h).round();
+    let min_w = (work_w * 0.48).clamp(620.0, 720.0).min(logical_w).round();
+    let min_h = (work_h * 0.50).clamp(450.0, 520.0).min(logical_h).round();
 
     let phys_w = (logical_w * sf).round() as i32;
     let phys_h = (logical_h * sf).round() as i32;
@@ -797,6 +797,55 @@ mod platform_impl {
             if !self.handle.is_null() {
                 unsafe { windows_sys::Win32::Foundation::CloseHandle(self.handle) };
             }
+        }
+    }
+
+    pub fn allow_foreground_wakeup(pid: Option<u32>) {
+        extern "system" {
+            fn AllowSetForegroundWindow(dw_process_id: u32) -> i32;
+        }
+        unsafe {
+            let _ = AllowSetForegroundWindow(pid.unwrap_or(0xFFFF_FFFF));
+        }
+    }
+
+    pub fn force_bring_window_to_front(hwnd: isize) {
+        use windows_sys::Win32::Foundation::HWND;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            BringWindowToTop, IsIconic, SetForegroundWindow, SetWindowPos, ShowWindow,
+            HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_RESTORE,
+            SW_SHOW,
+        };
+        if hwnd == 0 {
+            return;
+        }
+        let h = hwnd as HWND;
+        unsafe {
+            if IsIconic(h) != 0 {
+                ShowWindow(h, SW_RESTORE);
+            } else {
+                ShowWindow(h, SW_SHOW);
+            }
+            SetWindowPos(
+                h,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+            );
+            SetWindowPos(
+                h,
+                HWND_NOTOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+            );
+            BringWindowToTop(h);
+            SetForegroundWindow(h);
         }
     }
 
@@ -1711,6 +1760,10 @@ mod platform_impl {
         }
     }
 
+    pub fn allow_foreground_wakeup(_pid: Option<u32>) {}
+
+    pub fn force_bring_window_to_front(_hwnd: isize) {}
+
     pub fn show_info_messagebox(title: &str, text: &str) {
         let script = format!(
             "display dialog \"{}\" with title \"{}\" buttons {{\"好的\"}} default button 1",
@@ -2109,8 +2162,18 @@ mod tests {
             assert!(ar >= 1.30 && ar <= 1.62, "aspect ratio {} out of balanced range", ar);
             specs.push(s);
         }
-        // 2880x1800 @ 200% should be roomy and proportional (~980-1040 logical wide)
-        assert!(specs[4].logical_w >= 960.0, "2880x1800@200% width too small: {}", specs[4].logical_w);
+        // 2880x1800 @ 200% should be sleek (~780-880 logical wide) so main + sidecar fit side-by-side
+        assert!(
+            specs[4].logical_w >= 760.0 && specs[4].logical_w <= 900.0,
+            "2880x1800@200% width out of compact range: {}",
+            specs[4].logical_w
+        );
+        // 1920x1080 @ 100% (~960-1040 wide) leaves plenty of room for sidecar without overlap
+        assert!(
+            specs[2].logical_w >= 940.0 && specs[2].logical_w <= 1060.0,
+            "1920x1080@100% width out of compact range: {}",
+            specs[2].logical_w
+        );
         // Higher logical resolution should produce larger window than 1280x720
         assert!(specs[5].logical_w > specs[0].logical_w);
         assert!(specs[7].logical_w > specs[2].logical_w);

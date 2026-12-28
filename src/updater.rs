@@ -17,13 +17,12 @@ const GITHUB_MIRRORS: &[&str] = &[
     "https://gh-proxy.com/",
 ];
 
-pub const CURRENT_CHANGELOG_TITLE: &str = "极光回归，优雅再升级";
+pub const CURRENT_CHANGELOG_TITLE: &str = "更轻巧、更顺滑的日常体验";
 pub const CURRENT_CHANGELOG_ITEMS: &[&str] = &[
-    "回归 Antigravity 丝滑流光极光背景，零点阵、零波纹，深浅模式都通透高级",
-    "换用典雅衬线排印风格，并升级开场居中打字、顺滑上移后渐现按钮的仪式感动效",
-    "全站统一轻阴影悬浮图标，首页、侧栏、监视窗与安装器视觉完全一致",
-    "全面简化界面文字，自动兼容已有网络环境，不抢网、不冲突",
-    "支持软件内报错一键自动附带日志反馈，排查问题一步直达",
+    "重复打开直接唤出主窗口，不再弹出多余提示框",
+    "默认窗口尺寸精简约 20%，主窗与右侧 Gemini / 翻译侧窗并排更从容",
+    "深浅主题切换加入从按钮发散的丝滑光波过渡动画",
+    "取消启动与更新弹窗打扰，保持安静克制的启动体验",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

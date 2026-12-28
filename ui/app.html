@@ -11,7 +11,7 @@
   --font-display: 'Segoe UI Variable Display', 'HarmonyOS Sans SC', 'MiSans', 'PingFang SC', 'Inter', 'Microsoft YaHei UI', system-ui, -apple-system, sans-serif;
   --font-sans: 'Segoe UI Variable Text', 'HarmonyOS Sans SC', 'MiSans', 'PingFang SC', 'Inter', 'Microsoft YaHei UI', system-ui, -apple-system, sans-serif;
   --font-mono: 'Cascadia Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Consolas, monospace;
-  --rail-w: clamp(192px, 14.5rem, 252px);
+  --rail-w: clamp(176px, 13.4rem, 232px);
   --chrome-h: 36px;
   --bg: #0D1017;
   --bg-wash: linear-gradient(155deg, #0D1017 0%, #101521 48%, #0E131B 100%);
@@ -105,6 +105,59 @@ body {
 }
 svg { flex-shrink: 0; display: block; }
 button, input { font-family: inherit; }
+
+/* ===== Silky Theme Switch Transitions (View Transition radial ripple + CSS fallback) ===== */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+::view-transition-old(root) { z-index: 1; }
+::view-transition-new(root) { z-index: 9999; }
+
+html.theme-transitioning,
+html.theme-transitioning body,
+html.theme-transitioning .rail,
+html.theme-transitioning .canvas,
+html.theme-transitioning .bg-sheen,
+html.theme-transitioning .au-band,
+html.theme-transitioning .hero-title,
+html.theme-transitioning .rail-title,
+html.theme-transitioning .sec-title,
+html.theme-transitioning .btn,
+html.theme-transitioning .btn-hero-agy,
+html.theme-transitioning .comp-btn,
+html.theme-transitioning .health-pill,
+html.theme-transitioning .acct-pill,
+html.theme-transitioning .nav-btn,
+html.theme-transitioning .foot-icon,
+html.theme-transitioning .win-tile,
+html.theme-transitioning .node-card,
+html.theme-transitioning .set-card,
+html.theme-transitioning .proxy-hero-bar,
+html.theme-transitioning .sub-bar,
+html.theme-transitioning .mode-pill,
+html.theme-transitioning .chip,
+html.theme-transitioning .help-orb,
+html.theme-transitioning .help-panel,
+html.theme-transitioning .maint-sheet,
+html.theme-transitioning .tool-modal {
+  transition:
+    background-color 0.38s cubic-bezier(0.22, 1, 0.36, 1),
+    color 0.32s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.32s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.36s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.38s cubic-bezier(0.22, 1, 0.36, 1),
+    fill 0.32s ease,
+    stroke 0.32s ease !important;
+}
+@keyframes themeIconSpin {
+  0%   { transform: rotate(-75deg) scale(0.74); opacity: 0.45; }
+  100% { transform: rotate(0deg) scale(1); opacity: 1; }
+}
+.foot-icon.theme-pop svg {
+  animation: themeIconSpin 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+}
 
 /* ===== Seamless Integrated Frameless Window Chrome & Resize Edges ===== */
 .win-drag-strip {
@@ -343,7 +396,7 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
 .gp-detail { font-size: 0.73rem; color: var(--fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ===== VIEW 1: 开始 (Anthropic Editorial Hero + Centered Intro -> Smooth Ascent) ===== */
-.home-focus { width: 100%; max-width: clamp(350px, 26.5rem, 420px); display: flex; flex-direction: column; align-items: center; }
+.home-focus { width: 100%; max-width: clamp(340px, 26.2rem, 412px); display: flex; flex-direction: column; align-items: center; }
 .hero-brand {
   display: flex; flex-direction: column; align-items: center;
   will-change: transform;
@@ -461,7 +514,7 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
 @media (max-width: 840px) {
   .canvas { padding: 44px 18px 72px; }
 }
-.companion-row { width: 100%; margin-top: 22px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
+.companion-row { width: 100%; margin-top: 22px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 0.92fr) minmax(0, 1.24fr); gap: 9px; }
 .comp-btn {
   display: flex; align-items: center; justify-content: center; gap: 7px;
   padding: 10.5px 10px; border-radius: 13px; background: var(--pill);
@@ -729,17 +782,6 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
   display: none; align-items: center; justify-content: center; padding: 20px;
 }
 .modal-backdrop.full-cover { left: 0; z-index: 80; }
-.changelog-list {
-  display: flex; flex-direction: column; gap: 8px; list-style: none;
-}
-.changelog-list li {
-  display: flex; align-items: flex-start; gap: 9px;
-  font-size: 0.83rem; line-height: 1.5; color: var(--fg);
-}
-.changelog-list li::before {
-  content: ''; width: 5px; height: 5px; border-radius: 50%;
-  background: var(--accent); margin-top: 0.56em; flex-shrink: 0;
-}
 .exit-win-tags { display: flex; flex-wrap: wrap; gap: 6px; }
 .exit-win-tag {
   font-size: 0.74rem; padding: 3px 9px; border-radius: 999px;
@@ -1074,7 +1116,7 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
   </div>
 
   <div class="rail-foot">
-    <button class="foot-icon" id="btnTheme" title="浅色 / 深色" onclick="toggleTheme()"></button>
+    <button class="foot-icon" id="btnTheme" title="浅色 / 深色" onclick="toggleTheme(event)"></button>
     <button class="foot-icon" id="btnScale" title="关怀大字" onclick="toggleScale()">Aa</button>
     <button class="foot-icon" id="btnMaint" title="设置" onclick="toggleMaint()">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
@@ -1649,30 +1691,6 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
     </div>
   </div>
 
-  <!-- ===== One-Time Update / Changelog Announcement Modal ===== -->
-  <div class="modal-backdrop full-cover" id="announceModal">
-    <div class="tool-modal" style="width:min(460px, 92vw);">
-      <div class="tm-head">
-        <div style="display:flex;align-items:center;gap:8px;min-width:0;">
-          <span class="tm-title" id="announceTitle">更新公告</span>
-          <span class="nav-count ok" id="announceTag"></span>
-        </div>
-        <button class="btn btn-sm" onclick="closeAnnouncementModal()">知道了</button>
-      </div>
-      <div class="tm-body">
-        <div style="font-size:0.84rem;color:var(--fg-2);" id="announceLead"></div>
-        <ul class="changelog-list" id="announceList"></ul>
-      </div>
-      <div class="tm-foot">
-        <span style="font-size:0.74rem;color:var(--fg-3);">此公告仅展示一次</span>
-        <div style="display:flex;gap:7px;">
-          <button class="btn btn-sm" onclick="closeAnnouncementModal()">我知道了</button>
-          <button class="btn btn-p btn-sm hidden" id="btnAnnounceUpdate" onclick="applyFromAnnouncement()">立即更新</button>
-        </div>
-      </div>
-    </div>
-  </div>
-
   <!-- ===== Exit Save-Window-Session Confirmation Modal ===== -->
   <div class="modal-backdrop full-cover" id="exitModal" onclick="if(event.target===this) closeExitModal()">
     <div class="tool-modal" style="width:min(440px, 92vw);">
@@ -1761,9 +1779,6 @@ let pendingSoftAction = null;
 let pendingNodeName = null;
 let cachedLogs = [];
 let loginHintDismissed = false;
-let activeAnnouncement = null;
-let shownAnnouncementThisSession = false;
-const dismissedAnnounceKeys = new Set();
 let heroTypedOnce = false;
 let heroTypeTimer = null;
 let heroSettleTimer = null;
@@ -1826,18 +1841,18 @@ function initWindowChrome() {
 }
 
 function updateAdaptiveFontScale() {
-  const w = Math.max(window.innerWidth || 960, 640);
-  const h = Math.max(window.innerHeight || 640, 480);
+  const w = Math.max(window.innerWidth || 820, 620);
+  const h = Math.max(window.innerHeight || 550, 450);
   const scaleMode = document.documentElement.getAttribute('data-scale') || 'normal';
-  const ratioW = w / 940;
-  const ratioH = h / 620;
+  const ratioW = w / 820;
+  const ratioH = h / 550;
   const raw = Math.min(ratioW, ratioH);
-  // Smooth continuous scaling: gentle shrink on tiny 720p screens, crisp 14-15px on 1080p/2.8K@200%,
-  // and generous scale-up on 2K/4K@100% monitors so text is never microscopic or cramped.
-  const factor = Math.min(Math.max(1.0 + (raw - 1.0) * 0.56, 0.90), 1.36);
-  let px = 14.0 * factor;
+  // Calibrated to the sleeker default window footprint (~800x540 - 1000x640): crisp 13.8-14.5px on
+  // laptops, generous scale-up on 2K/4K monitors without cramping compact screens.
+  const factor = Math.min(Math.max(1.0 + (raw - 1.0) * 0.48, 0.90), 1.34);
+  let px = 13.8 * factor;
   if (scaleMode === 'large') px *= 1.14;
-  px = Math.min(Math.max(px, 12.8), 21.5);
+  px = Math.min(Math.max(px, 12.6), 21.0);
   document.documentElement.style.setProperty('--base-font-px', px.toFixed(2) + 'px');
 }
 
@@ -1946,14 +1961,61 @@ async function api(path, method = 'GET', body = null) {
   return j;
 }
 
-function applyTheme(t) {
-  document.documentElement.setAttribute('data-theme', t);
-  localStorage.setItem('easy2agy_theme', t);
-  document.getElementById('btnTheme').innerHTML = t === 'dark' ? SVG_SUN : SVG_MOON;
-  postNativeIpc({ type: 'theme_changed', theme: t });
+let themeFadeTimer = null;
+function applyTheme(t, animate = false, originEv = null) {
+  const prev = document.documentElement.getAttribute('data-theme');
+  const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const doCommit = () => {
+    document.documentElement.setAttribute('data-theme', t);
+    localStorage.setItem('easy2agy_theme', t);
+    const btn = document.getElementById('btnTheme');
+    if (btn) {
+      btn.innerHTML = t === 'dark' ? SVG_SUN : SVG_MOON;
+      if (animate && !reduceMotion) {
+        btn.classList.remove('theme-pop');
+        void btn.offsetWidth;
+        btn.classList.add('theme-pop');
+      }
+    }
+    postNativeIpc({ type: 'theme_changed', theme: t });
+  };
+
+  if (!animate || !prev || prev === t || reduceMotion) {
+    doCommit();
+    return;
+  }
+
+  if (typeof document.startViewTransition === 'function') {
+    const btn = document.getElementById('btnTheme');
+    const r = btn ? btn.getBoundingClientRect() : null;
+    const x = (originEv && typeof originEv.clientX === 'number' && originEv.clientX > 0)
+      ? originEv.clientX
+      : (r ? r.left + r.width / 2 : 32);
+    const y = (originEv && typeof originEv.clientY === 'number' && originEv.clientY > 0)
+      ? originEv.clientY
+      : (r ? r.top + r.height / 2 : window.innerHeight - 32);
+    const endR = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y));
+    try {
+      const vt = document.startViewTransition(() => { doCommit(); });
+      vt.ready.then(() => {
+        document.documentElement.animate(
+          { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${Math.ceil(endR)}px at ${x}px ${y}px)`] },
+          { duration: 480, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', pseudoElement: '::view-transition-new(root)' }
+        );
+      }).catch(() => {});
+      return;
+    } catch (e) {}
+  }
+
+  document.documentElement.classList.add('theme-transitioning');
+  doCommit();
+  clearTimeout(themeFadeTimer);
+  themeFadeTimer = setTimeout(() => {
+    document.documentElement.classList.remove('theme-transitioning');
+  }, 440);
 }
-function toggleTheme() {
-  applyTheme((document.documentElement.getAttribute('data-theme') || 'dark') === 'dark' ? 'light' : 'dark');
+function toggleTheme(ev) {
+  applyTheme((document.documentElement.getAttribute('data-theme') || 'dark') === 'dark' ? 'light' : 'dark', true, ev);
 }
 function applyScale(s) {
   document.documentElement.setAttribute('data-scale', s);
@@ -2021,7 +2083,7 @@ function updateGlobalQuotaToastVisibility() {
 /* ===== Bridges for Native Floating Helper, Drag-Drop & AGY Control ===== */
 window.__agyUiControl = function(cmd) {
   if (!cmd) return;
-  if (cmd.theme === 'dark' || cmd.theme === 'light') applyTheme(cmd.theme);
+  if (cmd.theme === 'dark' || cmd.theme === 'light') applyTheme(cmd.theme, true);
   if (cmd.scale === 'large' || cmd.scale === 'normal') applyScale(cmd.scale);
   if (cmd.navigate) switchView(cmd.navigate);
   if (cmd.open_tool === 'settings') {
@@ -2313,7 +2375,6 @@ function renderAll() {
   if (hasUpd) {
     document.getElementById('updateTitle').textContent = `助手新版本 ${updTag}`;
   }
-  maybeShowOneTimeAnnouncement();
   const ghInp = document.getElementById('ghRepoInput');
   if (document.activeElement !== ghInp && st.github_repo) {
     ghInp.value = st.github_repo;
@@ -2892,107 +2953,14 @@ async function setExitSaveMode(mode) {
 }
 async function dismissUpdateNotice() {
   const tag = st && st.app_update && st.app_update.latest_tag;
+  document.getElementById('updateBanner').classList.remove('show');
   if (!tag) return;
+  if (st) st.dismissed_update_tag = tag;
   try {
     const j = await api('/api/announcement/dismiss', 'POST', { kind: 'update', version: tag });
     st = j.data;
     renderAll();
   } catch (e) {}
-}
-function announceKey(kind, version) {
-  return `${kind}:${version}`;
-}
-function isAnnouncementDismissed(kind, version) {
-  if (!version) return true;
-  const k = announceKey(kind, version);
-  if (dismissedAnnounceKeys.has(k)) return true;
-  try {
-    if (localStorage.getItem('e2a_ann_seen_' + k) === '1') return true;
-  } catch (e) {}
-  if (kind === 'update') return !!(st && st.dismissed_update_tag === version);
-  return !!(st && st.seen_changelog_version === version);
-}
-function markAnnouncementDismissedLocally(kind, version) {
-  if (!version) return;
-  const k = announceKey(kind, version);
-  dismissedAnnounceKeys.add(k);
-  try { localStorage.setItem('e2a_ann_seen_' + k, '1'); } catch (e) {}
-  if (st) {
-    if (kind === 'update') st.dismissed_update_tag = version;
-    else st.seen_changelog_version = version;
-  }
-}
-function maybeShowOneTimeAnnouncement() {
-  if (!st || appHidden || document.hidden || activeAnnouncement || shownAnnouncementThisSession) return;
-  const exitEl = document.getElementById('exitModal');
-  if (exitEl && exitEl.classList.contains('open')) return;
-
-  const upd = st.app_update || {};
-  const updTag = upd.latest_tag || '';
-  if (upd.update_available && updTag && !isAnnouncementDismissed('update', updTag)) {
-    const lines = (upd.release_notes || '')
-      .split(/\r?\n/)
-      .map(s => s.replace(/^[-*•\d.\s]+/, '').trim())
-      .filter(s => s.length > 1)
-      .slice(0, 6);
-    openAnnouncementModal({
-      kind: 'update',
-      version: updTag,
-      title: '发现新版本',
-      tag: updTag,
-      lead: upd.release_name || '新版本已发布，包含最新体验与功能优化。',
-      items: lines.length ? lines : ['包含最新界面打磨与稳定性修复，推荐立即更新。'],
-      canUpdate: true
-    });
-    return;
-  }
-
-  const curVer = st.app_version || '';
-  if (curVer && !isAnnouncementDismissed('changelog', curVer)) {
-    const items = Array.isArray(st.current_changelog_items) && st.current_changelog_items.length
-      ? st.current_changelog_items
-      : ['已完成最新视觉与功能升级。'];
-    openAnnouncementModal({
-      kind: 'changelog',
-      version: curVer,
-      title: st.current_changelog_title || '更新公告',
-      tag: 'v' + curVer,
-      lead: '本次版本已更新以下体验，此提示仅展示一次：',
-      items,
-      canUpdate: false
-    });
-  }
-}
-function openAnnouncementModal(cfg) {
-  activeAnnouncement = cfg;
-  shownAnnouncementThisSession = true;
-  document.getElementById('announceTitle').textContent = cfg.title;
-  document.getElementById('announceTag').textContent = cfg.tag;
-  document.getElementById('announceLead').textContent = cfg.lead;
-  document.getElementById('announceList').innerHTML = cfg.items.map(it => `<li>${esc(it)}</li>`).join('');
-  document.getElementById('btnAnnounceUpdate').classList.toggle('hidden', !cfg.canUpdate);
-  document.getElementById('announceModal').classList.add('open');
-}
-async function closeAnnouncementModal() {
-  const modal = document.getElementById('announceModal');
-  if (modal) modal.classList.remove('open');
-  const cur = activeAnnouncement;
-  if (cur && cur.version) {
-    // Optimistically mark dismissed BEFORE clearing activeAnnouncement so concurrent polls never re-open it
-    markAnnouncementDismissedLocally(cur.kind, cur.version);
-  }
-  activeAnnouncement = null;
-  if (cur && cur.version) {
-    try {
-      const j = await api('/api/announcement/dismiss', 'POST', { kind: cur.kind, version: cur.version });
-      st = j.data;
-      renderAll();
-    } catch (e) {}
-  }
-}
-async function applyFromAnnouncement() {
-  await closeAnnouncementModal();
-  applyGithubUpdate();
 }
 
 window.__showExitPrompt = function(openWindowNames) {

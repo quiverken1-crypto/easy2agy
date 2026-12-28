@@ -992,7 +992,7 @@ fn copy_dir_all(src: &Path, dst: &Path) -> Result<()> {
 }
 
 /// Write live local control bridge discovery file (`<install_dir>/data/bridge.json`) so internal Antigravity
-/// can authenticate and invoke Easy2AGY's local control APIs cleanly.
+/// and duplicate launches can authenticate and invoke Easy2AGY's local control APIs cleanly.
 pub fn write_local_bridge_manifest(
     install_dir: &Path,
     port: u16,
@@ -1004,11 +1004,13 @@ pub fn write_local_bridge_manifest(
     let payload = serde_json::json!({
         "schema": "easy2agy.bridge.v3",
         "version": crate::APP_VERSION,
+        "pid": std::process::id(),
         "url": format!("http://127.0.0.1:{}", port),
         "token": token,
         "header": "X-Easy2AGY-Token",
         "workspace": workspace_dir.display().to_string(),
         "endpoints": [
+            "POST /api/app/show",
             "GET  /api/engineering/schema",
             "POST /api/engineering/invoke",
             "GET  /api/cu/windows",
@@ -1026,10 +1028,13 @@ pub fn write_local_bridge_manifest(
             "POST /api/agent/quota"
         ]
     });
-    let _ = std::fs::write(
-        data_dir.join("bridge.json"),
-        serde_json::to_string_pretty(&payload).unwrap_or_default(),
-    );
+    let json_text = serde_json::to_string_pretty(&payload).unwrap_or_default();
+    let _ = std::fs::write(data_dir.join("bridge.json"), &json_text);
+    if let Some(local_data) = dirs::data_local_dir() {
+        let dir = local_data.join("Easy2AGY");
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(dir.join("active_bridge.json"), &json_text);
+    }
 }
 
 /// Inspect a single log line for quota exhaustion OR membership/subscription expiry signals.

@@ -44,16 +44,17 @@ use easy2agy::updater::{
 };
 #[cfg(target_os = "windows")]
 use easy2agy::win_sys::{
-    apply_dwm_window_styling, get_dwm_visible_rect, get_window_monitor_work_area,
+    apply_dwm_window_styling, force_bring_window_to_front, get_dwm_visible_rect,
+    get_window_monitor_work_area,
 };
 use easy2agy::win_sys::{
-    compute_adaptive_window_geometry, copy_text_to_clipboard, detect_active_external_proxy,
-    detect_running_processes, emergency_restore_registered_proxy, enable_system_proxy,
-    get_primary_monitor_work_area, install_panic_hook, install_shutdown_proxy_listener,
-    is_login_autostart_enabled, looks_like_easy2agy_proxy, open_folder_in_explorer,
-    open_url_in_browser, pick_files_dialog, pick_folder_with_title, read_current_system_proxy,
-    recover_stale_proxy_if_needed, register_active_proxy_backup, restore_system_proxy,
-    set_login_autostart, show_info_messagebox, spawn_proxy_guard, stop_orphaned_mihomo_in_dir,
+    allow_foreground_wakeup, compute_adaptive_window_geometry, copy_text_to_clipboard,
+    detect_active_external_proxy, detect_running_processes, emergency_restore_registered_proxy,
+    enable_system_proxy, get_primary_monitor_work_area, install_panic_hook,
+    install_shutdown_proxy_listener, is_login_autostart_enabled, looks_like_easy2agy_proxy,
+    open_folder_in_explorer, open_url_in_browser, pick_files_dialog, pick_folder_with_title,
+    read_current_system_proxy, recover_stale_proxy_if_needed, register_active_proxy_backup,
+    restore_system_proxy, set_login_autostart, spawn_proxy_guard, stop_orphaned_mihomo_in_dir,
     trim_current_process_memory, trim_process_tree_memory, wait_for_process_exit_blocking,
     webview_data_dir_in, AdaptiveWindowSpec, ExternalProxyInfo, MonitorWorkArea,
     SingleInstanceGuard,
@@ -5412,6 +5413,16 @@ struct ConfirmQuitReq {
     dont_ask_again: bool,
 }
 
+async fn handle_show_main(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+) -> Result<Json<ApiResp<bool>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    c.logger.info("APP", "收到重复启动信号，立即唤出主窗口");
+    c.emit(AppEvent::ShowMain);
+    Ok(ok_json(true, None))
+}
+
 async fn handle_quit(
     State(c): State<Arc<DailyController>>,
     headers: HeaderMap,
@@ -6699,6 +6710,62 @@ fn run_proxy_guard_mode(args: &[String]) {
     }
 }
 
+fn wake_existing_instance(current_exe: &Path) -> bool {
+    let mut candidates = Vec::new();
+    if let Some(dir) = current_exe.parent() {
+        candidates.push(dir.join("data").join("bridge.json"));
+    }
+    if let Some(local_data) = dirs::data_local_dir() {
+        candidates.push(local_data.join("Easy2AGY").join("active_bridge.json"));
+    }
+    let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
+        return false;
+    };
+    let Ok(client) = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_millis(1200))
+        .build()
+    else {
+        return false;
+    };
+
+    for attempt in 0..5 {
+        for path in &candidates {
+            let Ok(raw) = std::fs::read_to_string(path) else {
+                continue;
+            };
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else {
+                continue;
+            };
+            let Some(url) = v.get("url").and_then(|x| x.as_str()) else {
+                continue;
+            };
+            let Some(token) = v.get("token").and_then(|x| x.as_str()) else {
+                continue;
+            };
+            let pid = v.get("pid").and_then(|x| x.as_u64()).map(|p| p as u32);
+            allow_foreground_wakeup(pid);
+            let show_url = format!("{}/api/app/show", url.trim_end_matches('/'));
+            let ok = rt.block_on(async {
+                client
+                    .post(&show_url)
+                    .header("X-Easy2AGY-Token", token)
+                    .send()
+                    .await
+                    .map(|r| r.status().is_success())
+                    .unwrap_or(false)
+            });
+            if ok {
+                return true;
+            }
+        }
+        if attempt < 4 {
+            std::thread::sleep(Duration::from_millis(160));
+        }
+    }
+    false
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
 
@@ -6764,10 +6831,7 @@ fn main() {
             Some(g) => g,
             None => {
                 if !is_autostart {
-                    show_info_messagebox(
-                        "Antigravity AI 助手已在运行",
-                        "助手正在后台为您保持网络加速，请点屏幕右下角任务栏托盘图标打开主界面。",
-                    );
+                    let _ = wake_existing_instance(&current_exe);
                 }
                 return;
             }
@@ -7266,6 +7330,8 @@ fn main() {
                 if let Some(ref wv) = webview_opt {
                     window.set_visible(true);
                     window.set_minimized(false);
+                    #[cfg(target_os = "windows")]
+                    force_bring_window_to_front(window.hwnd());
                     window.set_focus();
                     let _ = wv.evaluate_script(
                         "window.__setAppHidden && window.__setAppHidden(false);",
@@ -8328,6 +8394,7 @@ async fn start_daily_server(c: Arc<DailyController>) -> Result<u16> {
         .route("/api/open-folder", post(handle_open_folder))
         .route("/api/open-url", post(handle_open_url))
         .route("/api/app/open-uninstall", post(handle_open_uninstall))
+        .route("/api/app/show", post(handle_show_main))
         .route("/api/app/quit", post(handle_quit))
         .route("/api/app/confirm-quit", post(handle_confirm_quit))
         // Open Engineering API Catalog & Computer-Use Bridge
@@ -8523,6 +8590,7 @@ fn run_headless_smoke(exe: PathBuf) -> Result<()> {
                     AppEvent::WindowAction { id, action } => format!("WindowAction({},{})", id, action),
                     AppEvent::LaunchAgy => "LaunchAgy".into(),
                     AppEvent::OpenAccountLogin { .. } => "OpenAccountLogin".into(),
+                    AppEvent::ShowMain => "ShowMain".into(),
                     _ => "Other".into(),
                 };
                 if let Ok(mut g) = cap_cb.lock() {
@@ -8550,6 +8618,7 @@ fn run_headless_smoke(exe: PathBuf) -> Result<()> {
             .route("/api/support/send-feedback", post(handle_send_feedback))
             .route("/api/support/compose-email", post(handle_support_compose_email))
             .route("/api/settings/update", post(handle_settings))
+            .route("/api/app/show", post(handle_show_main))
             .route("/api/app/quit", post(handle_quit))
             .route("/api/app/confirm-quit", post(handle_confirm_quit))
             .with_state(ctrl.clone());
@@ -8681,6 +8750,17 @@ fn run_headless_smoke(exe: PathBuf) -> Result<()> {
             {
                 bail!("Floating helper assist failed for '{}': {}", cmd_text, resp);
             }
+        }
+
+        let show_res: serde_json::Value = client
+            .post(format!("http://127.0.0.1:{}/api/app/show", port))
+            .header("X-Easy2AGY-Token", &ctrl.token)
+            .send()
+            .await?
+            .json()
+            .await?;
+        if show_res["ok"].as_bool() != Some(true) {
+            bail!("App show wakeup endpoint failed: {}", show_res);
         }
 
         let fb_prev: serde_json::Value = client
