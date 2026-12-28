@@ -50,11 +50,11 @@ use easy2agy::win_sys::{
 use easy2agy::win_sys::{
     allow_foreground_wakeup, compute_adaptive_window_geometry, copy_text_to_clipboard,
     detect_active_external_proxy, detect_running_processes, emergency_restore_registered_proxy,
-    enable_system_proxy, get_primary_monitor_work_area, install_panic_hook,
-    install_shutdown_proxy_listener, is_login_autostart_enabled, is_system_dark_mode,
-    looks_like_easy2agy_proxy, open_folder_in_explorer, open_url_in_browser, pick_files_dialog,
-    pick_folder_with_title, read_current_system_proxy, read_text_from_clipboard,
-    recover_stale_proxy_if_needed, register_active_proxy_backup,
+    enable_system_proxy, get_cursor_physical_pos, get_primary_monitor_work_area,
+    install_panic_hook, install_shutdown_proxy_listener, is_login_autostart_enabled,
+    is_system_dark_mode, looks_like_easy2agy_proxy, open_folder_in_explorer, open_url_in_browser,
+    pick_files_dialog, pick_folder_with_title, read_current_system_proxy,
+    read_text_from_clipboard, recover_stale_proxy_if_needed, register_active_proxy_backup,
     restore_system_proxy, set_login_autostart, spawn_proxy_guard, stop_orphaned_mihomo_in_dir,
     trim_current_process_memory, trim_process_tree_memory, wait_for_process_exit_blocking,
     webview_data_dir_in, AdaptiveWindowSpec, ExternalProxyInfo, MonitorWorkArea,
@@ -81,10 +81,13 @@ use tokio::net::TcpListener;
 use tokio::sync::{Mutex, RwLock};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon as TrayIconData, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use wry::{DragDropEvent, WebContext, WebView, WebViewBuilder};
+use wry::dpi::{PhysicalPosition as WryPhysPos, PhysicalSize as WryPhysSize};
+use wry::{DragDropEvent, Rect as WryRect, WebContext, WebView, WebViewBuilder};
 
 const APP_HTML: &str = include_str!("../../ui/app.html");
 const UNINSTALL_HTML: &str = include_str!("../../ui/uninstall.html");
+const TABBAR_HTML: &str = include_str!("../../ui/tabbar.html");
+const TABBAR_LOGICAL_H: f64 = 40.0;
 const SUPPORT_EMAIL: &str = "quiverken1@gmail.com";
 const PREFERRED_SERVER_PORT_START: u16 = 17951;
 const PREFERRED_SERVER_PORT_END: u16 = 17965;
@@ -105,6 +108,32 @@ struct ManagedNativeWin {
     always_on_top: bool,
     visible: bool,
     created_at: String,
+}
+
+struct TabEntry {
+    webview: WebView,
+    id: String,
+    kind: String, // "notebooklm" | "browser"
+    title: String,
+    custom_title: Option<String>,
+    url: String,
+    seq: u64,
+    files: Vec<String>,
+    created_at: String,
+}
+
+/// Native multi-tab host window for NotebookLM and shared-cookie Web tabs.
+/// IMPORTANT: `tabbar` and `tabs` MUST be declared before `window` so all child WebView2
+/// controllers drop cleanly before the parent HWND is destroyed.
+struct TabbedWin {
+    tabbar: WebView,
+    tabs: Vec<TabEntry>,
+    active_tab_id: String,
+    account_id: String,
+    account_label: String,
+    always_on_top: bool,
+    last_focused_seq: u64,
+    window: Window,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -178,6 +207,45 @@ enum AppEvent {
     WindowAction {
         id: String,
         action: String, // "focus" | "close" | "pin" | "toggle"
+    },
+    TabBarReady {
+        win_id: WindowId,
+    },
+    TabSelect {
+        win_id: WindowId,
+        tab_id: String,
+    },
+    TabClose {
+        win_id: WindowId,
+        tab_id: String,
+    },
+    TabReorder {
+        win_id: WindowId,
+        tab_id: String,
+        to_index: usize,
+    },
+    TabDetachOrMerge {
+        source_win_id: WindowId,
+        tab_id: String,
+        screen_x: i32,
+        screen_y: i32,
+        force_new_window: bool,
+    },
+    TabNav {
+        win_id: WindowId,
+        action: String,
+    },
+    TabNew {
+        win_id: WindowId,
+        kind: String,
+    },
+    TabPinToggle {
+        win_id: WindowId,
+    },
+    TabTitleChanged {
+        win_id: WindowId,
+        tab_id: String,
+        title: String,
     },
     UiControl {
         navigate: Option<String>,
@@ -4036,10 +4104,10 @@ fn match_local_control_actions(raw: &str) -> (Vec<serde_json::Value>, Vec<String
     } else if raw.contains("关闭设置") || raw.contains("退出设置") {
         ui_tool = Some("close_settings");
         notes.push("已关闭设置页面".into());
-    } else if raw.contains("工作台") || raw.contains("监视窗") || raw.contains("监视") || raw.contains("打开了哪些窗") || raw.contains("多开管理") {
+    } else if raw.contains("空间") || raw.contains("工作台") || raw.contains("监视窗") || raw.contains("监视") || raw.contains("打开了哪些窗") || raw.contains("多开管理") {
         ui_nav = Some("monitor");
         ui_spot = Some("nav-monitor");
-        notes.push("已切换到「工作台」".into());
+        notes.push("已切换到「空间」".into());
     } else if raw.contains("打开线路") || raw.contains("查看线路") || raw.contains("线路页") || raw == "线路" {
         ui_nav = Some("network");
         notes.push("已切换到「线路」页面".into());
@@ -4488,7 +4556,7 @@ fn humanize_action_trace(executed: &[String]) -> String {
                     "theme:light" => push_unique("浅色主题"),
                     "theme:dark" => push_unique("深色主题"),
                     "navigate:home" => push_unique("返回首页"),
-                    "navigate:monitor" => push_unique("打开工作台"),
+                    "navigate:monitor" => push_unique("打开空间"),
                     "navigate:network" => push_unique("打开线路"),
                     "tool:study_notebook" => push_unique("建学习笔记本"),
                     "tool:workspace_upload" => push_unique("上传文件"),
@@ -5977,14 +6045,25 @@ fn compute_renumbered_notebook_titles(
         .collect()
 }
 
-/// Re-index all open auto-numbered NotebookLM windows cleanly (`#1`, `#2`, `#3`...) whenever
-/// any NotebookLM window is opened or closed, updating both internal titles and OS title bars.
-fn renumber_notebook_windows(children: &mut HashMap<WindowId, ManagedNativeWin>) {
-    let entries: Vec<(u64, Option<String>, String)> = children
+/// Re-index all open auto-numbered NotebookLM entries cleanly across both legacy child windows
+/// and multi-tab workspace windows whenever any NotebookLM tab is opened, closed, or detached.
+fn renumber_notebook_windows(
+    children: &mut HashMap<WindowId, ManagedNativeWin>,
+    tabbed_wins: &mut HashMap<WindowId, TabbedWin>,
+    dark_mode: bool,
+) {
+    let mut entries: Vec<(u64, Option<String>, String)> = children
         .values()
         .filter(|w| w.kind == "notebooklm")
         .map(|w| (w.seq, w.custom_title.clone(), w.account_label.clone()))
         .collect();
+    for tw in tabbed_wins.values() {
+        for tab in &tw.tabs {
+            if tab.kind == "notebooklm" {
+                entries.push((tab.seq, tab.custom_title.clone(), tw.account_label.clone()));
+            }
+        }
+    }
     let updates: HashMap<u64, String> = compute_renumbered_notebook_titles(&entries)
         .into_iter()
         .collect();
@@ -5998,45 +6077,84 @@ fn renumber_notebook_windows(children: &mut HashMap<WindowId, ManagedNativeWin>)
             }
         }
     }
+    for tw in tabbed_wins.values_mut() {
+        let mut changed = false;
+        for tab in &mut tw.tabs {
+            if tab.kind == "notebooklm" {
+                if let Some(new_title) = updates.get(&tab.seq) {
+                    if tab.title != *new_title {
+                        tab.title = new_title.clone();
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if changed {
+            sync_tabbar_ui(tw, dark_mode);
+        }
+    }
 }
 
 fn sync_windows_snapshot(
     rt: &tokio::runtime::Runtime,
     ctrl: &DailyController,
     children: &HashMap<WindowId, ManagedNativeWin>,
+    tabbed_wins: &HashMap<WindowId, TabbedWin>,
 ) {
-    let mut sorted: Vec<&ManagedNativeWin> = children
-        .values()
-        .filter(|w| w.kind != "feedback_mail")
-        .collect();
-    sorted.sort_by(|a, b| {
-        let rank = |k: &str| match k {
-            "gemini" => 0u8,
-            "translate" => 1,
-            "notebooklm" => 2,
-            "browser" => 3,
-            "account_login" => 4,
-            _ => 5,
-        };
-        rank(&a.kind).cmp(&rank(&b.kind)).then_with(|| a.seq.cmp(&b.seq))
-    });
-    let items: Vec<ManagedWindowInfo> = sorted
-        .into_iter()
-        .map(|w| ManagedWindowInfo {
-            id: w.id.clone(),
-            kind: w.kind.clone(),
-            account_id: w.account_id.clone(),
-            account_label: w.account_label.clone(),
-            title: w.title.clone(),
-            visible: w.visible,
-            always_on_top: w.always_on_top,
-            files: w.files.clone(),
-            created_at: w.created_at.clone(),
-            closeable: true,
-        })
-        .collect();
+    let mut items: Vec<(u8, u64, ManagedWindowInfo)> = Vec::new();
+    let rank = |k: &str| match k {
+        "gemini" => 0u8,
+        "translate" => 1,
+        "notebooklm" => 2,
+        "browser" => 3,
+        "account_login" => 4,
+        _ => 5,
+    };
+    for w in children.values() {
+        if w.kind == "feedback_mail" {
+            continue;
+        }
+        items.push((
+            rank(&w.kind),
+            w.seq,
+            ManagedWindowInfo {
+                id: w.id.clone(),
+                kind: w.kind.clone(),
+                account_id: w.account_id.clone(),
+                account_label: w.account_label.clone(),
+                title: w.title.clone(),
+                visible: w.visible,
+                always_on_top: w.always_on_top,
+                files: w.files.clone(),
+                created_at: w.created_at.clone(),
+                closeable: true,
+            },
+        ));
+    }
+    for tw in tabbed_wins.values() {
+        for tab in &tw.tabs {
+            items.push((
+                rank(&tab.kind),
+                tab.seq,
+                ManagedWindowInfo {
+                    id: tab.id.clone(),
+                    kind: tab.kind.clone(),
+                    account_id: tw.account_id.clone(),
+                    account_label: tw.account_label.clone(),
+                    title: tab.title.clone(),
+                    visible: true,
+                    always_on_top: tw.always_on_top,
+                    files: tab.files.clone(),
+                    created_at: tab.created_at.clone(),
+                    closeable: true,
+                },
+            ));
+        }
+    }
+    items.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    let snapshot: Vec<ManagedWindowInfo> = items.into_iter().map(|(_, _, info)| info).collect();
     rt.block_on(async {
-        *ctrl.windows_snapshot.write().await = items;
+        *ctrl.windows_snapshot.write().await = snapshot;
     });
 }
 
@@ -6255,6 +6373,7 @@ fn position_sidecar_outside_right(main_win: &Window, sidecar_win: &Window, allow
 
 fn capture_open_windows_session(
     children: &HashMap<WindowId, ManagedNativeWin>,
+    tabbed_wins: &HashMap<WindowId, TabbedWin>,
     tray_hidden_sidecar: Option<WindowId>,
 ) -> SavedSessionState {
     let mut list: Vec<(&WindowId, &ManagedNativeWin)> = children.iter().collect();
@@ -6293,7 +6412,6 @@ fn capture_open_windows_session(
                     .ok()
                     .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
                     .unwrap_or_else(|| w.url.clone());
-                // Skip ephemeral Gmail compose windows so we don't reopen support drafts on next start
                 if live_url.contains("mail.google.com/mail/?view=cm") {
                     continue;
                 }
@@ -6307,11 +6425,51 @@ fn capture_open_windows_session(
             _ => {}
         }
     }
+    let mut all_tabs: Vec<(&TabEntry, bool)> = Vec::new();
+    for tw in tabbed_wins.values() {
+        for tab in &tw.tabs {
+            all_tabs.push((tab, tw.always_on_top));
+        }
+    }
+    all_tabs.sort_by_key(|(t, _)| t.seq);
+    for (tab, pin) in all_tabs {
+        if tab.kind == "notebooklm" {
+            let live_url = tab
+                .webview
+                .url()
+                .ok()
+                .filter(|u| u.starts_with("https://notebooklm.google.com"))
+                .unwrap_or_else(|| tab.url.clone());
+            windows.push(SavedWindowEntry {
+                kind: "notebooklm".into(),
+                title: tab.custom_title.clone(),
+                url: Some(live_url),
+                always_on_top: pin,
+            });
+        } else {
+            let live_url = tab
+                .webview
+                .url()
+                .ok()
+                .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+                .unwrap_or_else(|| tab.url.clone());
+            if live_url.contains("mail.google.com/mail/?view=cm") {
+                continue;
+            }
+            windows.push(SavedWindowEntry {
+                kind: "browser".into(),
+                title: tab.custom_title.clone().or_else(|| Some(tab.title.clone())),
+                url: Some(live_url),
+                always_on_top: pin,
+            });
+        }
+    }
     SavedSessionState { windows }
 }
 
 fn summarize_open_windows_for_exit(
     children: &HashMap<WindowId, ManagedNativeWin>,
+    tabbed_wins: &HashMap<WindowId, TabbedWin>,
     tray_hidden_sidecar: Option<WindowId>,
 ) -> Vec<String> {
     let mut list: Vec<(&WindowId, &ManagedNativeWin)> = children.iter().collect();
@@ -6333,6 +6491,14 @@ fn summarize_open_windows_for_exit(
             }
             _ => {}
         }
+    }
+    let mut all_tabs: Vec<&TabEntry> = tabbed_wins.values().flat_map(|tw| tw.tabs.iter()).collect();
+    all_tabs.sort_by_key(|t| t.seq);
+    for tab in all_tabs {
+        if tab.url.contains("mail.google.com/mail/?view=cm") {
+            continue;
+        }
+        names.push(tab.title.clone());
     }
     names
 }
@@ -6494,6 +6660,7 @@ fn build_gemini_prompt_injection_js(prompt: &str, create_task: bool, auto_send: 
     let nonce_json = serde_json::to_string(&nonce).unwrap_or_else(|_| "\"e2a\"".into());
     format!(
         r#"(function(){{
+  if (window.top !== window.self) return;
   const nonce = {nonce};
   try {{
     if (window.sessionStorage && sessionStorage.getItem(nonce)) return;
@@ -6501,6 +6668,16 @@ fn build_gemini_prompt_injection_js(prompt: &str, create_task: bool, auto_send: 
   const txt = {encoded};
   const autoSend = {auto_send};
   if (!txt || !txt.trim()) return;
+
+  // Deduplicate identical prompt injections within a short window & cancel any stale retry loop
+  const now = Date.now();
+  if (window.__e2aLastGemInject && window.__e2aLastGemInject.txt === txt && (now - window.__e2aLastGemInject.ts) < 2000) {{
+    return;
+  }}
+  if (window.__e2aGemInjectIv) {{
+    clearInterval(window.__e2aGemInjectIv);
+    window.__e2aGemInjectIv = null;
+  }}
 
   function findEditor() {{
     const sels = [
@@ -6542,12 +6719,13 @@ fn build_gemini_prompt_injection_js(prompt: &str, create_task: bool, auto_send: 
     tries++;
     const host = (location.hostname || '').toLowerCase();
     if (!host.includes('gemini.google.com')) {{
-      if (tries > 50) clearInterval(iv);
+      if (tries > 50) {{ clearInterval(iv); window.__e2aGemInjectIv = null; }}
       return;
     }}
     const el = findEditor();
     if (el && !filled) {{
       filled = true;
+      window.__e2aLastGemInject = {{ txt, ts: Date.now() }};
       try {{
         if (window.sessionStorage) sessionStorage.setItem(nonce, '1');
       }} catch (e) {{}}
@@ -6557,6 +6735,10 @@ fn build_gemini_prompt_injection_js(prompt: &str, create_task: bool, auto_send: 
         if (setter) setter.call(el, txt); else el.value = txt;
         el.dispatchEvent(new Event('input', {{ bubbles: true }}));
       }} else {{
+        // IMPORTANT: execCommand('insertText') already inserts text AND dispatches native input
+        // events into Quill/Angular rich-textarea. Never follow it with a synthetic InputEvent
+        // carrying data:txt, which causes Quill to append the text a second time.
+        let insertedViaCmd = false;
         try {{
           const sel = window.getSelection();
           const range = document.createRange();
@@ -6565,13 +6747,13 @@ fn build_gemini_prompt_injection_js(prompt: &str, create_task: bool, auto_send: 
           sel.addRange(range);
           document.execCommand('delete', false, null);
           document.execCommand('insertText', false, txt);
+          insertedViaCmd = (el.innerText || el.textContent || '').trim().length > 0;
         }} catch (e) {{}}
-        if ((el.innerText || '').trim().length < Math.min(2, txt.length)) {{
+        if (!insertedViaCmd) {{
           el.classList.remove('ql-blank');
           el.textContent = txt;
+          el.dispatchEvent(new Event('input', {{ bubbles: true }}));
         }}
-        el.dispatchEvent(new InputEvent('input', {{ bubbles: true, inputType: 'insertText', data: txt }}));
-        el.dispatchEvent(new Event('change', {{ bubbles: true }}));
       }}
 
       if (autoSend) {{
@@ -6589,10 +6771,13 @@ fn build_gemini_prompt_injection_js(prompt: &str, create_task: bool, auto_send: 
         }}, 180);
       }}
       clearInterval(iv);
+      window.__e2aGemInjectIv = null;
     }} else if (tries > 50) {{
       clearInterval(iv);
+      window.__e2aGemInjectIv = null;
     }}
   }}, 350);
+  window.__e2aGemInjectIv = iv;
 }})();"#,
         nonce = nonce_json,
         encoded = encoded,
@@ -7013,6 +7198,472 @@ fn spawn_google_child_window_opts(
         visible: opts.initially_visible,
         created_at: chrono::Local::now().format("%H:%M").to_string(),
     })
+}
+
+fn tabbar_rect_for_window(win: &Window) -> WryRect {
+    let sf = win.scale_factor().max(1.0);
+    let inner = win.inner_size();
+    let bar_h = (TABBAR_LOGICAL_H * sf).round() as u32;
+    WryRect {
+        position: WryPhysPos::new(0i32, 0i32).into(),
+        size: WryPhysSize::new(inner.width.max(1), bar_h.min(inner.height.max(1))).into(),
+    }
+}
+
+fn content_rect_for_window(win: &Window) -> WryRect {
+    let sf = win.scale_factor().max(1.0);
+    let inner = win.inner_size();
+    let bar_h = (TABBAR_LOGICAL_H * sf).round() as u32;
+    WryRect {
+        position: WryPhysPos::new(0i32, bar_h as i32).into(),
+        size: WryPhysSize::new(inner.width.max(1), inner.height.saturating_sub(bar_h).max(1)).into(),
+    }
+}
+
+fn layout_tabbed_window(tw: &TabbedWin) {
+    let bar_rc = tabbar_rect_for_window(&tw.window);
+    let body_rc = content_rect_for_window(&tw.window);
+    let _ = tw.tabbar.set_bounds(bar_rc);
+    for tab in &tw.tabs {
+        let is_active = tab.id == tw.active_tab_id;
+        let _ = tab.webview.set_bounds(body_rc);
+        let _ = tab.webview.set_visible(is_active);
+    }
+}
+
+fn clean_display_tab_title(raw: &str, kind: &str) -> Option<String> {
+    let mut t = raw.trim().to_string();
+    if t.is_empty() || t == "about:blank" {
+        return None;
+    }
+    if kind == "notebooklm" {
+        // Keep friendly auto-numbering on the generic NotebookLM homepage; adopt real notebook names
+        if t.eq_ignore_ascii_case("NotebookLM")
+            || t.eq_ignore_ascii_case("Google NotebookLM")
+            || t == "登录 - Google 账号"
+            || t.starts_with("Sign in")
+        {
+            return None;
+        }
+        for suffix in [" - NotebookLM", " — NotebookLM", " | NotebookLM"] {
+            if let Some(stripped) = t.strip_suffix(suffix) {
+                t = stripped.trim().to_string();
+            }
+        }
+    }
+    if t.is_empty() {
+        return None;
+    }
+    let truncated: String = t.chars().take(36).collect();
+    Some(truncated)
+}
+
+fn sync_tabbar_ui(tw: &TabbedWin, dark_mode: bool) {
+    if let Some(active) = tw.tabs.iter().find(|t| t.id == tw.active_tab_id).or_else(|| tw.tabs.first()) {
+        let os_title = if tw.tabs.len() > 1 {
+            format!("{} · {} 个标签页", active.title, tw.tabs.len())
+        } else {
+            active.title.clone()
+        };
+        tw.window.set_title(&os_title);
+    }
+    let tab_items: Vec<serde_json::Value> = tw
+        .tabs
+        .iter()
+        .map(|t| {
+            let short_title = if t.kind == "notebooklm" {
+                let cleaned = t.title.split(" [").next().unwrap_or(&t.title).trim();
+                if let Some(num) = cleaned.strip_prefix("NotebookLM #") {
+                    format!("笔记本 {}", num)
+                } else {
+                    cleaned.to_string()
+                }
+            } else {
+                t.title
+                    .split(" [")
+                    .next()
+                    .unwrap_or(&t.title)
+                    .trim_start_matches("内置浏览器 · ")
+                    .trim()
+                    .to_string()
+            };
+            serde_json::json!({
+                "id": t.id,
+                "kind": t.kind,
+                "title": short_title,
+            })
+        })
+        .collect();
+    let payload = serde_json::json!({
+        "tabs": tab_items,
+        "active_id": tw.active_tab_id,
+        "pinned": tw.always_on_top,
+        "dark": dark_mode,
+    });
+    let _ = tw.tabbar.evaluate_script(&format!(
+        "window.__syncTabBar && window.__syncTabBar({});",
+        payload
+    ));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_google_tab_webview(
+    parent_win: &Window,
+    win_id: WindowId,
+    bounds: WryRect,
+    visible: bool,
+    event_proxy: EventLoopProxy<AppEvent>,
+    google_ctx: &mut WebContext,
+    account_id: &str,
+    account_label: &str,
+    tab_id: &str,
+    url: &str,
+    dark_mode: bool,
+) -> Option<WebView> {
+    let bg_rgba = if dark_mode { (18, 19, 22, 255) } else { (250, 251, 253, 255) };
+    let ipc_acct_id = account_id.to_string();
+    let ipc_proxy = event_proxy.clone();
+    let nw_acct_id = account_id.to_string();
+    let nw_acct_label = account_label.to_string();
+    let nw_proxy = event_proxy.clone();
+    let title_tab_id = tab_id.to_string();
+    let title_proxy = event_proxy;
+
+    WebViewBuilder::with_web_context(google_ctx)
+        .with_bounds(bounds)
+        .with_visible(visible)
+        .with_background_color(bg_rgba)
+        .with_initialization_script(GOOGLE_ACCOUNT_DETECT_JS)
+        .with_document_title_changed_handler(move |title| {
+            let trimmed = title.trim().to_string();
+            if !trimmed.is_empty() {
+                let _ = title_proxy.send_event(AppEvent::TabTitleChanged {
+                    win_id,
+                    tab_id: title_tab_id.clone(),
+                    title: trimmed,
+                });
+            }
+        })
+        .with_ipc_handler(move |req| {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(req.body()) {
+                match v.get("type").and_then(|t| t.as_str()) {
+                    Some("google_account") => {
+                        if let Some(email) = v.get("email").and_then(|e| e.as_str()) {
+                            let email = email.trim().to_string();
+                            if !email.is_empty() && email.contains('@') {
+                                let name = v
+                                    .get("name")
+                                    .and_then(|n| n.as_str())
+                                    .map(|s| s.trim().to_string())
+                                    .filter(|s| !s.is_empty());
+                                let _ = ipc_proxy.send_event(AppEvent::GoogleAccountDetected {
+                                    account_id: ipc_acct_id.clone(),
+                                    email,
+                                    display_name: name,
+                                });
+                            }
+                        }
+                    }
+                    Some("quota_membership_alert") => {
+                        let source = v.get("source").and_then(|s| s.as_str()).unwrap_or("google").to_string();
+                        let kind = v.get("kind").and_then(|s| s.as_str()).unwrap_or("quota").to_string();
+                        let detail = v.get("detail").and_then(|s| s.as_str()).unwrap_or("").to_string();
+                        let _ = ipc_proxy.send_event(AppEvent::QuotaMembershipDetected { source, kind, detail });
+                    }
+                    _ => {}
+                }
+            }
+        })
+        .with_url(url)
+        .with_new_window_req_handler(move |u| {
+            let parsed_host = url::Url::parse(&u)
+                .ok()
+                .and_then(|p| p.host_str().map(|s| s.to_ascii_lowercase()));
+            if let Some(ref host) = parsed_host {
+                let is_auth_popup = host == "accounts.google.com"
+                    || host == "myaccount.google.com"
+                    || host == "ogs.google.com"
+                    || host == "consent.google.com"
+                    || host == "consent.youtube.com";
+                if is_auth_popup {
+                    return true;
+                }
+                if host == "notebooklm.google.com" {
+                    let _ = nw_proxy.send_event(AppEvent::SpawnNotebook {
+                        title: None,
+                        url: Some(u),
+                        files: Vec::new(),
+                        account_id: Some(nw_acct_id.clone()),
+                        account_label: Some(nw_acct_label.clone()),
+                    });
+                    return false;
+                }
+            }
+            if u.starts_with("http://") || u.starts_with("https://") {
+                let _ = nw_proxy.send_event(AppEvent::OpenBrowser {
+                    url: u,
+                    title: None,
+                    account_id: nw_acct_id.clone(),
+                    account_label: nw_acct_label.clone(),
+                });
+            }
+            false
+        })
+        .build_as_child(parent_win)
+        .ok()
+}
+
+struct TabSeed {
+    id: String,
+    kind: String,
+    title: String,
+    custom_title: Option<String>,
+    url: String,
+    seq: u64,
+    files: Vec<String>,
+    created_at: String,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_tabbed_window(
+    target: &EventLoopWindowTarget<AppEvent>,
+    event_proxy: EventLoopProxy<AppEvent>,
+    google_ctx: &mut WebContext,
+    account_id: &str,
+    account_label: &str,
+    seed: TabSeed,
+    logical_size: (f64, f64),
+    cascade_index: usize,
+    explicit_phys_pos: Option<PhysicalPosition<i32>>,
+    dark_mode: bool,
+) -> Option<TabbedWin> {
+    let win_icon = WindowIcon::from_rgba(APP_ICON_RGBA.to_vec(), 32, 32).ok();
+    let offset = (cascade_index % 6) as f64;
+    let mut wb = WindowBuilder::new()
+        .with_title(&seed.title)
+        .with_min_inner_size(LogicalSize::new(560.0, 440.0))
+        .with_inner_size(LogicalSize::new(logical_size.0, logical_size.1))
+        .with_visible(true)
+        .with_theme(Some(if dark_mode { Theme::Dark } else { Theme::Light }))
+        .with_window_icon(win_icon);
+    if let Some(pos) = explicit_phys_pos {
+        wb = wb.with_position(pos);
+    } else {
+        wb = wb.with_position(LogicalPosition::new(110.0 + offset * 32.0, 68.0 + offset * 28.0));
+    }
+    let window = wb.build(target).ok()?;
+    let win_id = window.id();
+    #[cfg(target_os = "windows")]
+    apply_dwm_window_styling(window.hwnd(), dark_mode, true);
+
+    let bar_bg = if dark_mode { (13, 16, 23, 255) } else { (243, 245, 248, 255) };
+    let bar_proxy = event_proxy.clone();
+    let tabbar = WebViewBuilder::with_web_context(google_ctx)
+        .with_bounds(tabbar_rect_for_window(&window))
+        .with_background_color(bar_bg)
+        .with_html(TABBAR_HTML)
+        .with_ipc_handler(move |req| {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(req.body()) {
+                match v.get("type").and_then(|t| t.as_str()) {
+                    Some("tabbar_ready") => {
+                        let _ = bar_proxy.send_event(AppEvent::TabBarReady { win_id });
+                    }
+                    Some("tab_select") => {
+                        if let Some(tid) = v.get("tab_id").and_then(|s| s.as_str()) {
+                            let _ = bar_proxy.send_event(AppEvent::TabSelect {
+                                win_id,
+                                tab_id: tid.to_string(),
+                            });
+                        }
+                    }
+                    Some("tab_close") => {
+                        if let Some(tid) = v.get("tab_id").and_then(|s| s.as_str()) {
+                            let _ = bar_proxy.send_event(AppEvent::TabClose {
+                                win_id,
+                                tab_id: tid.to_string(),
+                            });
+                        }
+                    }
+                    Some("tab_reorder") => {
+                        if let (Some(tid), Some(idx)) = (
+                            v.get("tab_id").and_then(|s| s.as_str()),
+                            v.get("to_index").and_then(|n| n.as_u64()),
+                        ) {
+                            let _ = bar_proxy.send_event(AppEvent::TabReorder {
+                                win_id,
+                                tab_id: tid.to_string(),
+                                to_index: idx as usize,
+                            });
+                        }
+                    }
+                    Some("tab_detach_click") => {
+                        if let Some(tid) = v.get("tab_id").and_then(|s| s.as_str()) {
+                            let _ = bar_proxy.send_event(AppEvent::TabDetachOrMerge {
+                                source_win_id: win_id,
+                                tab_id: tid.to_string(),
+                                screen_x: 0,
+                                screen_y: 0,
+                                force_new_window: true,
+                            });
+                        }
+                    }
+                    Some("tab_drop_detach") => {
+                        if let Some(tid) = v.get("tab_id").and_then(|s| s.as_str()) {
+                            let sx = v.get("screen_x").and_then(|n| n.as_i64()).unwrap_or(0) as i32;
+                            let sy = v.get("screen_y").and_then(|n| n.as_i64()).unwrap_or(0) as i32;
+                            let _ = bar_proxy.send_event(AppEvent::TabDetachOrMerge {
+                                source_win_id: win_id,
+                                tab_id: tid.to_string(),
+                                screen_x: sx,
+                                screen_y: sy,
+                                force_new_window: false,
+                            });
+                        }
+                    }
+                    Some("tab_nav") => {
+                        if let Some(act) = v.get("action").and_then(|s| s.as_str()) {
+                            let _ = bar_proxy.send_event(AppEvent::TabNav {
+                                win_id,
+                                action: act.to_string(),
+                            });
+                        }
+                    }
+                    Some("tab_new") => {
+                        if let Some(kind) = v.get("kind").and_then(|s| s.as_str()) {
+                            let _ = bar_proxy.send_event(AppEvent::TabNew {
+                                win_id,
+                                kind: kind.to_string(),
+                            });
+                        }
+                    }
+                    Some("tab_pin") => {
+                        let _ = bar_proxy.send_event(AppEvent::TabPinToggle { win_id });
+                    }
+                    _ => {}
+                }
+            }
+        })
+        .build_as_child(&window)
+        .ok()?;
+
+    let content_wv = build_google_tab_webview(
+        &window,
+        win_id,
+        content_rect_for_window(&window),
+        true,
+        event_proxy,
+        google_ctx,
+        account_id,
+        account_label,
+        &seed.id,
+        &seed.url,
+        dark_mode,
+    )?;
+
+    let active_id = seed.id.clone();
+    let seq = seed.seq;
+    let tw = TabbedWin {
+        tabbar,
+        tabs: vec![TabEntry {
+            webview: content_wv,
+            id: seed.id,
+            kind: seed.kind,
+            title: seed.title,
+            custom_title: seed.custom_title,
+            url: seed.url,
+            seq: seed.seq,
+            files: seed.files,
+            created_at: seed.created_at,
+        }],
+        active_tab_id: active_id,
+        account_id: account_id.to_string(),
+        account_label: account_label.to_string(),
+        always_on_top: false,
+        last_focused_seq: seq,
+        window,
+    };
+    sync_tabbar_ui(&tw, dark_mode);
+    Some(tw)
+}
+
+fn add_tab_to_window(
+    tw: &mut TabbedWin,
+    event_proxy: EventLoopProxy<AppEvent>,
+    google_ctx: &mut WebContext,
+    seed: TabSeed,
+    dark_mode: bool,
+) -> bool {
+    let win_id = tw.window.id();
+    let Some(wv) = build_google_tab_webview(
+        &tw.window,
+        win_id,
+        content_rect_for_window(&tw.window),
+        true,
+        event_proxy,
+        google_ctx,
+        &tw.account_id,
+        &tw.account_label,
+        &seed.id,
+        &seed.url,
+        dark_mode,
+    ) else {
+        return false;
+    };
+    for old in &tw.tabs {
+        let _ = old.webview.set_visible(false);
+    }
+    tw.active_tab_id = seed.id.clone();
+    tw.last_focused_seq = seed.seq;
+    tw.tabs.push(TabEntry {
+        webview: wv,
+        id: seed.id,
+        kind: seed.kind,
+        title: seed.title,
+        custom_title: seed.custom_title,
+        url: seed.url,
+        seq: seed.seq,
+        files: seed.files,
+        created_at: seed.created_at,
+    });
+    layout_tabbed_window(tw);
+    sync_tabbar_ui(tw, dark_mode);
+    tw.window.set_visible(true);
+    tw.window.set_minimized(false);
+    #[cfg(target_os = "windows")]
+    force_bring_window_to_front(tw.window.hwnd());
+    tw.window.set_focus();
+    true
+}
+
+fn find_tabbed_merge_target(
+    tabbed_wins: &HashMap<WindowId, TabbedWin>,
+    exclude_win_id: WindowId,
+    phys_x: i32,
+    phys_y: i32,
+) -> Option<WindowId> {
+    let mut best: Option<(u64, WindowId)> = None;
+    for (&wid, tw) in tabbed_wins {
+        if wid == exclude_win_id || tw.window.is_minimized() || !tw.window.is_visible() {
+            continue;
+        }
+        let sf = tw.window.scale_factor().max(1.0);
+        let drop_zone_h = (116.0 * sf).round() as i32;
+        #[cfg(target_os = "windows")]
+        let rect_opt = get_dwm_visible_rect(tw.window.hwnd());
+        #[cfg(not(target_os = "windows"))]
+        let rect_opt = tw.window.outer_position().ok().map(|p| {
+            let sz = tw.window.outer_size();
+            (p.x, p.y, p.x + sz.width as i32, p.y + sz.height as i32)
+        });
+        if let Some((l, t, r, _b)) = rect_opt {
+            if phys_x >= l && phys_x <= r && phys_y >= t - 12 && phys_y <= t + drop_zone_h {
+                if best.map(|(s, _)| tw.last_focused_seq > s).unwrap_or(true) {
+                    best = Some((tw.last_focused_seq, wid));
+                }
+            }
+        }
+    }
+    best.map(|(_, wid)| wid)
 }
 
 /// Ultra-lightweight detached proxy guard mode (`--proxy-guard <parent_pid> <backup_json> <install_dir>`).
@@ -7500,6 +8151,7 @@ fn main() {
     }));
 
     let mut children: HashMap<WindowId, ManagedNativeWin> = HashMap::new();
+    let mut tabbed_wins: HashMap<WindowId, TabbedWin> = HashMap::new();
     let mut gemini_wins: HashMap<String, WindowId> = HashMap::new();
     let mut translate_wins: HashMap<String, WindowId> = HashMap::new();
     let mut feedback_mail_win: Option<WindowId> = None;
@@ -7579,6 +8231,33 @@ fn main() {
                         }
                         _ => {}
                     }
+                } else if tabbed_wins.contains_key(&window_id) {
+                    match win_ev {
+                        WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                            if let Some(tw) = tabbed_wins.get(&window_id) {
+                                layout_tabbed_window(tw);
+                            }
+                        }
+                        WindowEvent::Focused(true) => {
+                            seq_counter += 1;
+                            if let Some(tw) = tabbed_wins.get_mut(&window_id) {
+                                tw.last_focused_seq = seq_counter;
+                            }
+                        }
+                        WindowEvent::CloseRequested => {
+                            if let Some(removed) = tabbed_wins.remove(&window_id) {
+                                let had_nb = removed.tabs.iter().any(|t| t.kind == "notebooklm");
+                                if had_nb {
+                                    renumber_notebook_windows(&mut children, &mut tabbed_wins, current_dark_mode);
+                                }
+                                sync_windows_snapshot(&rt, &ctrl_loop, &children, &tabbed_wins);
+                                if let Some(ref wv) = webview_opt {
+                                    let _ = wv.evaluate_script("window.pollStatus && window.pollStatus();");
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
                 } else if let WindowEvent::CloseRequested = win_ev {
                     if let Some(removed) = children.remove(&window_id) {
                         if tray_hidden_sidecar == Some(window_id) {
@@ -7592,7 +8271,7 @@ fn main() {
                         } else if removed.kind == "translate" {
                             translate_wins.retain(|_, v| *v != window_id);
                         } else if removed.kind == "notebooklm" {
-                            renumber_notebook_windows(&mut children);
+                            renumber_notebook_windows(&mut children, &mut tabbed_wins, current_dark_mode);
                         }
                         // If user closed an extra login window without signing in, clean up the empty slot automatically
                         if removed.kind == "account_login" {
@@ -7610,7 +8289,7 @@ fn main() {
                                 }
                             });
                         }
-                        sync_windows_snapshot(&rt, &ctrl_loop, &children);
+                        sync_windows_snapshot(&rt, &ctrl_loop, &children, &tabbed_wins);
                         if let Some(ref wv) = webview_opt {
                             let _ = wv.evaluate_script("window.pollStatus && window.pollStatus();");
                         }
@@ -7665,7 +8344,7 @@ fn main() {
                         }
                     }
                     if hid_sidecar {
-                        sync_windows_snapshot(&rt, &ctrl_loop, &children);
+                        sync_windows_snapshot(&rt, &ctrl_loop, &children, &tabbed_wins);
                     }
                     // Release idle WebView2 & app working-set memory back to Windows
                     rt.spawn(async {
@@ -7685,11 +8364,20 @@ fn main() {
                 if let Some(ref wv) = webview_opt {
                     let _ = wv.set_background_color(bg);
                 }
+                for tw in tabbed_wins.values() {
+                    let _ = tw.tabbar.evaluate_script(&format!(
+                        "window.__setTabTheme && window.__setTabTheme({});",
+                        if dark_mode { "true" } else { "false" }
+                    ));
+                }
                 #[cfg(target_os = "windows")]
                 {
                     apply_dwm_window_styling(window.hwnd(), dark_mode, true);
                     for w in children.values() {
                         apply_dwm_window_styling(w.window.hwnd(), dark_mode, true);
+                    }
+                    for tw in tabbed_wins.values() {
+                        apply_dwm_window_styling(tw.window.hwnd(), dark_mode, true);
                     }
                 }
             }
@@ -7709,7 +8397,7 @@ fn main() {
                             position_sidecar_outside_right(&window, &sw.window, false);
                             sw.window.set_visible(true);
                             sw.visible = true;
-                            sync_windows_snapshot(&rt, &ctrl_loop, &children);
+                            sync_windows_snapshot(&rt, &ctrl_loop, &children, &tabbed_wins);
                         }
                     }
                     if !session_restored {
@@ -7857,7 +8545,7 @@ fn main() {
                                 );
                             }
                         }
-                        sync_windows_snapshot(&rt, &ctrl_loop, &children);
+                        sync_windows_snapshot(&rt, &ctrl_loop, &children, &tabbed_wins);
                         return;
                     }
                 }
@@ -7909,7 +8597,7 @@ fn main() {
                     let wid = g.window.id();
                     gemini_wins.insert(acc_id, wid);
                     children.insert(wid, g);
-                    sync_windows_snapshot(&rt, &ctrl_loop, &children);
+                    sync_windows_snapshot(&rt, &ctrl_loop, &children, &tabbed_wins);
                 } else {
                     open_url_in_browser("https://gemini.google.com/app");
                 }
@@ -7940,6 +8628,11 @@ fn main() {
                     .values()
                     .filter(|w| w.kind == "notebooklm" && w.custom_title.is_none())
                     .count()
+                    + tabbed_wins
+                        .values()
+                        .flat_map(|tw| tw.tabs.iter())
+                        .filter(|t| t.kind == "notebooklm" && t.custom_title.is_none())
+                        .count()
                     + 1;
                 let label = format_notebook_title(
                     auto_next_idx,
@@ -7949,35 +8642,53 @@ fn main() {
                 let nb_url = nb_url_opt
                     .filter(|u| u.starts_with("https://notebooklm.google.com"))
                     .unwrap_or_else(|| "https://notebooklm.google.com/".to_string());
-                let area = current_monitor_work_area_for_window(&window);
-                let spec = compute_adaptive_window_geometry(area);
+                let seed = TabSeed {
+                    id,
+                    kind: "notebooklm".into(),
+                    title: label,
+                    custom_title,
+                    url: nb_url.clone(),
+                    seq: seq_counter,
+                    files,
+                    created_at: chrono::Local::now().format("%H:%M").to_string(),
+                };
                 let ctx = get_or_create_account_context(&mut google_contexts, &ctrl_loop.install_dir, &acc_id);
-                if let Some(win) = spawn_google_child_window_opts(
-                    target,
-                    child_ipc_proxy.clone(),
-                    ctx,
-                    ChildWinSpawnOpts {
-                        id,
-                        kind: "notebooklm",
-                        account_id: &acc_id,
-                        account_label: &acc_label,
-                        title: &label,
-                        custom_title,
-                        url: &nb_url,
-                        logical_size: (spec.notebook_w, spec.notebook_h),
-                        cascade_index: auto_next_idx,
-                        seq: seq_counter,
-                        files,
-                        extra_init_script: None,
-                        initial_physical_rect: None,
-                        initially_visible: true,
-                        dark_mode: current_dark_mode,
-                    },
-                ) {
-                    let wid = win.window.id();
-                    children.insert(wid, win);
-                    renumber_notebook_windows(&mut children);
-                    sync_windows_snapshot(&rt, &ctrl_loop, &children);
+                let target_host = tabbed_wins
+                    .iter()
+                    .filter(|(_, tw)| tw.account_id == acc_id)
+                    .max_by_key(|(_, tw)| tw.last_focused_seq)
+                    .map(|(wid, _)| *wid);
+
+                let opened = if let Some(host_wid) = target_host {
+                    tabbed_wins
+                        .get_mut(&host_wid)
+                        .map(|tw| add_tab_to_window(tw, child_ipc_proxy.clone(), ctx, seed, current_dark_mode))
+                        .unwrap_or(false)
+                } else {
+                    let area = current_monitor_work_area_for_window(&window);
+                    let spec = compute_adaptive_window_geometry(area);
+                    if let Some(tw) = spawn_tabbed_window(
+                        target,
+                        child_ipc_proxy.clone(),
+                        ctx,
+                        &acc_id,
+                        &acc_label,
+                        seed,
+                        (spec.browser_w, spec.browser_h),
+                        auto_next_idx,
+                        None,
+                        current_dark_mode,
+                    ) {
+                        let wid = tw.window.id();
+                        tabbed_wins.insert(wid, tw);
+                        true
+                    } else {
+                        false
+                    }
+                };
+                if opened {
+                    renumber_notebook_windows(&mut children, &mut tabbed_wins, current_dark_mode);
+                    sync_windows_snapshot(&rt, &ctrl_loop, &children, &tabbed_wins);
                 } else {
                     open_url_in_browser(&nb_url);
                 }
@@ -8034,7 +8745,7 @@ fn main() {
                                     .evaluate_script(&build_translate_populate_js(txt));
                             }
                         }
-                        sync_windows_snapshot(&rt, &ctrl_loop, &children);
+                        sync_windows_snapshot(&rt, &ctrl_loop, &children, &tabbed_wins);
                         return;
                     }
                 }
@@ -8084,7 +8795,7 @@ fn main() {
                     let wid = win.window.id();
                     translate_wins.insert(acc_id, wid);
                     children.insert(wid, win);
-                    sync_windows_snapshot(&rt, &ctrl_loop, &children);
+                    sync_windows_snapshot(&rt, &ctrl_loop, &children, &tabbed_wins);
                 } else {
                     open_url_in_browser(&tr_url);
                 }
@@ -8115,11 +8826,19 @@ fn main() {
                         let host = url::Url::parse(&br_url)
                             .ok()
                             .and_then(|p| p.host_str().map(|s| s.to_string()))
-                            .unwrap_or_else(|| "内置浏览器".to_string());
+                            .unwrap_or_else(|| "网页".to_string());
                         if host.contains("youtube.com") || host == "youtu.be" {
                             "YouTube".to_string()
+                        } else if host.contains("mail.google.com") {
+                            "Gmail".to_string()
+                        } else if host.contains("drive.google.com") {
+                            "Google Drive".to_string()
+                        } else if host.contains("github.com") {
+                            "GitHub".to_string()
+                        } else if host.contains("google.com") {
+                            "Google".to_string()
                         } else {
-                            format!("内置浏览器 · {}", host)
+                            host
                         }
                     }
                 };
@@ -8128,34 +8847,52 @@ fn main() {
                 } else {
                     format!("{} [{}]", base_title, acc_label)
                 };
-                let area = current_monitor_work_area_for_window(&window);
-                let spec = compute_adaptive_window_geometry(area);
+                let seed = TabSeed {
+                    id,
+                    kind: "browser".into(),
+                    title: full_title,
+                    custom_title,
+                    url: br_url.clone(),
+                    seq: seq_counter,
+                    files: Vec::new(),
+                    created_at: chrono::Local::now().format("%H:%M").to_string(),
+                };
                 let ctx = get_or_create_account_context(&mut google_contexts, &ctrl_loop.install_dir, &acc_id);
-                if let Some(win) = spawn_google_child_window_opts(
-                    target,
-                    child_ipc_proxy.clone(),
-                    ctx,
-                    ChildWinSpawnOpts {
-                        id,
-                        kind: "browser",
-                        account_id: &acc_id,
-                        account_label: &acc_label,
-                        title: &full_title,
-                        custom_title,
-                        url: &br_url,
-                        logical_size: (spec.browser_w, spec.browser_h),
-                        cascade_index: browser_counter,
-                        seq: seq_counter,
-                        files: Vec::new(),
-                        extra_init_script: None,
-                        initial_physical_rect: None,
-                        initially_visible: true,
-                        dark_mode: current_dark_mode,
-                    },
-                ) {
-                    let wid = win.window.id();
-                    children.insert(wid, win);
-                    sync_windows_snapshot(&rt, &ctrl_loop, &children);
+                let target_host = tabbed_wins
+                    .iter()
+                    .filter(|(_, tw)| tw.account_id == acc_id)
+                    .max_by_key(|(_, tw)| tw.last_focused_seq)
+                    .map(|(wid, _)| *wid);
+
+                let opened = if let Some(host_wid) = target_host {
+                    tabbed_wins
+                        .get_mut(&host_wid)
+                        .map(|tw| add_tab_to_window(tw, child_ipc_proxy.clone(), ctx, seed, current_dark_mode))
+                        .unwrap_or(false)
+                } else {
+                    let area = current_monitor_work_area_for_window(&window);
+                    let spec = compute_adaptive_window_geometry(area);
+                    if let Some(tw) = spawn_tabbed_window(
+                        target,
+                        child_ipc_proxy.clone(),
+                        ctx,
+                        &acc_id,
+                        &acc_label,
+                        seed,
+                        (spec.browser_w, spec.browser_h),
+                        browser_counter,
+                        None,
+                        current_dark_mode,
+                    ) {
+                        let wid = tw.window.id();
+                        tabbed_wins.insert(wid, tw);
+                        true
+                    } else {
+                        false
+                    }
+                };
+                if opened {
+                    sync_windows_snapshot(&rt, &ctrl_loop, &children, &tabbed_wins);
                 } else {
                     open_url_in_browser(&br_url);
                 }
@@ -8228,7 +8965,7 @@ fn main() {
                     "sent" => {
                         if let Some(wid) = feedback_mail_win.take() {
                             children.remove(&wid);
-                            sync_windows_snapshot(&rt, &ctrl_loop, &children);
+                            sync_windows_snapshot(&rt, &ctrl_loop, &children, &tabbed_wins);
                         }
                         ctrl_loop.logger.ok("SUPPORT", "问题反馈邮件已通过当前账号成功发送");
                     }
@@ -8297,7 +9034,7 @@ fn main() {
                             url_json
                         ));
                     }
-                    sync_windows_snapshot(&rt, &ctrl_loop, &children);
+                    sync_windows_snapshot(&rt, &ctrl_loop, &children, &tabbed_wins);
                 } else {
                     seq_counter += 1;
                     let ctx = get_or_create_account_context(&mut google_contexts, &ctrl_loop.install_dir, &account_id);
@@ -8325,7 +9062,7 @@ fn main() {
                     ) {
                         let wid = win.window.id();
                         children.insert(wid, win);
-                        sync_windows_snapshot(&rt, &ctrl_loop, &children);
+                        sync_windows_snapshot(&rt, &ctrl_loop, &children, &tabbed_wins);
                     }
                 }
             }
@@ -8369,18 +9106,21 @@ fn main() {
             }
 
             Event::UserEvent(AppEvent::LogoutAccount) => {
-                // Wipe live WebView2 cookie jar before tearing down shared Google child windows
+                // Wipe live WebView2 cookie jar before tearing down shared Google child/tabbed windows
                 if let Some(first_child) = children.values().next() {
                     clear_webview_cookies_live(&first_child.webview);
+                } else if let Some(first_tab) = tabbed_wins.values().flat_map(|tw| tw.tabs.iter()).next() {
+                    clear_webview_cookies_live(&first_tab.webview);
                 }
                 children.clear();
+                tabbed_wins.clear();
                 gemini_wins.clear();
                 translate_wins.clear();
                 tray_hidden_sidecar = None;
                 feedback_mail_win = None;
                 google_contexts.clear();
                 clear_webview_session_cookies(&ctrl_loop.install_dir);
-                sync_windows_snapshot(&rt, &ctrl_loop, &children);
+                sync_windows_snapshot(&rt, &ctrl_loop, &children, &tabbed_wins);
                 if let Some(ref wv) = webview_opt {
                     let _ = wv.evaluate_script("window.pollStatus && window.pollStatus();");
                 }
@@ -8391,6 +9131,13 @@ fn main() {
                     let _ = w
                         .webview
                         .evaluate_script("window.__e2aDetectAccount && window.__e2aDetectAccount(true);");
+                }
+                for tw in tabbed_wins.values() {
+                    for tab in &tw.tabs {
+                        let _ = tab
+                            .webview
+                            .evaluate_script("window.__e2aDetectAccount && window.__e2aDetectAccount(true);");
+                    }
                 }
             }
 
@@ -8462,7 +9209,12 @@ fn main() {
                             w.account_label = changed_win_tag.1.clone();
                         }
                     }
-                    sync_windows_snapshot(&rt, &ctrl_loop, &children);
+                    for tw in tabbed_wins.values_mut() {
+                        if tw.account_id == account_id {
+                            tw.account_label = changed_win_tag.1.clone();
+                        }
+                    }
+                    sync_windows_snapshot(&rt, &ctrl_loop, &children, &tabbed_wins);
                 }
             }
 
@@ -8541,13 +9293,310 @@ fn main() {
                                 } else if removed.kind == "translate" {
                                     translate_wins.retain(|_, v| *v != wid);
                                 } else if removed.kind == "notebooklm" {
-                                    renumber_notebook_windows(&mut children);
+                                    renumber_notebook_windows(&mut children, &mut tabbed_wins, current_dark_mode);
                                 }
                             }
                         }
                         _ => {}
                     }
-                    sync_windows_snapshot(&rt, &ctrl_loop, &children);
+                    sync_windows_snapshot(&rt, &ctrl_loop, &children, &tabbed_wins);
+                } else {
+                    let found_tab_win = tabbed_wins
+                        .iter()
+                        .find(|(_, tw)| tw.tabs.iter().any(|t| t.id == id))
+                        .map(|(wid, _)| *wid);
+                    if let Some(twid) = found_tab_win {
+                        match action.as_str() {
+                            "focus" | "toggle" => {
+                                seq_counter += 1;
+                                if let Some(tw) = tabbed_wins.get_mut(&twid) {
+                                    tw.active_tab_id = id.clone();
+                                    tw.last_focused_seq = seq_counter;
+                                    layout_tabbed_window(tw);
+                                    sync_tabbar_ui(tw, current_dark_mode);
+                                    tw.window.set_visible(true);
+                                    tw.window.set_minimized(false);
+                                    #[cfg(target_os = "windows")]
+                                    force_bring_window_to_front(tw.window.hwnd());
+                                    tw.window.set_focus();
+                                }
+                            }
+                            "pin" => {
+                                if let Some(tw) = tabbed_wins.get_mut(&twid) {
+                                    tw.always_on_top = !tw.always_on_top;
+                                    tw.window.set_always_on_top(tw.always_on_top);
+                                    sync_tabbar_ui(tw, current_dark_mode);
+                                }
+                            }
+                            "close" => {
+                                let _ = child_ipc_proxy.send_event(AppEvent::TabClose {
+                                    win_id: twid,
+                                    tab_id: id,
+                                });
+                            }
+                            _ => {}
+                        }
+                        sync_windows_snapshot(&rt, &ctrl_loop, &children, &tabbed_wins);
+                    }
+                }
+            }
+
+            Event::UserEvent(AppEvent::TabBarReady { win_id }) => {
+                if let Some(tw) = tabbed_wins.get(&win_id) {
+                    layout_tabbed_window(tw);
+                    sync_tabbar_ui(tw, current_dark_mode);
+                }
+            }
+
+            Event::UserEvent(AppEvent::TabSelect { win_id, tab_id }) => {
+                seq_counter += 1;
+                if let Some(tw) = tabbed_wins.get_mut(&win_id) {
+                    if tw.tabs.iter().any(|t| t.id == tab_id) {
+                        tw.active_tab_id = tab_id;
+                        tw.last_focused_seq = seq_counter;
+                        layout_tabbed_window(tw);
+                        sync_tabbar_ui(tw, current_dark_mode);
+                    }
+                }
+            }
+
+            Event::UserEvent(AppEvent::TabClose { win_id, tab_id }) => {
+                let mut should_remove_win = false;
+                let mut closed_nb = false;
+                if let Some(tw) = tabbed_wins.get_mut(&win_id) {
+                    if let Some(pos) = tw.tabs.iter().position(|t| t.id == tab_id) {
+                        let removed = tw.tabs.remove(pos);
+                        closed_nb = removed.kind == "notebooklm";
+                        if tw.tabs.is_empty() {
+                            should_remove_win = true;
+                        } else {
+                            if tw.active_tab_id == tab_id {
+                                let next_idx = pos.min(tw.tabs.len() - 1);
+                                tw.active_tab_id = tw.tabs[next_idx].id.clone();
+                            }
+                            layout_tabbed_window(tw);
+                            sync_tabbar_ui(tw, current_dark_mode);
+                        }
+                    }
+                }
+                if should_remove_win {
+                    tabbed_wins.remove(&win_id);
+                }
+                if closed_nb {
+                    renumber_notebook_windows(&mut children, &mut tabbed_wins, current_dark_mode);
+                }
+                sync_windows_snapshot(&rt, &ctrl_loop, &children, &tabbed_wins);
+                if let Some(ref wv) = webview_opt {
+                    let _ = wv.evaluate_script("window.pollStatus && window.pollStatus();");
+                }
+            }
+
+            Event::UserEvent(AppEvent::TabReorder {
+                win_id,
+                tab_id,
+                to_index,
+            }) => {
+                if let Some(tw) = tabbed_wins.get_mut(&win_id) {
+                    if let Some(from) = tw.tabs.iter().position(|t| t.id == tab_id) {
+                        let target_idx = to_index.min(tw.tabs.len().saturating_sub(1));
+                        if from != target_idx {
+                            let item = tw.tabs.remove(from);
+                            tw.tabs.insert(target_idx, item);
+                            sync_tabbar_ui(tw, current_dark_mode);
+                        }
+                    }
+                }
+            }
+
+            Event::UserEvent(AppEvent::TabDetachOrMerge {
+                source_win_id,
+                tab_id,
+                screen_x,
+                screen_y,
+                force_new_window,
+            }) => {
+                let Some(src_info) = tabbed_wins.get(&source_win_id).and_then(|tw| {
+                    let pos = tw.tabs.iter().position(|t| t.id == tab_id)?;
+                    let t = &tw.tabs[pos];
+                    let live_url = t
+                        .webview
+                        .url()
+                        .ok()
+                        .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+                        .unwrap_or_else(|| t.url.clone());
+                    let sf = tw.window.scale_factor().max(1.0);
+                    Some((
+                        tw.tabs.len(),
+                        tw.account_id.clone(),
+                        tw.account_label.clone(),
+                        sf,
+                        TabSeed {
+                            id: t.id.clone(),
+                            kind: t.kind.clone(),
+                            title: t.title.clone(),
+                            custom_title: t.custom_title.clone(),
+                            url: live_url,
+                            seq: t.seq,
+                            files: t.files.clone(),
+                            created_at: t.created_at.clone(),
+                        },
+                    ))
+                }) else {
+                    return;
+                };
+                let (src_len, acc_id, acc_label, sf, seed) = src_info;
+                let (phys_x, phys_y) = get_cursor_physical_pos().unwrap_or_else(|| {
+                    ((screen_x as f64 * sf).round() as i32, (screen_y as f64 * sf).round() as i32)
+                });
+                let merge_target = if force_new_window {
+                    None
+                } else {
+                    find_tabbed_merge_target(&tabbed_wins, source_win_id, phys_x, phys_y)
+                };
+
+                if merge_target.is_none() && src_len <= 1 {
+                    return;
+                }
+
+                let mut remove_src_win = false;
+                if let Some(src_tw) = tabbed_wins.get_mut(&source_win_id) {
+                    if let Some(pos) = src_tw.tabs.iter().position(|t| t.id == tab_id) {
+                        src_tw.tabs.remove(pos);
+                        if src_tw.tabs.is_empty() {
+                            remove_src_win = true;
+                        } else {
+                            if src_tw.active_tab_id == tab_id {
+                                let next_idx = pos.min(src_tw.tabs.len() - 1);
+                                src_tw.active_tab_id = src_tw.tabs[next_idx].id.clone();
+                            }
+                            layout_tabbed_window(src_tw);
+                            sync_tabbar_ui(src_tw, current_dark_mode);
+                        }
+                    }
+                }
+                if remove_src_win {
+                    tabbed_wins.remove(&source_win_id);
+                }
+
+                let ctx = get_or_create_account_context(&mut google_contexts, &ctrl_loop.install_dir, &acc_id);
+                if let Some(dst_wid) = merge_target {
+                    if let Some(dst_tw) = tabbed_wins.get_mut(&dst_wid) {
+                        let _ = add_tab_to_window(dst_tw, child_ipc_proxy.clone(), ctx, seed, current_dark_mode);
+                    }
+                } else {
+                    let area = current_monitor_work_area_for_window(&window);
+                    let spec = compute_adaptive_window_geometry(area);
+                    let drop_pos = if force_new_window {
+                        None
+                    } else {
+                        let dx = (phys_x - (160.0 * sf).round() as i32)
+                            .clamp(area.x, area.x + area.width as i32 - 360);
+                        let dy = (phys_y - (26.0 * sf).round() as i32)
+                            .clamp(area.y, area.y + area.height as i32 - 260);
+                        Some(PhysicalPosition::new(dx, dy))
+                    };
+                    if let Some(new_tw) = spawn_tabbed_window(
+                        target,
+                        child_ipc_proxy.clone(),
+                        ctx,
+                        &acc_id,
+                        &acc_label,
+                        seed,
+                        (spec.browser_w, spec.browser_h),
+                        tabbed_wins.len() + 1,
+                        drop_pos,
+                        current_dark_mode,
+                    ) {
+                        let new_wid = new_tw.window.id();
+                        tabbed_wins.insert(new_wid, new_tw);
+                    }
+                }
+                sync_windows_snapshot(&rt, &ctrl_loop, &children, &tabbed_wins);
+            }
+
+            Event::UserEvent(AppEvent::TabNav { win_id, action }) => {
+                if let Some(tw) = tabbed_wins.get(&win_id) {
+                    if let Some(tab) = tw.tabs.iter().find(|t| t.id == tw.active_tab_id) {
+                        let js = match action.as_str() {
+                            "back" => "history.back();",
+                            "forward" => "history.forward();",
+                            "reload" => "location.reload();",
+                            _ => "",
+                        };
+                        if !js.is_empty() {
+                            let _ = tab.webview.evaluate_script(js);
+                        }
+                    }
+                }
+            }
+
+            Event::UserEvent(AppEvent::TabNew { win_id, kind }) => {
+                let Some((acc_id, acc_label)) = tabbed_wins
+                    .get(&win_id)
+                    .map(|tw| (tw.account_id.clone(), tw.account_label.clone()))
+                else {
+                    return;
+                };
+                seq_counter += 1;
+                if let Some(tw) = tabbed_wins.get_mut(&win_id) {
+                    tw.last_focused_seq = seq_counter;
+                }
+                if kind == "notebooklm" {
+                    let _ = child_ipc_proxy.send_event(AppEvent::SpawnNotebook {
+                        title: None,
+                        url: None,
+                        files: Vec::new(),
+                        account_id: Some(acc_id),
+                        account_label: Some(acc_label),
+                    });
+                } else {
+                    let _ = child_ipc_proxy.send_event(AppEvent::OpenBrowser {
+                        url: "https://www.google.com".into(),
+                        title: Some("Google".into()),
+                        account_id: acc_id,
+                        account_label: acc_label,
+                    });
+                }
+            }
+
+            Event::UserEvent(AppEvent::TabPinToggle { win_id }) => {
+                if let Some(tw) = tabbed_wins.get_mut(&win_id) {
+                    tw.always_on_top = !tw.always_on_top;
+                    tw.window.set_always_on_top(tw.always_on_top);
+                    sync_tabbar_ui(tw, current_dark_mode);
+                    sync_windows_snapshot(&rt, &ctrl_loop, &children, &tabbed_wins);
+                }
+            }
+
+            Event::UserEvent(AppEvent::TabTitleChanged {
+                win_id,
+                tab_id,
+                title,
+            }) => {
+                let mut updated = false;
+                if let Some(tw) = tabbed_wins.get_mut(&win_id) {
+                    if let Some(tab) = tw.tabs.iter_mut().find(|t| t.id == tab_id) {
+                        if let Some(clean) = clean_display_tab_title(&title, &tab.kind) {
+                            let next_title = if tw.account_label.is_empty() {
+                                clean
+                            } else {
+                                format!("{} [{}]", clean, tw.account_label)
+                            };
+                            if tab.title != next_title {
+                                tab.title = next_title;
+                                if tab.kind == "notebooklm" {
+                                    tab.custom_title = Some(tab.title.split(" [").next().unwrap_or(&tab.title).to_string());
+                                }
+                                updated = true;
+                            }
+                        }
+                    }
+                    if updated {
+                        sync_tabbar_ui(tw, current_dark_mode);
+                    }
+                }
+                if updated {
+                    sync_windows_snapshot(&rt, &ctrl_loop, &children, &tabbed_wins);
                 }
             }
 
@@ -8640,7 +9689,7 @@ fn main() {
                 match exit_mode {
                     ExitSaveMode::Ask => {
                         if let Some(ref wv) = webview_opt {
-                            let names = summarize_open_windows_for_exit(&children, tray_hidden_sidecar);
+                            let names = summarize_open_windows_for_exit(&children, &tabbed_wins, tray_hidden_sidecar);
                             window.set_visible(true);
                             window.set_minimized(false);
                             window.set_focus();
@@ -8654,12 +9703,13 @@ fn main() {
                             ));
                         } else {
                             children.clear();
+                            tabbed_wins.clear();
                             rt.block_on(ctrl_loop.cleanup_before_exit());
                             *cf = ControlFlow::Exit;
                         }
                     }
                     ExitSaveMode::AlwaysSave => {
-                        let session = capture_open_windows_session(&children, tray_hidden_sidecar);
+                        let session = capture_open_windows_session(&children, &tabbed_wins, tray_hidden_sidecar);
                         rt.block_on(async {
                             let mut st = ctrl_loop.local_state.write().await;
                             st.saved_window_session = if session.windows.is_empty() {
@@ -8670,6 +9720,7 @@ fn main() {
                             let _ = st.save();
                         });
                         children.clear();
+                        tabbed_wins.clear();
                         rt.block_on(ctrl_loop.cleanup_before_exit());
                         *cf = ControlFlow::Exit;
                     }
@@ -8682,6 +9733,7 @@ fn main() {
                             }
                         });
                         children.clear();
+                        tabbed_wins.clear();
                         rt.block_on(ctrl_loop.cleanup_before_exit());
                         *cf = ControlFlow::Exit;
                     }
@@ -8693,7 +9745,7 @@ fn main() {
                 dont_ask_again,
             }) => {
                 let session = if save_windows {
-                    Some(capture_open_windows_session(&children, tray_hidden_sidecar))
+                    Some(capture_open_windows_session(&children, &tabbed_wins, tray_hidden_sidecar))
                 } else {
                     None
                 };
@@ -8710,12 +9762,14 @@ fn main() {
                     let _ = st.save();
                 });
                 children.clear();
+                tabbed_wins.clear();
                 rt.block_on(ctrl_loop.cleanup_before_exit());
                 *cf = ControlFlow::Exit;
             }
 
             Event::UserEvent(AppEvent::Quit) => {
                 children.clear();
+                tabbed_wins.clear();
                 rt.block_on(ctrl_loop.cleanup_before_exit());
                 *cf = ControlFlow::Exit;
             }
@@ -9358,6 +10412,28 @@ mod tests {
         assert!(!ProxyTarget::ExternalPort(7897).is_builtin());
         assert_eq!(ProxyTarget::ExternalTun.port(), None);
         assert!(!ProxyTarget::ExternalTun.is_builtin());
+    }
+
+    #[test]
+    fn gemini_prompt_injection_avoids_duplicate_insert_text_event() {
+        let js = build_gemini_prompt_injection_js("教我gdb", false, true);
+        assert!(js.contains("window.top !== window.self"));
+        assert!(js.contains("document.execCommand('insertText', false, txt)"));
+        // Must NEVER dispatch a synthetic InputEvent with inputType:'insertText' after execCommand
+        assert!(!js.contains("inputType: 'insertText'"));
+    }
+
+    #[test]
+    fn clean_display_tab_title_strips_notebooklm_suffix_and_keeps_generic_default() {
+        assert_eq!(clean_display_tab_title("NotebookLM", "notebooklm"), None);
+        assert_eq!(
+            clean_display_tab_title("量子力学笔记 - NotebookLM", "notebooklm").as_deref(),
+            Some("量子力学笔记")
+        );
+        assert_eq!(
+            clean_display_tab_title("rust tokio - Google 搜索", "browser").as_deref(),
+            Some("rust tokio - Google 搜索")
+        );
     }
 
     #[test]

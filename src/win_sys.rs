@@ -1706,6 +1706,20 @@ $s3.Save();"#,
         }
     }
 
+    /// Query current physical screen cursor position via Win32 `GetCursorPos` (DPI-accurate).
+    pub fn get_cursor_physical_pos() -> Option<(i32, i32)> {
+        use windows_sys::Win32::Foundation::POINT;
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+        unsafe {
+            let mut pt = POINT { x: 0, y: 0 };
+            if GetCursorPos(&mut pt) != 0 {
+                Some((pt.x, pt.y))
+            } else {
+                None
+            }
+        }
+    }
+
     /// Query the exact visible window frame rectangle (excluding Windows 10/11 DWM invisible
     /// resize shadow borders) as `(left, top, right, bottom)` in physical screen pixels.
     pub fn get_dwm_visible_rect(hwnd: isize) -> Option<(i32, i32, i32, i32)> {
@@ -2245,6 +2259,10 @@ mod platform_impl {
     }
 
     pub fn get_window_monitor_work_area(_hwnd: isize, _scale_factor: f64) -> Option<MonitorWorkArea> {
+        None
+    }
+
+    pub fn get_cursor_physical_pos() -> Option<(i32, i32)> {
         None
     }
 

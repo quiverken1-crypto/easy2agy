@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tabs</title>
+<style>
+:root {
+  --bar-bg: #0D1017;
+  --bar-border: rgba(255,255,255,0.08);
+  --tab-bg: transparent;
+  --tab-hover: rgba(255,255,255,0.06);
+  --tab-active: rgba(255,255,255,0.12);
+  --tab-active-border: rgba(255,255,255,0.16);
+  --fg: #F1F4FA;
+  --fg-2: #9AA3B6;
+  --fg-3: #646E84;
+  --accent: #4C8EFF;
+  --accent-soft: rgba(76,142,255,0.18);
+  --err: #F87171;
+  --err-soft: rgba(248,113,113,0.16);
+}
+[data-theme="light"] {
+  --bar-bg: #F3F5F8;
+  --bar-border: rgba(15,23,42,0.09);
+  --tab-bg: transparent;
+  --tab-hover: rgba(15,23,42,0.05);
+  --tab-active: #FFFFFF;
+  --tab-active-border: rgba(15,23,42,0.12);
+  --fg: #111827;
+  --fg-2: #4B5563;
+  --fg-3: #8B95A7;
+  --accent: #2563EB;
+  --accent-soft: rgba(37,99,235,0.12);
+  --err: #DC2626;
+  --err-soft: rgba(220,38,38,0.12);
+}
+* { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
+html, body {
+  width: 100%; height: 100%; overflow: hidden;
+  background: var(--bar-bg); color: var(--fg);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  font-size: 12.5px;
+}
+.bar {
+  width: 100%; height: 100%;
+  display: flex; align-items: center; gap: 6px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--bar-border);
+  position: relative;
+}
+.nav-acts {
+  display: flex; align-items: center; gap: 2px; flex-shrink: 0;
+}
+.icon-btn {
+  width: 26px; height: 26px; border-radius: 7px; border: none;
+  background: transparent; color: var(--fg-2);
+  display: inline-flex; align-items: center; justify-content: center;
+  cursor: pointer; flex-shrink: 0;
+  transition: background .14s ease, color .14s ease, transform .12s ease;
+}
+.icon-btn:hover { background: var(--tab-hover); color: var(--fg); }
+.icon-btn:active { transform: scale(0.93); }
+.icon-btn.pin-on { color: var(--accent); background: var(--accent-soft); }
+
+.sep {
+  width: 1px; height: 15px; background: var(--bar-border); flex-shrink: 0; margin: 0 2px;
+}
+
+.tabs-scroll {
+  flex: 1; min-width: 0; height: 100%;
+  display: flex; align-items: center; gap: 4px;
+  overflow-x: auto; overflow-y: hidden;
+  padding: 4px 0;
+}
+.tabs-scroll::-webkit-scrollbar { height: 0; display: none; }
+
+.tab {
+  position: relative;
+  height: 30px; min-width: 84px; max-width: 210px; flex: 0 1 178px;
+  padding: 0 6px 0 9px; border-radius: 9px;
+  border: 1px solid transparent;
+  background: var(--tab-bg); color: var(--fg-2);
+  display: inline-flex; align-items: center; gap: 6px;
+  cursor: pointer; touch-action: none;
+  transition: background .15s ease, color .15s ease, border-color .15s ease, transform .18s cubic-bezier(0.22,1,0.36,1), box-shadow .18s ease;
+}
+.tab:hover { background: var(--tab-hover); color: var(--fg); }
+.tab.active {
+  background: var(--tab-active); color: var(--fg);
+  border-color: var(--tab-active-border);
+  box-shadow: 0 1px 4px rgba(0,0,0,0.14);
+}
+[data-theme="light"] .tab.active { box-shadow: 0 1px 3px rgba(15,23,42,0.08); }
+.tab.dragging { opacity: 0.72; transform: scale(0.97); }
+.tab.detaching {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--fg);
+  box-shadow: 0 0 0 2px rgba(76,142,255,0.22);
+}
+
+.tab-ico {
+  width: 14px; height: 14px; flex-shrink: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  opacity: 0.86;
+}
+.tab-title {
+  flex: 1; min-width: 0;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-size: 12px; font-weight: 500; letter-spacing: -0.005em;
+}
+.tab-acts {
+  display: inline-flex; align-items: center; gap: 1px; flex-shrink: 0;
+}
+.tab-mini {
+  width: 18px; height: 18px; border-radius: 5px; border: none;
+  background: transparent; color: var(--fg-3);
+  display: inline-flex; align-items: center; justify-content: center;
+  cursor: pointer; opacity: 0;
+  transition: opacity .12s ease, background .12s ease, color .12s ease;
+}
+.tab:hover .tab-mini, .tab.active .tab-mini { opacity: 0.82; }
+.tab-mini:hover { opacity: 1 !important; background: var(--tab-hover); color: var(--fg); }
+.tab-mini.close:hover { background: var(--err-soft); color: var(--err); }
+.tab-mini.detach { display: none; }
+.bar.multi .tab-mini.detach { display: inline-flex; }
+
+.add-group {
+  display: flex; align-items: center; gap: 3px; flex-shrink: 0;
+}
+.add-pill {
+  height: 26px; padding: 0 8px; border-radius: 7px;
+  border: 1px solid transparent; background: transparent; color: var(--fg-2);
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 11.5px; font-weight: 500; cursor: pointer; white-space: nowrap;
+  transition: background .14s ease, color .14s ease, border-color .14s ease;
+}
+.add-pill:hover { background: var(--tab-hover); color: var(--fg); border-color: var(--bar-border); }
+
+.detach-hint {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  padding: 3px 11px; border-radius: 999px;
+  background: var(--accent); color: #fff;
+  font-size: 11.5px; font-weight: 560; letter-spacing: 0.01em;
+  pointer-events: none; opacity: 0;
+  box-shadow: 0 4px 14px rgba(37,99,235,0.38);
+  transition: opacity .15s ease;
+  white-space: nowrap; z-index: 20;
+}
+.detach-hint.show { opacity: 1; }
+</style>
+</head>
+<body>
+<div class="bar" id="bar">
+  <div class="nav-acts">
+    <button class="icon-btn" title="后退" onclick="navAct('back')">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+    </button>
+    <button class="icon-btn" title="前进" onclick="navAct('forward')">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+    </button>
+    <button class="icon-btn" title="刷新" onclick="navAct('reload')">
+      <svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+    </button>
+  </div>
+  <div class="sep"></div>
+  <div class="tabs-scroll" id="tabsScroll" ondblclick="if(event.target===this) newTab('web')"></div>
+  <div class="add-group">
+    <button class="add-pill" title="新建 NotebookLM 标签页" onclick="newTab('notebooklm')">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      <span>笔记本</span>
+    </button>
+    <button class="add-pill" title="新建网页标签页 (Google)" onclick="newTab('web')">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      <span>网页</span>
+    </button>
+    <div class="sep"></div>
+    <button class="icon-btn" id="btnPin" title="窗口置顶" onclick="togglePin()">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 1 1 0 0 0 1-1V4H7v1a1 1 0 0 0 1 1 1 1 0 0 1 1 1z"/></svg>
+    </button>
+  </div>
+  <div class="detach-hint" id="detachHint">松开拆分为独立窗口</div>
+</div>
+
+<script>
+const ICO_NB = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>';
+const ICO_WEB = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><line x1="3" y1="12" x2="21" y2="12"/><path d="M12 3a14 14 0 0 1 0 18 14 14 0 0 1 0-18"/></svg>';
+const ICO_DETACH = '<svg width="11.5" height="11.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M10 14L21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>';
+const ICO_CLOSE = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>';
+
+let state = { tabs: [], active_id: '', pinned: false, dark: true };
+let drag = null;
+
+function post(obj) {
+  try {
+    if (window.ipc && window.ipc.postMessage) {
+      window.ipc.postMessage(JSON.stringify(obj));
+    }
+  } catch (e) {}
+}
+
+function navAct(action) { post({ type: 'tab_nav', action }); }
+function newTab(kind) { post({ type: 'tab_new', kind }); }
+function togglePin() { post({ type: 'tab_pin' }); }
+function closeTab(id) { post({ type: 'tab_close', tab_id: id }); }
+function detachTabNow(id) { post({ type: 'tab_detach_click', tab_id: id }); }
+
+function esc(s) {
+  return String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function renderTabs() {
+  document.documentElement.setAttribute('data-theme', state.dark ? 'dark' : 'light');
+  const bar = document.getElementById('bar');
+  bar.classList.toggle('multi', state.tabs.length > 1);
+  const pinBtn = document.getElementById('btnPin');
+  if (pinBtn) pinBtn.classList.toggle('pin-on', !!state.pinned);
+
+  const wrap = document.getElementById('tabsScroll');
+  wrap.innerHTML = state.tabs.map((t, idx) => {
+    const active = t.id === state.active_id ? ' active' : '';
+    const ico = t.kind === 'notebooklm' ? ICO_NB : ICO_WEB;
+    const tip = state.tabs.length > 1
+      ? `${t.title}（可左右拖动排序，向下拖出可拆分为独立窗口）`
+      : `${t.title}（拖到其他窗口标签栏可合并）`;
+    return `<div class="tab${active}" data-id="${esc(t.id)}" data-idx="${idx}" title="${esc(tip)}">
+      <span class="tab-ico">${ico}</span>
+      <span class="tab-title">${esc(t.title)}</span>
+      <span class="tab-acts">
+        <button class="tab-mini detach" title="拆分为独立窗口" onclick="event.stopPropagation(); detachTabNow('${esc(t.id)}')">${ICO_DETACH}</button>
+        <button class="tab-mini close" title="关闭标签页" onclick="event.stopPropagation(); closeTab('${esc(t.id)}')">${ICO_CLOSE}</button>
+      </span>
+    </div>`;
+  }).join('');
+
+  wrap.querySelectorAll('.tab').forEach(el => {
+    el.addEventListener('pointerdown', onTabPointerDown);
+    el.addEventListener('auxclick', e => {
+      if (e.button === 1) {
+        e.preventDefault();
+        closeTab(el.dataset.id);
+      }
+    });
+  });
+
+  const activeEl = wrap.querySelector('.tab.active');
+  if (activeEl && !drag) {
+    try { activeEl.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) {}
+  }
+}
+
+function onTabPointerDown(e) {
+  if (e.button !== 0) return;
+  if (e.target.closest('.tab-mini')) return;
+  const el = e.currentTarget;
+  const tabId = el.dataset.id;
+  if (!tabId) return;
+
+  // Immediate select on press for zero-latency feel
+  if (tabId !== state.active_id) {
+    state.active_id = tabId;
+    post({ type: 'tab_select', tab_id: tabId });
+  }
+
+  drag = {
+    el,
+    tabId,
+    pointerId: e.pointerId,
+    startX: e.clientX,
+    startY: e.clientY,
+    detaching: false,
+    moved: false,
+    lastReorderIdx: Number(el.dataset.idx)
+  };
+  try { el.setPointerCapture(e.pointerId); } catch (err) {}
+  el.addEventListener('pointermove', onTabPointerMove);
+  el.addEventListener('pointerup', onTabPointerUp);
+  el.addEventListener('pointercancel', onTabPointerUp);
+}
+
+function onTabPointerMove(e) {
+  if (!drag || e.pointerId !== drag.pointerId) return;
+  const dx = e.clientX - drag.startX;
+  const dy = e.clientY - drag.startY;
+  if (Math.abs(dx) > 6 || Math.abs(dy) > 6) drag.moved = true;
+
+  const hint = document.getElementById('detachHint');
+  const outsideY = Math.abs(dy) > 30 || e.clientY > 44 || e.clientY < -14;
+  drag.detaching = outsideY;
+  drag.el.classList.toggle('dragging', drag.moved && !outsideY);
+  drag.el.classList.toggle('detaching', outsideY);
+  if (hint) {
+    hint.textContent = state.tabs.length > 1
+      ? '松开拆分为独立窗口（拖到其他窗口顶栏可合并）'
+      : '拖到其他窗口标签栏即可合并';
+    hint.classList.toggle('show', outsideY);
+  }
+
+  if (!outsideY && Math.abs(dx) > 14 && state.tabs.length > 1) {
+    const items = [...document.querySelectorAll('#tabsScroll .tab')];
+    let targetIdx = drag.lastReorderIdx;
+    for (let i = 0; i < items.length; i++) {
+      const r = items[i].getBoundingClientRect();
+      if (e.clientX >= r.left && e.clientX <= r.right) {
+        targetIdx = i;
+        break;
+      }
+    }
+    if (targetIdx !== drag.lastReorderIdx) {
+      drag.lastReorderIdx = targetIdx;
+      post({ type: 'tab_reorder', tab_id: drag.tabId, to_index: targetIdx });
+    }
+  }
+}
+
+function onTabPointerUp(e) {
+  if (!drag || e.pointerId !== drag.pointerId) return;
+  const cur = drag;
+  drag = null;
+  try { cur.el.releasePointerCapture(cur.pointerId); } catch (err) {}
+  cur.el.removeEventListener('pointermove', onTabPointerMove);
+  cur.el.removeEventListener('pointerup', onTabPointerUp);
+  cur.el.removeEventListener('pointercancel', onTabPointerUp);
+  cur.el.classList.remove('dragging', 'detaching');
+  const hint = document.getElementById('detachHint');
+  if (hint) hint.classList.remove('show');
+
+  if (cur.detaching) {
+    post({
+      type: 'tab_drop_detach',
+      tab_id: cur.tabId,
+      screen_x: Math.round(e.screenX || 0),
+      screen_y: Math.round(e.screenY || 0)
+    });
+  }
+}
+
+window.__syncTabBar = function(next) {
+  if (!next) return;
+  state = {
+    tabs: Array.isArray(next.tabs) ? next.tabs : [],
+    active_id: next.active_id || '',
+    pinned: !!next.pinned,
+    dark: typeof next.dark === 'boolean' ? next.dark : state.dark
+  };
+  if (!drag) renderTabs();
+};
+
+window.__setTabTheme = function(dark) {
+  state.dark = !!dark;
+  document.documentElement.setAttribute('data-theme', state.dark ? 'dark' : 'light');
+};
+
+post({ type: 'tabbar_ready' });
+</script>
+</body>
+</html>

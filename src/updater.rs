@@ -17,11 +17,12 @@ const GITHUB_MIRRORS: &[&str] = &[
     "https://gh-proxy.com/",
 ];
 
-pub const CURRENT_CHANGELOG_TITLE: &str = "16:9 初始画幅、单焦点艺术工作台与无重叠浏览";
+pub const CURRENT_CHANGELOG_TITLE: &str = "空间动效焕新、多标签页可拆分窗口与输入去重修复";
 pub const CURRENT_CHANGELOG_ITEMS: &[&str] = &[
-    "窗口开启时默认精确 16:9 宽屏比例，打开后仍可自由拉伸调整任意大小",
-    "「工作台」焕新为与首页同源的极光单焦点画卷：悬停丝滑跟随下划线、先展四项点击再展开对应交互栏，支持直接向 Gemini 提问、剪贴板直译、NotebookLM 管理与共用账号 Google 搜索",
-    "彻底隔离内容滚动区与顶栏/底栏，任何页面滚动不再与顶部菜单栏重叠，线路页一屏展示更清爽",
+    "修复向 Gemini 自动输入提问时文字重复出现的问题",
+    "NotebookLM 与内置网页升级为统一多标签页窗口，支持顶栏切换、左右排序、向下拖出拆分为独立窗口或拖回合并",
+    "更名为更轻盈的「空间」并放大四项入口与交互栏，统一全站字号层级，去掉 X / Reddit 干扰入口",
+    "全面升级平滑动效：顶栏滑动指示条、三视图左右平滑过渡、四项点击自中央绽放展开（切换零上移抖动），以及按锚点方向平滑出入的账号/助手/设置抽屉",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
