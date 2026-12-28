@@ -145,7 +145,14 @@ ul.items li { margin-bottom: 4px; }
 
 <script>
 const TOKEN = "__EASY2AGY_TOKEN__";
-document.documentElement.setAttribute('data-theme', localStorage.getItem('easy2agy_theme') || 'dark');
+const _sysThemeQ = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+const _applySysTheme = () => {
+  const mode = localStorage.getItem('easy2agy_theme_mode') || 'system';
+  const eff = (mode === 'light' || mode === 'dark') ? mode : ((_sysThemeQ && _sysThemeQ.matches) ? 'dark' : 'light');
+  document.documentElement.setAttribute('data-theme', eff);
+};
+_applySysTheme();
+if (_sysThemeQ && _sysThemeQ.addEventListener) _sysThemeQ.addEventListener('change', _applySysTheme);
 
 async function api(path, method = 'GET', body = null) {
   const opts = { method, headers: { 'X-Easy2AGY-Token': TOKEN } };

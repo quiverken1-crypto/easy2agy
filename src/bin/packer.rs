@@ -378,20 +378,21 @@ fn main() {
     let port = rt.block_on(start_server(state)).unwrap();
     let url = format!("http://127.0.0.1:{}/?token={}", port, token);
 
+    let sys_dark = easy2agy::win_sys::is_system_dark_mode();
     let event_loop = EventLoop::new();
     let win_icon = WindowIcon::from_rgba(APP_ICON_RGBA.to_vec(), 32, 32).ok();
     let window = WindowBuilder::new()
         .with_title("Easy2AGY 家人专属安装包生成器")
         .with_inner_size(LogicalSize::new(780.0, 760.0))
         .with_min_inner_size(LogicalSize::new(660.0, 620.0))
-        .with_theme(Some(Theme::Dark))
+        .with_theme(Some(if sys_dark { Theme::Dark } else { Theme::Light }))
         .with_window_icon(win_icon)
         .build(&event_loop)
         .unwrap();
 
     let mut web_context = WebContext::new(Some(webview_data_dir("packer")));
     let wv = match WebViewBuilder::with_web_context(&mut web_context)
-        .with_background_color((19, 20, 22, 255))
+        .with_background_color(if sys_dark { (19, 20, 22, 255) } else { (246, 247, 249, 255) })
         .with_url(&url)
         .with_devtools(cfg!(debug_assertions))
         .build(&window)

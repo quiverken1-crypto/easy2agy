@@ -17,12 +17,11 @@ const GITHUB_MIRRORS: &[&str] = &[
     "https://gh-proxy.com/",
 ];
 
-pub const CURRENT_CHANGELOG_TITLE: &str = "更轻巧、更顺滑的日常体验";
+pub const CURRENT_CHANGELOG_TITLE: &str = "更均衡、跟随系统的新外观";
 pub const CURRENT_CHANGELOG_ITEMS: &[&str] = &[
-    "重复打开直接唤出主窗口，不再弹出多余提示框",
-    "默认窗口尺寸精简约 20%，主窗与右侧 Gemini / 翻译侧窗并排更从容",
-    "深浅主题切换加入从按钮发散的丝滑光波过渡动画",
-    "取消启动与更新弹窗打扰，保持安静克制的启动体验",
+    "主题默认跟随系统深浅模式并实时同步，也可在左下角或设置中随时手动切换",
+    "精简左侧边栏冗余状态胶囊，首页三键等宽居中对齐，画面比例更舒展平衡",
+    "重复打开直接唤出主窗口，无多余弹窗打扰，默认窗口更轻巧顺手",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

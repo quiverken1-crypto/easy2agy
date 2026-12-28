@@ -212,15 +212,21 @@ body {
 const TOKEN = "__EASY2AGY_TOKEN__";
 let pollT = null;
 
+const sysThemeQ = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+let manualTheme = false;
+function getSysTheme() { return (sysThemeQ && sysThemeQ.matches) ? 'dark' : 'light'; }
 function applyTheme(t) {
   document.documentElement.setAttribute('data-theme', t);
-  localStorage.setItem('easy2agy_theme', t);
   document.getElementById('themeBtn').textContent = t === 'dark' ? '浅色模式' : '深色模式';
 }
 function toggleTheme() {
+  manualTheme = true;
   applyTheme((document.documentElement.getAttribute('data-theme') || 'dark') === 'dark' ? 'light' : 'dark');
 }
-applyTheme(localStorage.getItem('easy2agy_theme') || 'dark');
+applyTheme(getSysTheme());
+if (sysThemeQ && sysThemeQ.addEventListener) {
+  sysThemeQ.addEventListener('change', () => { if (!manualTheme) applyTheme(getSysTheme()); });
+}
 
 async function api(path, method = 'GET', body = null) {
   const opts = { method, headers: { 'X-Easy2AGY-Token': TOKEN } };

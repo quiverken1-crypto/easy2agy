@@ -800,6 +800,20 @@ mod platform_impl {
         }
     }
 
+    pub fn is_system_dark_mode() -> bool {
+        use winreg::enums::HKEY_CURRENT_USER;
+        use winreg::RegKey;
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        if let Ok(key) = hkcu
+            .open_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize")
+        {
+            if let Ok(val) = key.get_value::<u32, _>("AppsUseLightTheme") {
+                return val == 0;
+            }
+        }
+        true
+    }
+
     pub fn allow_foreground_wakeup(pid: Option<u32>) {
         extern "system" {
             fn AllowSetForegroundWindow(dw_process_id: u32) -> i32;
@@ -1757,6 +1771,26 @@ mod platform_impl {
     impl Drop for SingleInstanceGuard {
         fn drop(&mut self) {
             let _ = std::fs::remove_file(&self.lock_path);
+        }
+    }
+
+    pub fn is_system_dark_mode() -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            if let Ok(out) = Command::new("defaults")
+                .args(["read", "-g", "AppleInterfaceStyle"])
+                .output()
+            {
+                return out.status.success()
+                    && String::from_utf8_lossy(&out.stdout)
+                        .trim()
+                        .eq_ignore_ascii_case("dark");
+            }
+            return false;
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            true
         }
     }
 

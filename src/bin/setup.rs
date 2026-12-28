@@ -618,19 +618,20 @@ fn main() {
     let port = rt.block_on(start_server(state.clone())).expect("bind");
     let url = format!("http://127.0.0.1:{}/?token={}", port, token);
 
+    let sys_dark = easy2agy::win_sys::is_system_dark_mode();
     let win_icon = WindowIcon::from_rgba(APP_ICON_RGBA.to_vec(), 32, 32).ok();
     let window = WindowBuilder::new()
         .with_title(&title)
         .with_inner_size(LogicalSize::new(640.0, 620.0))
         .with_min_inner_size(LogicalSize::new(560.0, 520.0))
-        .with_theme(Some(Theme::Dark))
+        .with_theme(Some(if sys_dark { Theme::Dark } else { Theme::Light }))
         .with_window_icon(win_icon)
         .build(&event_loop)
         .expect("window");
 
     let mut web_context = WebContext::new(Some(webview_data_dir("setup")));
     let webview_opt = match WebViewBuilder::with_web_context(&mut web_context)
-        .with_background_color((19, 20, 22, 255))
+        .with_background_color(if sys_dark { (19, 20, 22, 255) } else { (255, 255, 255, 255) })
         .with_url(&url)
         .with_devtools(cfg!(debug_assertions))
         .build(&window)

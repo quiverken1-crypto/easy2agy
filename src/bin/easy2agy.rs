@@ -51,8 +51,8 @@ use easy2agy::win_sys::{
     allow_foreground_wakeup, compute_adaptive_window_geometry, copy_text_to_clipboard,
     detect_active_external_proxy, detect_running_processes, emergency_restore_registered_proxy,
     enable_system_proxy, get_primary_monitor_work_area, install_panic_hook,
-    install_shutdown_proxy_listener, is_login_autostart_enabled, looks_like_easy2agy_proxy,
-    open_folder_in_explorer, open_url_in_browser, pick_files_dialog, pick_folder_with_title,
+    install_shutdown_proxy_listener, is_login_autostart_enabled, is_system_dark_mode,
+    looks_like_easy2agy_proxy, open_folder_in_explorer, open_url_in_browser, pick_files_dialog, pick_folder_with_title,
     read_current_system_proxy, recover_stale_proxy_if_needed, register_active_proxy_backup,
     restore_system_proxy, set_login_autostart, spawn_proxy_guard, stop_orphaned_mihomo_in_dir,
     trim_current_process_memory, trim_process_tree_memory, wait_for_process_exit_blocking,
@@ -5576,19 +5576,20 @@ fn run_uninstall_gui(current_exe: PathBuf) {
         .unwrap();
 
     let url = format!("http://127.0.0.1:{}/?token={}", port, token);
+    let sys_dark = is_system_dark_mode();
     let win_icon = WindowIcon::from_rgba(APP_ICON_RGBA.to_vec(), 32, 32).ok();
     let window = WindowBuilder::new()
         .with_title(&format!("卸载 {}", preset.app_title))
         .with_inner_size(LogicalSize::new(560.0, 560.0))
         .with_min_inner_size(LogicalSize::new(480.0, 480.0))
-        .with_theme(Some(Theme::Dark))
+        .with_theme(Some(if sys_dark { Theme::Dark } else { Theme::Light }))
         .with_window_icon(win_icon)
         .build(&event_loop)
         .unwrap();
 
     let mut web_context = WebContext::new(Some(webview_data_dir_in(Some(&install_dir), "uninstall")));
     let wv = WebViewBuilder::with_web_context(&mut web_context)
-        .with_background_color((19, 20, 22, 255))
+        .with_background_color(if sys_dark { (13, 16, 23, 255) } else { (250, 249, 246, 255) })
         .with_url(&url)
         .build(&window)
         .ok();
@@ -6916,6 +6917,7 @@ fn main() {
         })
     };
     let main_spec: AdaptiveWindowSpec = compute_adaptive_window_geometry(primary_area);
+    let initial_sys_dark = is_system_dark_mode();
 
     let win_icon = WindowIcon::from_rgba(APP_ICON_RGBA.to_vec(), 32, 32).ok();
     let mut wb = WindowBuilder::new()
@@ -6924,7 +6926,7 @@ fn main() {
         .with_min_inner_size(LogicalSize::new(main_spec.min_w, main_spec.min_h))
         .with_position(PhysicalPosition::new(main_spec.pos_x, main_spec.pos_y))
         .with_visible(false)
-        .with_theme(Some(Theme::Dark))
+        .with_theme(Some(if initial_sys_dark { Theme::Dark } else { Theme::Light }))
         .with_window_icon(win_icon);
 
     #[cfg(target_os = "windows")]
@@ -6942,7 +6944,7 @@ fn main() {
     let window = wb.build(&event_loop).unwrap();
     #[cfg(target_os = "windows")]
     {
-        apply_dwm_window_styling(window.hwnd(), true, true);
+        apply_dwm_window_styling(window.hwnd(), initial_sys_dark, true);
         // Re-apply exact adaptive physical size & centered position AFTER borderless creation so
         // tao's initial AdjustWindowRectEx frame padding never bloats or off-centers the window.
         let sf = window.scale_factor().max(1.0);
@@ -6968,13 +6970,14 @@ fn main() {
     );
 
     let platform_init_js = format!(
-        "window.__E2A_PLATFORM = {:?};",
-        if cfg!(target_os = "macos") { "macos" } else { "windows" }
+        "window.__E2A_PLATFORM = {:?}; window.__E2A_SYS_THEME = {:?};",
+        if cfg!(target_os = "macos") { "macos" } else { "windows" },
+        if initial_sys_dark { "dark" } else { "light" }
     );
     let drop_proxy = proxy.clone();
     let main_ipc_proxy = proxy.clone();
     let webview_res = WebViewBuilder::with_web_context(&mut app_web_context)
-        .with_background_color((16, 18, 22, 255))
+        .with_background_color(if initial_sys_dark { (13, 16, 23, 255) } else { (250, 249, 246, 255) })
         .with_initialization_script(&platform_init_js)
         .with_ipc_handler(move |req| {
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(req.body()) {
@@ -7150,7 +7153,7 @@ fn main() {
     let mut nlm_counter: usize = 0;
     let mut browser_counter: usize = 0;
     let mut seq_counter: u64 = 0;
-    let mut current_dark_mode: bool = true;
+    let mut current_dark_mode: bool = initial_sys_dark;
     let mut session_restored: bool = false;
 
     if !is_autostart {
