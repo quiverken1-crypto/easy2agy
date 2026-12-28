@@ -17,11 +17,11 @@ const GITHUB_MIRRORS: &[&str] = &[
     "https://gh-proxy.com/",
 ];
 
-pub const CURRENT_CHANGELOG_TITLE: &str = "无框画卷界面、IP 国家延迟与全新工作台";
+pub const CURRENT_CHANGELOG_TITLE: &str = "16:9 初始画幅、单焦点艺术工作台与无重叠浏览";
 pub const CURRENT_CHANGELOG_ITEMS: &[&str] = &[
-    "全新无边框极光画卷布局搭配 Playfair Display 斜体艺术字，去除冗余侧栏与装饰，视觉对称纯净",
-    "左下角实时根据出口 IP 识别当前国家与延迟，点击账号即可快速切换、新增或退出登录",
-    "原监视窗升级为「工作台」，将 Gemini、翻译、NotebookLM 启动入口与运行窗口管理合二为一",
+    "窗口开启时默认精确 16:9 宽屏比例，打开后仍可自由拉伸调整任意大小",
+    "「工作台」焕新为与首页同源的极光单焦点画卷：悬停丝滑跟随下划线、先展四项点击再展开对应交互栏，支持直接向 Gemini 提问、剪贴板直译、NotebookLM 管理与共用账号 Google 搜索",
+    "彻底隔离内容滚动区与顶栏/底栏，任何页面滚动不再与顶部菜单栏重叠，线路页一屏展示更清爽",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

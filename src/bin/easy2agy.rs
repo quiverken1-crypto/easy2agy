@@ -45,15 +45,16 @@ use easy2agy::updater::{
 #[cfg(target_os = "windows")]
 use easy2agy::win_sys::{
     apply_dwm_window_styling, force_bring_window_to_front, get_dwm_visible_rect,
-    get_window_monitor_work_area,
+    get_window_monitor_work_area, install_min_track_guard, set_exact_window_rect,
 };
 use easy2agy::win_sys::{
     allow_foreground_wakeup, compute_adaptive_window_geometry, copy_text_to_clipboard,
     detect_active_external_proxy, detect_running_processes, emergency_restore_registered_proxy,
     enable_system_proxy, get_primary_monitor_work_area, install_panic_hook,
     install_shutdown_proxy_listener, is_login_autostart_enabled, is_system_dark_mode,
-    looks_like_easy2agy_proxy, open_folder_in_explorer, open_url_in_browser, pick_files_dialog, pick_folder_with_title,
-    read_current_system_proxy, recover_stale_proxy_if_needed, register_active_proxy_backup,
+    looks_like_easy2agy_proxy, open_folder_in_explorer, open_url_in_browser, pick_files_dialog,
+    pick_folder_with_title, read_current_system_proxy, read_text_from_clipboard,
+    recover_stale_proxy_if_needed, register_active_proxy_backup,
     restore_system_proxy, set_login_autostart, spawn_proxy_guard, stop_orphaned_mihomo_in_dir,
     trim_current_process_memory, trim_process_tree_memory, wait_for_process_exit_blocking,
     webview_data_dir_in, AdaptiveWindowSpec, ExternalProxyInfo, MonitorWorkArea,
@@ -2365,6 +2366,40 @@ async fn handle_agent_translate_open(
         account_label: acc_win_label,
     });
     Ok(ok_json(true, Some("谷歌翻译侧窗已响应".into())))
+}
+
+async fn handle_agent_translate_clipboard(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+) -> Result<Json<ApiResp<bool>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    let raw = tokio::task::spawn_blocking(read_text_from_clipboard)
+        .await
+        .ok()
+        .and_then(|r| r.ok())
+        .unwrap_or_default();
+    let trimmed = raw.trim().to_string();
+    if trimmed.is_empty() {
+        return Ok(err_json("剪贴板里暂时没有文字，先复制一段再试"));
+    }
+    let _ = c.ensure_proxy_running().await;
+    let (acc_id, acc_win_label) = {
+        let st = c.local_state.read().await;
+        let acc = st.active_account();
+        (acc.id.clone(), c.format_account_for_window(&st, &acc))
+    };
+    c.logger.agy(
+        "BRIDGE",
+        format!("读取剪贴板并翻译（{} 字）", trimmed.chars().count()),
+    );
+    c.emit(AppEvent::OpenTranslate {
+        text: Some(trimmed),
+        toggle: false,
+        always_on_top: None,
+        account_id: acc_id,
+        account_label: acc_win_label,
+    });
+    Ok(ok_json(true, Some("已将剪贴板文字送入翻译侧窗".into())))
 }
 
 #[derive(Deserialize)]
@@ -7261,13 +7296,16 @@ fn main() {
     #[cfg(target_os = "windows")]
     {
         apply_dwm_window_styling(window.hwnd(), initial_sys_dark, true);
-        // Re-apply exact adaptive physical size & centered position AFTER borderless creation so
-        // tao's initial AdjustWindowRectEx frame padding never bloats or off-centers the window.
+        // Open directly at exact 16:9 physical window rectangle via SetWindowPos (bypassing tao's
+        // AdjustWindowRectEx phantom-caption inflation on undecorated-shadow windows) while keeping
+        // subsequent user resizing completely free above the minimum track size.
         let sf = window.scale_factor().max(1.0);
-        let phys_w = (main_spec.logical_w * sf).round() as u32;
-        let phys_h = (main_spec.logical_h * sf).round() as u32;
-        window.set_inner_size(PhysicalSize::new(phys_w, phys_h));
-        window.set_outer_position(PhysicalPosition::new(main_spec.pos_x, main_spec.pos_y));
+        let phys_w = (main_spec.logical_w * sf).round() as i32;
+        let phys_h = (main_spec.logical_h * sf).round() as i32;
+        let min_phys_w = (main_spec.min_w * sf).round() as i32;
+        let min_phys_h = (main_spec.min_h * sf).round() as i32;
+        install_min_track_guard(window.hwnd(), min_phys_w, min_phys_h);
+        set_exact_window_rect(window.hwnd(), main_spec.pos_x, main_spec.pos_y, phys_w, phys_h);
     }
     if !is_autostart {
         window.set_visible(true);
@@ -7514,6 +7552,17 @@ fn main() {
                     match win_ev {
                         WindowEvent::CloseRequested => {
                             let _ = child_ipc_proxy.send_event(AppEvent::MainWindowClose);
+                        }
+                        WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                            #[cfg(target_os = "windows")]
+                            {
+                                let sf = scale_factor.max(1.0);
+                                install_min_track_guard(
+                                    window.hwnd(),
+                                    (main_spec.min_w * sf).round() as i32,
+                                    (main_spec.min_h * sf).round() as i32,
+                                );
+                            }
                         }
                         WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
                             if let Some(ref wv) = webview_opt {
@@ -8750,6 +8799,7 @@ async fn start_daily_server(c: Arc<DailyController>) -> Result<u16> {
         // Open AGY Local Control Bridge endpoints
         .route("/api/agent/gemini/open", post(handle_agent_gemini_open))
         .route("/api/agent/translate/open", post(handle_agent_translate_open))
+        .route("/api/agent/translate/clipboard", post(handle_agent_translate_clipboard))
         .route("/api/agent/browser/open", post(handle_agent_browser_open))
         .route("/api/agent/notebooklm/open", post(handle_agent_notebooklm_open))
         .route("/api/agent/ui/control", post(handle_agent_ui_control))

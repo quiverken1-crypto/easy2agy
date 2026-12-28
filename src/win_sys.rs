@@ -79,64 +79,136 @@ pub struct AdaptiveWindowSpec {
     pub browser_h: f64,
 }
 
-/// Compute harmonious, resolution- & DPI-adaptive window dimensions and centered position
-/// from the physical monitor work area (excluding taskbar/dock) and DPI scale factor.
+pub const MAIN_WINDOW_ASPECT_RATIO: f64 = 16.0 / 9.0;
+
+/// Constrain a Win32 `WM_SIZING` rectangle `(left, top, right, bottom)` to an exact 16:9 aspect
+/// ratio while anchoring the opposite edge/corner fixed.
+pub fn constrain_rect_to_16_9(
+    edge: u32,
+    rect: (i32, i32, i32, i32),
+    min_w: i32,
+    min_h: i32,
+) -> (i32, i32, i32, i32) {
+    let min_w = min_w.max(320);
+    let min_h = ((min_w as f64) / MAIN_WINDOW_ASPECT_RATIO)
+        .round()
+        .max(min_h.max(180) as f64) as i32;
+    let (mut left, mut top, mut right, mut bottom) = rect;
+    let w = (right - left).max(min_w);
+    let h = (bottom - top).max(min_h);
+
+    match edge {
+        // WMSZ_LEFT (1) / WMSZ_RIGHT (2): width drives height
+        1 => {
+            let new_w = w.max(min_w);
+            let new_h = ((new_w as f64) / MAIN_WINDOW_ASPECT_RATIO).round() as i32;
+            left = right - new_w;
+            bottom = top + new_h;
+        }
+        2 => {
+            let new_w = w.max(min_w);
+            let new_h = ((new_w as f64) / MAIN_WINDOW_ASPECT_RATIO).round() as i32;
+            right = left + new_w;
+            bottom = top + new_h;
+        }
+        // WMSZ_TOP (3) / WMSZ_BOTTOM (6): height drives width
+        3 => {
+            let new_h = h.max(min_h);
+            let new_w = ((new_h as f64) * MAIN_WINDOW_ASPECT_RATIO).round() as i32;
+            top = bottom - new_h;
+            right = left + new_w;
+        }
+        6 => {
+            let new_h = h.max(min_h);
+            let new_w = ((new_h as f64) * MAIN_WINDOW_ASPECT_RATIO).round() as i32;
+            bottom = top + new_h;
+            right = left + new_w;
+        }
+        // Corners: width drives height, opposite corner stays anchored
+        4 => {
+            // WMSZ_TOPLEFT
+            let new_w = w.max(min_w);
+            let new_h = ((new_w as f64) / MAIN_WINDOW_ASPECT_RATIO).round() as i32;
+            left = right - new_w;
+            top = bottom - new_h;
+        }
+        5 => {
+            // WMSZ_TOPRIGHT
+            let new_w = w.max(min_w);
+            let new_h = ((new_w as f64) / MAIN_WINDOW_ASPECT_RATIO).round() as i32;
+            right = left + new_w;
+            top = bottom - new_h;
+        }
+        7 => {
+            // WMSZ_BOTTOMLEFT
+            let new_w = w.max(min_w);
+            let new_h = ((new_w as f64) / MAIN_WINDOW_ASPECT_RATIO).round() as i32;
+            left = right - new_w;
+            bottom = top + new_h;
+        }
+        _ => {
+            // WMSZ_BOTTOMRIGHT (8) or fallback
+            let new_w = w.max(min_w);
+            let new_h = ((new_w as f64) / MAIN_WINDOW_ASPECT_RATIO).round() as i32;
+            right = left + new_w;
+            bottom = top + new_h;
+        }
+    }
+    (left, top, right, bottom)
+}
+
+/// Compute harmonious, resolution- & DPI-adaptive window dimensions locked to exact **16:9**
+/// aspect ratio (`16*k × 9*k`) and centered position from the physical monitor work area.
 pub fn compute_adaptive_window_geometry(area: MonitorWorkArea) -> AdaptiveWindowSpec {
     let sf = area.scale_factor.clamp(1.0, 4.0);
     let work_w = (area.width as f64 / sf).max(640.0);
-    let work_h = (area.height as f64 / sf).max(480.0);
-    let mon_ar = (work_w / work_h).clamp(1.1, 3.0);
+    let work_h = (area.height as f64 / sf).max(400.0);
 
-    // Harmoniously echo the monitor's aspect ratio without becoming too stretched on ultrawides
-    // or too boxy on 4:3 displays.
-    let target_ar = (mon_ar * 0.88).clamp(1.42, 1.58);
-
-    // Adaptive viewport fill ratio (~20% sleeker footprint): crisp & centered across 720p,
-    // 1080p, 2.8K@200%, 2K, 4K, and ultrawide so main window + right sidecar dock side-by-side comfortably.
+    // Sleek adaptive fill ratios across 720p, 1080p, 2.8K@200%, 2K, 4K, and ultrawide
+    // while strictly honoring exact 16:9 widescreen proportions.
     let height_fill = if work_h <= 760.0 {
-        0.70
+        0.72
     } else if work_h <= 960.0 {
         0.64
     } else if work_h <= 1160.0 {
-        0.61
+        0.60
     } else if work_h <= 1500.0 {
-        0.55
+        0.54
     } else {
-        0.48
+        0.46
     };
     let width_fill = if work_w <= 1366.0 {
-        0.64
+        0.66
     } else if work_w <= 1600.0 {
-        0.58
+        0.61
     } else if work_w <= 2000.0 {
-        0.53
+        0.55
     } else if work_w <= 2800.0 {
-        0.46
+        0.48
     } else {
         0.38
     };
 
     let margin_w = if work_w <= 1100.0 { 24.0 } else { 48.0 };
     let margin_h = if work_h <= 720.0 { 20.0 } else { 44.0 };
-    let max_w = (work_w - margin_w).max(620.0);
-    let max_h = (work_h - margin_h).max(450.0);
+    let max_w = (work_w - margin_w).max(640.0);
+    let max_h = (work_h - margin_h).max(360.0);
+    let max_16_9_w = max_w.min(max_h * MAIN_WINDOW_ASPECT_RATIO);
 
-    let mut logical_h = (work_h * height_fill).clamp(470.0, 900.0).min(max_h);
-    let mut logical_w = (logical_h * target_ar)
-        .min(work_w * width_fill)
-        .clamp(720.0, 1400.0)
-        .min(max_w);
+    let desired_w = (work_w * width_fill)
+        .min(work_h * height_fill * MAIN_WINDOW_ASPECT_RATIO)
+        .clamp(720.0, 1440.0)
+        .min(max_16_9_w);
 
-    // Re-harmonize height if width cap pulled the aspect ratio too tall
-    if logical_w / logical_h < 1.34 {
-        logical_h = (logical_w / 1.42).clamp(450.0, max_h);
-    }
+    // Snap to exact integer multiple of 16x9 so logical_w / logical_h == 16 / 9 identically
+    let max_k = (max_16_9_w / 16.0).floor().max(40.0);
+    let k = (desired_w / 16.0).round().clamp(40.0, max_k);
+    let logical_w = k * 16.0;
+    let logical_h = k * 9.0;
 
-    logical_w = logical_w.round();
-    logical_h = logical_h.round();
-
-    let min_w = (work_w * 0.48).clamp(620.0, 720.0).min(logical_w).round();
-    let min_h = (work_h * 0.50).clamp(450.0, 520.0).min(logical_h).round();
+    let min_k = 45.0_f64.min(k);
+    let min_w = min_k * 16.0;
+    let min_h = min_k * 9.0;
 
     let phys_w = (logical_w * sf).round() as i32;
     let phys_h = (logical_h * sf).round() as i32;
@@ -863,6 +935,94 @@ mod platform_impl {
         }
     }
 
+    static ASPECT_LOCK_STATE: OnceLock<Mutex<(isize, isize, i32, i32)>> = OnceLock::new();
+
+    unsafe extern "system" fn min_track_wndproc(
+        hwnd: windows_sys::Win32::Foundation::HWND,
+        msg: u32,
+        wparam: windows_sys::Win32::Foundation::WPARAM,
+        lparam: windows_sys::Win32::Foundation::LPARAM,
+    ) -> windows_sys::Win32::Foundation::LRESULT {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            CallWindowProcW, DefWindowProcW, MINMAXINFO, WM_GETMINMAXINFO, WNDPROC,
+        };
+        let state = ASPECT_LOCK_STATE
+            .get()
+            .and_then(|m| m.lock().ok().map(|g| *g));
+        let Some((locked_hwnd, orig_proc, min_w, min_h)) = state else {
+            return DefWindowProcW(hwnd, msg, wparam, lparam);
+        };
+        if hwnd as isize == locked_hwnd && lparam != 0 && msg == WM_GETMINMAXINFO {
+            let res = if orig_proc != 0 {
+                let proc_fn: WNDPROC = std::mem::transmute(orig_proc);
+                CallWindowProcW(proc_fn, hwnd, msg, wparam, lparam)
+            } else {
+                DefWindowProcW(hwnd, msg, wparam, lparam)
+            };
+            let mmi = &mut *(lparam as *mut MINMAXINFO);
+            mmi.ptMinTrackSize.x = min_w;
+            mmi.ptMinTrackSize.y = min_h;
+            return res;
+        }
+        if orig_proc != 0 {
+            let proc_fn: WNDPROC = std::mem::transmute(orig_proc);
+            CallWindowProcW(proc_fn, hwnd, msg, wparam, lparam)
+        } else {
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+    }
+
+    /// Enforce exact physical minimum track size on a frameless Windows HWND while allowing free
+    /// user resizing to any proportion after opening at 16:9.
+    pub fn install_min_track_guard(hwnd: isize, min_phys_w: i32, min_phys_h: i32) {
+        use windows_sys::Win32::Foundation::HWND;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowLongPtrW, GWLP_WNDPROC};
+        if hwnd == 0 {
+            return;
+        }
+        let lock = ASPECT_LOCK_STATE.get_or_init(|| Mutex::new((0, 0, 720, 405)));
+        if let Ok(mut g) = lock.lock() {
+            if g.0 == hwnd && g.1 != 0 {
+                g.2 = min_phys_w.max(320);
+                g.3 = min_phys_h.max(180);
+                return;
+            }
+            let orig = unsafe {
+                SetWindowLongPtrW(
+                    hwnd as HWND,
+                    GWLP_WNDPROC,
+                    min_track_wndproc as *const () as isize,
+                )
+            };
+            if orig != 0 {
+                *g = (hwnd, orig, min_phys_w.max(320), min_phys_h.max(180));
+            }
+        }
+    }
+
+    /// Directly set the exact physical outer/visible rectangle of a frameless Windows HWND
+    /// bypassing tao's AdjustWindowRectEx phantom-caption inflation.
+    pub fn set_exact_window_rect(hwnd: isize, x: i32, y: i32, width: i32, height: i32) {
+        use windows_sys::Win32::Foundation::HWND;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SetWindowPos, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER,
+        };
+        if hwnd == 0 || width <= 0 || height <= 0 {
+            return;
+        }
+        unsafe {
+            SetWindowPos(
+                hwnd as HWND,
+                std::ptr::null_mut(),
+                x,
+                y,
+                width,
+                height,
+                SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+        }
+    }
+
     pub fn show_info_messagebox(title: &str, text: &str) {
         use windows_sys::Win32::UI::WindowsAndMessaging::{
             MessageBoxW, MB_ICONINFORMATION, MB_OK,
@@ -929,6 +1089,42 @@ mod platform_impl {
             CloseClipboard();
         }
         Ok(())
+    }
+
+    pub fn read_text_from_clipboard() -> Result<String> {
+        use windows_sys::Win32::System::DataExchange::{
+            CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
+        };
+        use windows_sys::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+        const CF_UNICODETEXT: u32 = 13;
+
+        unsafe {
+            if IsClipboardFormatAvailable(CF_UNICODETEXT) == 0 {
+                return Ok(String::new());
+            }
+            if OpenClipboard(std::ptr::null_mut()) == 0 {
+                bail!("无法读取系统剪贴板");
+            }
+            let handle = GetClipboardData(CF_UNICODETEXT);
+            if handle.is_null() {
+                CloseClipboard();
+                return Ok(String::new());
+            }
+            let ptr = GlobalLock(handle as _) as *const u16;
+            if ptr.is_null() {
+                CloseClipboard();
+                return Ok(String::new());
+            }
+            let mut len = 0usize;
+            while len < 32_768 && *ptr.add(len) != 0 {
+                len += 1;
+            }
+            let slice = std::slice::from_raw_parts(ptr, len);
+            let text = String::from_utf16_lossy(slice);
+            GlobalUnlock(handle as _);
+            CloseClipboard();
+            Ok(text)
+        }
     }
 
     pub fn create_shortcuts_and_rescue(
@@ -1823,6 +2019,13 @@ mod platform_impl {
         Ok(())
     }
 
+    pub fn read_text_from_clipboard() -> Result<String> {
+        let out = Command::new("pbpaste")
+            .output()
+            .context("无法调用 pbpaste")?;
+        Ok(String::from_utf8_lossy(&out.stdout).to_string())
+    }
+
     pub fn create_shortcuts_and_rescue(
         install_dir: &Path,
         exe_path: &Path,
@@ -2050,6 +2253,10 @@ mod platform_impl {
     }
 
     pub fn apply_dwm_window_styling(_hwnd: isize, _dark_mode: bool, _rounded_corners: bool) {}
+
+    pub fn install_min_track_guard(_hwnd: isize, _min_phys_w: i32, _min_phys_h: i32) {}
+
+    pub fn set_exact_window_rect(_hwnd: isize, _x: i32, _y: i32, _width: i32, _height: i32) {}
 }
 
 pub use platform_impl::*;
@@ -2193,23 +2400,52 @@ mod tests {
             assert!(s.pos_x >= area.x && s.pos_y >= area.y);
             assert!(s.sidecar_w >= 360.0 && s.sidecar_w <= 500.0);
             let ar = s.logical_w / s.logical_h;
-            assert!(ar >= 1.30 && ar <= 1.62, "aspect ratio {} out of balanced range", ar);
+            assert!(
+                (ar - MAIN_WINDOW_ASPECT_RATIO).abs() < 1e-6,
+                "aspect ratio {} must be exact 16:9",
+                ar
+            );
+            let min_ar = s.min_w / s.min_h;
+            assert!(
+                (min_ar - MAIN_WINDOW_ASPECT_RATIO).abs() < 1e-6,
+                "min aspect ratio {} must be exact 16:9",
+                min_ar
+            );
             specs.push(s);
         }
-        // 2880x1800 @ 200% should be sleek (~780-880 logical wide) so main + sidecar fit side-by-side
+        // 2880x1800 @ 200% -> 880x495 exact 16:9
         assert!(
-            specs[4].logical_w >= 760.0 && specs[4].logical_w <= 900.0,
-            "2880x1800@200% width out of compact range: {}",
+            specs[4].logical_w >= 800.0 && specs[4].logical_w <= 928.0,
+            "2880x1800@200% width out of compact 16:9 range: {}",
             specs[4].logical_w
         );
-        // 1920x1080 @ 100% (~960-1040 wide) leaves plenty of room for sidecar without overlap
+        // 1920x1080 @ 100% -> 1056x594 exact 16:9
         assert!(
-            specs[2].logical_w >= 940.0 && specs[2].logical_w <= 1060.0,
-            "1920x1080@100% width out of compact range: {}",
+            specs[2].logical_w >= 960.0 && specs[2].logical_w <= 1120.0,
+            "1920x1080@100% width out of compact 16:9 range: {}",
             specs[2].logical_w
         );
         // Higher logical resolution should produce larger window than 1280x720
         assert!(specs[5].logical_w > specs[0].logical_w);
         assert!(specs[7].logical_w > specs[2].logical_w);
+    }
+
+    #[test]
+    fn constrain_rect_to_16_9_locks_all_edges_and_anchors_opposite_side() {
+        // Right edge drag -> width drives height, left & top anchored
+        let r_right = constrain_rect_to_16_9(2, (100, 50, 1060, 700), 720, 405);
+        assert_eq!(r_right, (100, 50, 1060, 590));
+        // Left edge drag -> right anchored
+        let r_left = constrain_rect_to_16_9(1, (40, 50, 1000, 700), 720, 405);
+        assert_eq!(r_left, (40, 50, 1000, 590));
+        // Bottom edge drag -> height drives width, left & top anchored
+        let r_bot = constrain_rect_to_16_9(6, (100, 50, 800, 590), 720, 405);
+        assert_eq!(r_bot, (100, 50, 1060, 590));
+        // Top-left corner drag -> right & bottom anchored
+        let r_tl = constrain_rect_to_16_9(4, (100, 100, 1060, 700), 720, 405);
+        assert_eq!(r_tl, (100, 160, 1060, 700));
+        // Enforces minimum 16:9 floor
+        let r_min = constrain_rect_to_16_9(8, (0, 0, 200, 200), 720, 405);
+        assert_eq!(r_min, (0, 0, 720, 405));
     }
 }
