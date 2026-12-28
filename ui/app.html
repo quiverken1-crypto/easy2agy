@@ -7,13 +7,14 @@
 <title>Antigravity</title>
 <style>
 :root, [data-theme="dark"] {
-  --font-art: 'Didot', 'Bodoni MT', 'Palatino Linotype', 'Book Antiqua', 'Sitka Banner', 'Sitka Display', 'STSong', 'Songti SC', Georgia, serif;
+  --font-art: 'Bodoni MT', 'Baskerville Old Face', 'Palatino Linotype', 'Didot', 'STSong', 'Songti SC', Georgia, serif;
   --font-display: 'Segoe UI Variable Display', 'HarmonyOS Sans SC', 'MiSans', 'PingFang SC', 'Inter', 'Microsoft YaHei UI', system-ui, -apple-system, sans-serif;
   --font-sans: 'Segoe UI Variable Text', 'HarmonyOS Sans SC', 'MiSans', 'PingFang SC', 'Inter', 'Microsoft YaHei UI', system-ui, -apple-system, sans-serif;
   --font-mono: 'Cascadia Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Consolas, monospace;
   --rail-w: clamp(192px, 14.5rem, 252px);
   --chrome-h: 36px;
   --bg: #101216;
+  --bg-wash: linear-gradient(128deg, #0F1116 0%, #141822 46%, #11151C 74%, #0F1218 100%);
   --rail: #14161B;
   --surface: rgba(25, 28, 34, 0.86);
   --surface-solid: #191C22;
@@ -40,14 +41,14 @@
   --pill-hover: rgba(255,255,255,0.09);
   --nav-active: rgba(255,255,255,0.088);
   --float-bg: rgba(22,25,31,0.94);
-  --title-grad: linear-gradient(122deg, #FFFFFF 0%, #F4EFE6 32%, #DCE7FF 68%, #E6DCFA 100%);
-  --grid-dot: rgba(255,255,255,0.065);
-  --orb-a: radial-gradient(circle, rgba(49,134,255,0.22) 0%, rgba(0,185,92,0.09) 48%, transparent 72%);
-  --orb-b: radial-gradient(circle, rgba(252,65,61,0.13) 0%, rgba(255,228,50,0.07) 48%, transparent 72%);
-  --orb-c: radial-gradient(circle, rgba(52,211,153,0.14) 0%, rgba(76,142,255,0.09) 52%, transparent 72%);
+  --title-grad: linear-gradient(168deg, #FFFFFF 0%, #F7F4EC 34%, #D9E5FF 68%, #BCCBE6 100%);
+  --title-3d: 0 1px 0 #8F9DB4, 0 2px 0 #5E6A80, 0 3px 0 #394254, 0 4px 0 #232A38, 0 5px 0 #141922, 0 12px 24px rgba(0,0,0,0.62), 0 4px 18px rgba(76,142,255,0.18);
+  --logo-shadow-op: 0.42;
+  --grain-op: 0.022;
 }
 [data-theme="light"] {
   --bg: #FAFBFD;
+  --bg-wash: linear-gradient(128deg, #FAFBFD 0%, #F3F6FB 48%, #F8F9FC 76%, #FAFBFD 100%);
   --rail: #F3F5F8;
   --surface: rgba(255, 255, 255, 0.88);
   --surface-solid: #FFFFFF;
@@ -74,11 +75,10 @@
   --pill-hover: rgba(15,23,42,0.085);
   --nav-active: rgba(15,23,42,0.075);
   --float-bg: rgba(255,255,255,0.96);
-  --title-grad: linear-gradient(125deg, #10131A 0%, #242E42 52%, #3D4E6D 100%);
-  --grid-dot: rgba(15,23,42,0.06);
-  --orb-a: radial-gradient(circle, rgba(49,134,255,0.14) 0%, rgba(0,185,92,0.06) 48%, transparent 72%);
-  --orb-b: radial-gradient(circle, rgba(252,65,61,0.085) 0%, rgba(255,212,59,0.065) 48%, transparent 72%);
-  --orb-c: radial-gradient(circle, rgba(0,185,92,0.095) 0%, rgba(49,134,255,0.07) 52%, transparent 72%);
+  --title-grad: linear-gradient(168deg, #1E2433 0%, #111520 42%, #31415E 78%, #4D5E7C 100%);
+  --title-3d: 0 1px 0 #7E8AA0, 0 2px 0 #AAB4C6, 0 3px 0 #CBD3E1, 0 4px 0 #DCE2EC, 0 10px 20px rgba(15,23,42,0.18);
+  --logo-shadow-op: 0.22;
+  --grain-op: 0.012;
 }
 html { font-size: var(--base-font-px, 14px); }
 
@@ -143,7 +143,7 @@ body.win-maximized .win-edge { display: none; }
 }
 [data-platform="macos"] .rail { padding-top: 38px; }
 .rail-brand { display: flex; align-items: center; gap: 9px; padding: 6px 10px 14px; flex-shrink: 0; }
-.rail-title { font-family: var(--font-art); font-size: 1.12rem; font-weight: 600; letter-spacing: 0.025em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rail-title { font-family: var(--font-art); font-style: italic; font-size: 1.18rem; font-weight: 700; letter-spacing: 0.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .health-pill {
   display: flex; align-items: center; gap: 7px;
@@ -246,7 +246,7 @@ body.win-maximized .win-edge { display: none; }
   background: var(--pill); color: var(--fg-2); white-space: nowrap; flex-shrink: 0;
 }
 
-/* ===== Main Canvas & Subtle Ambient Aurora Motion ===== */
+/* ===== Main Canvas & Pure Silky Zero-Banding Studio Backdrop ===== */
 .canvas {
   flex: 1; min-width: 0; overflow-y: auto;
   background: var(--bg);
@@ -259,56 +259,35 @@ body.win-maximized .win-edge { display: none; }
   position: fixed; left: var(--rail-w); top: 0; right: 0; bottom: 0;
   overflow: hidden; pointer-events: none; z-index: 0;
 }
-.bg-grid {
+.bg-sheen {
   position: absolute; inset: 0;
-  background-image: radial-gradient(var(--grid-dot) 1px, transparent 1px);
-  background-size: 26px 26px;
-  -webkit-mask-image: radial-gradient(66% 58% at 50% 34%, #000 0%, transparent 100%);
-  mask-image: radial-gradient(66% 58% at 50% 34%, #000 0%, transparent 100%);
+  background: var(--bg-wash);
+  background-size: 220% 220%;
+  animation: sheenDrift 34s ease-in-out infinite alternate;
 }
-.bg-orb {
-  position: absolute; border-radius: 50%; filter: blur(62px);
-  will-change: transform, opacity;
-  transform: translate3d(0, 0, 0);
+.bg-dither {
+  position: absolute; inset: 0;
+  opacity: var(--grain-op);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-repeat: repeat;
 }
-.bg-orb.orb-a {
-  width: 540px; height: 420px; left: 50%; top: -180px; margin-left: -270px;
-  background: var(--orb-a);
-  animation: orbDriftA 24s ease-in-out infinite alternate;
+@keyframes sheenDrift {
+  0%   { background-position: 0% 25%; }
+  100% { background-position: 100% 75%; }
 }
-.bg-orb.orb-b {
-  width: 420px; height: 360px; left: -110px; bottom: -140px;
-  background: var(--orb-b);
-  animation: orbDriftB 29s ease-in-out infinite alternate;
+@keyframes heroFloat {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  50%      { transform: translate3d(0, -3.5px, 0); }
 }
-.bg-orb.orb-c {
-  width: 440px; height: 380px; right: -120px; top: 28%;
-  background: var(--orb-c);
-  animation: orbDriftC 33s ease-in-out infinite alternate;
+@keyframes shadowPulse {
+  0%, 100% { transform: scaleX(1); opacity: var(--logo-shadow-op); }
+  50%      { transform: scaleX(0.88); opacity: calc(var(--logo-shadow-op) * 0.72); }
 }
-@keyframes orbDriftA {
-  0%   { transform: translate3d(-34px, 0px, 0) scale(1); opacity: 0.85; }
-  50%  { transform: translate3d(26px, 24px, 0) scale(1.08); opacity: 1; }
-  100% { transform: translate3d(-12px, 14px, 0) scale(0.96); opacity: 0.88; }
-}
-@keyframes orbDriftB {
-  0%   { transform: translate3d(0px, 0px, 0) scale(1); opacity: 0.72; }
-  50%  { transform: translate3d(42px, -28px, 0) scale(1.1); opacity: 0.95; }
-  100% { transform: translate3d(18px, -10px, 0) scale(0.94); opacity: 0.78; }
-}
-@keyframes orbDriftC {
-  0%   { transform: translate3d(0px, -16px, 0) scale(0.95); opacity: 0.75; }
-  50%  { transform: translate3d(-38px, 26px, 0) scale(1.09); opacity: 0.96; }
-  100% { transform: translate3d(-14px, -6px, 0) scale(1.02); opacity: 0.8; }
-}
-@keyframes heroBreath {
-  0%, 100% { transform: translate3d(0, 0, 0); filter: drop-shadow(0 10px 24px rgba(49,134,255,0.28)); }
-  50%      { transform: translate3d(0, -2.5px, 0); filter: drop-shadow(0 14px 32px rgba(49,134,255,0.40)); }
-}
-body.app-hidden .bg-orb,
-body.app-hidden .hero-logo { animation-play-state: paused !important; }
+body.app-hidden .bg-sheen,
+body.app-hidden .hero-logo-core,
+body.app-hidden .hero-logo-shadow { animation-play-state: paused !important; }
 @media (prefers-reduced-motion: reduce) {
-  .bg-orb, .hero-logo { animation: none !important; }
+  .bg-sheen, .hero-logo-core, .hero-logo-shadow { animation: none !important; }
 }
 
 .view { display: none; min-height: 100%; position: relative; z-index: 1; }
@@ -341,37 +320,45 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
 .gp-pct { font-variant-numeric: tabular-nums; color: var(--accent); white-space: nowrap; flex-shrink: 0; }
 .gp-detail { font-size: 0.73rem; color: var(--fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* ===== VIEW 1: 开始 (Focused Antigravity Hero) ===== */
-.home-focus { width: 100%; max-width: clamp(500px, 39rem, 680px); display: flex; flex-direction: column; align-items: center; }
-.hero-logo { width: 3.9rem; height: 3.9rem; margin-bottom: 10px; animation: heroBreath 7.5s ease-in-out infinite; will-change: transform; }
+/* ===== VIEW 1: 开始 (Spacious Dimensional Antigravity Hero) ===== */
+.home-focus { width: 100%; max-width: clamp(350px, 26.5rem, 420px); display: flex; flex-direction: column; align-items: center; }
+.hero-logo-wrap { position: relative; width: 4.55rem; height: 4.55rem; margin-bottom: 10px; display: flex; align-items: center; justify-content: center; }
+.hero-logo { width: 100%; height: 100%; overflow: visible; }
+.hero-logo-core { animation: heroFloat 6.8s ease-in-out infinite; will-change: transform; }
+.hero-logo-shadow { transform-origin: 32px 58px; animation: shadowPulse 6.8s ease-in-out infinite; opacity: var(--logo-shadow-op); }
 .hero-title {
   display: inline-flex; align-items: center; justify-content: center;
-  min-height: 1.6em; padding: 0.16em 0.2em 0.28em; margin: -0.06em 0 -0.14em;
+  min-height: 1.65em; padding: 0.16em 0.34em 0.34em; margin: -0.06em 0 -0.18em;
   overflow: visible;
   font-family: var(--font-art);
-  font-size: clamp(2.35rem, 4.1vw, 3.25rem);
-  font-weight: 400; font-style: normal; letter-spacing: 0.055em; line-height: 1.42;
+  font-size: clamp(2.55rem, 4.5vw, 3.45rem);
+  font-weight: 700; font-style: italic; letter-spacing: 0.036em; line-height: 1.44;
   white-space: nowrap;
 }
 .hero-title-text {
-  display: inline-flex; align-items: baseline; padding: 0.04em 0.05em 0.16em;
-  background: var(--title-grad);
-  -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
-  filter: drop-shadow(0 8px 24px rgba(76, 142, 255, 0.18));
-}
-[data-theme="light"] .hero-title-text {
-  filter: drop-shadow(0 4px 16px rgba(26, 115, 232, 0.11));
+  display: inline-flex; align-items: baseline; padding: 0.04em 0.08em 0.18em;
+  position: relative; z-index: 1;
 }
 .hero-char {
-  display: inline-block;
-  animation: heroCharIn 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+  position: relative; display: inline-block; z-index: 1;
+  background: var(--title-grad);
+  -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+  padding-right: 0.035em;
+  animation: heroCharIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.hero-char::before {
+  content: attr(data-ch);
+  position: absolute; left: 0; top: 0; z-index: -1;
+  color: transparent; -webkit-text-fill-color: transparent;
+  text-shadow: var(--title-3d);
+  pointer-events: none; user-select: none;
 }
 @keyframes heroCharIn {
-  0% { opacity: 0; transform: translateY(3px); }
-  100% { opacity: 1; transform: translateY(0); }
+  0% { opacity: 0; transform: translateY(4px) scale(0.96); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
 }
 .hero-caret {
-  display: inline-block; width: 2px; height: 0.94em; margin-left: 4px;
+  display: inline-block; width: 2px; height: 0.9em; margin-left: 4px;
   border-radius: 2px; background: var(--accent);
   box-shadow: 0 0 10px rgba(76,142,255,0.55);
   opacity: 0.94;
@@ -384,63 +371,60 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
   50%, 100% { opacity: 0.14; }
 }
 .hero-status {
-  margin-top: 8px; font-size: 0.83rem; font-weight: 460; font-variant-numeric: tabular-nums; color: var(--fg-2);
+  margin-top: 8px; font-size: 0.8rem; font-weight: 460; color: var(--fg-2);
   display: inline-flex; align-items: center; gap: 7px; max-width: 100%;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 
-.hero-card {
-  width: 100%; margin-top: 24px;
-  background: var(--surface); backdrop-filter: blur(18px);
-  border: 1px solid var(--border-strong);
-  border-radius: 22px; overflow: hidden;
-  box-shadow: 0 16px 40px rgba(0,0,0,0.22);
-  transition: border-color .18s, box-shadow .18s;
-}
-[data-theme="light"] .hero-card { box-shadow: 0 10px 28px rgba(15,23,42,0.06); }
-.hero-card:hover { border-color: rgba(76,142,255,0.42); }
-.hero-card-main { padding: 18px 18px 15px; }
+.hero-cta-wrap { width: 100%; margin-top: 28px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
 .btn-hero-agy {
-  width: 100%; padding: 14px 20px; border-radius: 14px; border: none;
+  width: 100%; padding: 14px 22px; border-radius: 15px; border: none;
   background: var(--primary); color: var(--primary-fg);
-  font-family: var(--font-display); font-size: 1.0rem; font-weight: 620; letter-spacing: -0.014em;
+  font-family: var(--font-display); font-size: 0.99rem; font-weight: 620; letter-spacing: -0.01em;
   display: flex; align-items: center; justify-content: center; gap: 10px;
-  cursor: pointer; white-space: nowrap; transition: background .14s, transform .1s;
+  cursor: pointer; white-space: nowrap;
+  box-shadow: 0 12px 28px rgba(0,0,0,0.24), inset 0 1px 0 rgba(255,255,255,0.45);
+  transition: background .15s, transform .12s, box-shadow .16s;
 }
-.btn-hero-agy:hover { background: var(--primary-hover); }
+[data-theme="light"] .btn-hero-agy { box-shadow: 0 10px 24px rgba(15,23,42,0.16), inset 0 1px 0 rgba(255,255,255,0.16); }
+.btn-hero-agy:hover { background: var(--primary-hover); transform: translateY(-1px); }
 .btn-hero-agy:active { transform: scale(0.988); }
 .btn-hero-agy:disabled { opacity: 0.6; cursor: wait; }
 
 .drop-line {
-  width: 100%; padding: 11.5px 16px; border-top: 1px solid var(--border);
-  background: var(--surface-2);
-  display: flex; align-items: center; justify-content: center; gap: 8px;
-  font-size: 0.81rem; color: var(--fg-2); cursor: pointer; white-space: nowrap;
-  transition: all .14s;
+  padding: 7px 14px; border-radius: 999px;
+  border: 1px dashed transparent; background: transparent;
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  font-size: 0.78rem; color: var(--fg-3); cursor: pointer; white-space: nowrap;
+  transition: all .15s;
 }
-.drop-line:hover { background: var(--surface-hover); color: var(--fg); }
+.drop-line:hover, .drop-line.drag-over {
+  color: var(--fg); background: var(--pill); border-color: var(--border-strong);
+}
 
 @media (max-width: 840px) {
   .canvas { padding: 44px 18px 72px; }
 }
-.companion-row { width: 100%; margin-top: 12px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 0.92fr) minmax(0, 1.18fr); gap: 10px; }
+.companion-row { width: 100%; margin-top: 22px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
 .comp-btn {
-  display: flex; align-items: center; justify-content: space-between; gap: 5px;
-  padding: 11px 10px; border-radius: 15px; background: var(--surface);
-  border: 1px solid var(--border); color: var(--fg); cursor: pointer; min-width: 0;
-  white-space: nowrap; transition: all .14s;
+  display: flex; align-items: center; justify-content: center; gap: 7px;
+  padding: 10.5px 10px; border-radius: 13px; background: var(--pill);
+  border: 1px solid var(--border); color: var(--fg-2); cursor: pointer; min-width: 0;
+  white-space: nowrap; transition: all .15s;
 }
-[data-scale="large"] .comp-btn { padding: 10px 8px; gap: 4px; }
-.comp-btn:hover { background: var(--surface-2); border-color: var(--border-strong); transform: translateY(-1px); }
-.comp-btn.live { border-color: rgba(76,142,255,0.42); }
-.comp-left { display: flex; align-items: center; gap: 6px; font-size: 0.85rem; font-weight: 600; white-space: nowrap; min-width: 0; overflow: hidden; }
+[data-scale="large"] .comp-btn { padding: 10px 8px; gap: 5px; }
+.comp-btn:hover { background: var(--surface); color: var(--fg); border-color: var(--border-strong); transform: translateY(-1px); }
+.comp-btn.live { background: var(--surface); color: var(--fg); border-color: rgba(76,142,255,0.38); }
+.comp-left { display: flex; align-items: center; gap: 6.5px; font-size: 0.84rem; font-weight: 560; white-space: nowrap; min-width: 0; overflow: hidden; }
 [data-scale="large"] .comp-left { font-size: 0.8rem; gap: 5px; }
 .comp-left span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.comp-tag {
-  font-size: 0.69rem; font-weight: 600; padding: 2px 6.5px; border-radius: 999px;
-  background: var(--pill); color: var(--fg-2); white-space: nowrap; flex-shrink: 0; line-height: 1.25;
+.comp-live-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); display: none; flex-shrink: 0; }
+.comp-btn.live .comp-live-dot { display: inline-block; }
+.comp-live-num {
+  font-size: 0.68rem; font-weight: 600; color: var(--ok); font-variant-numeric: tabular-nums;
+  display: none; flex-shrink: 0;
 }
-.comp-tag.live { background: var(--ok-soft); color: var(--ok); }
+.comp-btn.live .comp-live-num.has-num { display: inline-block; }
 
 /* Quiet Inline Alerts */
 .inline-banner {
@@ -468,10 +452,47 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
 .inline-fb {
   width: 100%; margin-top: 14px; padding: 8.5px 14px; border-radius: 11px;
   background: var(--accent-soft); border: 1px solid rgba(76,142,255,0.26);
-  color: var(--fg); font-size: 0.81rem; text-align: center;
+  color: var(--fg); font-size: 0.8rem;
+  display: flex; align-items: center; justify-content: center; gap: 10px;
   opacity: 0; transform: translateY(4px); pointer-events: none; transition: all .18s;
 }
-.inline-fb.show { opacity: 1; transform: translateY(0); }
+.inline-fb.show { opacity: 1; transform: translateY(0); pointer-events: auto; }
+.inline-fb.is-err {
+  justify-content: space-between; text-align: left;
+  background: var(--err-soft); border-color: rgba(248,113,113,0.34);
+}
+.inline-fb-msg { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.fb-textarea {
+  width: 100%; min-height: 88px; resize: vertical; padding: 10px 12px;
+  border-radius: 11px; border: 1px solid var(--border-strong);
+  background: var(--input); color: var(--fg); font-family: inherit;
+  font-size: 0.83rem; line-height: 1.5; outline: none;
+}
+.fb-textarea:focus { border-color: var(--accent); }
+.fb-err-pill {
+  padding: 8px 11px; border-radius: 10px; font-size: 0.77rem; line-height: 1.45;
+  background: var(--err-soft); border: 1px solid rgba(248,113,113,0.28); color: var(--fg);
+  word-break: break-word;
+}
+.fb-log-details {
+  border: 1px solid var(--border); border-radius: 11px; background: var(--input); overflow: hidden;
+}
+.fb-log-details > summary {
+  padding: 8px 11px; font-size: 0.76rem; color: var(--fg-2); cursor: pointer;
+  display: flex; align-items: center; justify-content: space-between; list-style: none; user-select: none;
+}
+.fb-log-details > summary::-webkit-details-marker { display: none; }
+.fb-log-pre {
+  width: 100%; height: 132px; border: none; border-top: 1px solid var(--border);
+  background: transparent; color: var(--fg-2); padding: 9px 11px;
+  font-family: var(--font-mono); font-size: 11px; line-height: 1.45; resize: none; outline: none;
+}
+.fb-status-bar {
+  padding: 9px 12px; border-radius: 10px; font-size: 0.79rem; line-height: 1.45;
+  background: var(--accent-soft); border: 1px solid rgba(76,142,255,0.28); color: var(--fg);
+}
+.fb-status-bar.ok { background: var(--ok-soft); border-color: rgba(52,211,153,0.34); }
+.fb-status-bar.warn { background: var(--warn-soft); border-color: rgba(251,191,36,0.34); }
 
 /* ===== Common Section Header & Buttons ===== */
 .sec-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
@@ -907,6 +928,29 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
       <stop offset="0%" stop-color="#FC413D"/><stop offset="34%" stop-color="#FFE432"/>
       <stop offset="66%" stop-color="#00B95C"/><stop offset="100%" stop-color="#3186FF"/>
     </linearGradient>
+    <linearGradient id="ag-3d-base" x1="10" y1="52" x2="54" y2="14" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7B1916"/><stop offset="35%" stop-color="#8A6100"/>
+      <stop offset="68%" stop-color="#00562B"/><stop offset="100%" stop-color="#113B87"/>
+    </linearGradient>
+    <linearGradient id="ag-3d-mid" x1="10" y1="52" x2="54" y2="14" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#B82925"/><stop offset="35%" stop-color="#C99608"/>
+      <stop offset="68%" stop-color="#008543"/><stop offset="100%" stop-color="#1F5DC4"/>
+    </linearGradient>
+    <linearGradient id="ag-3d-face" x1="9" y1="50" x2="55" y2="11" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF524B"/><stop offset="33%" stop-color="#FFD83D"/>
+      <stop offset="66%" stop-color="#00CF6C"/><stop offset="100%" stop-color="#3A8BFF"/>
+    </linearGradient>
+    <linearGradient id="ag-3d-gloss" x1="18" y1="10" x2="46" y2="42" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.62"/>
+      <stop offset="38%" stop-color="#FFFFFF" stop-opacity="0.16"/>
+      <stop offset="70%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <clipPath id="ag-3d-clip">
+      <path d="M10.8 49.6 C9.0 47.6 10.0 43.4 12.4 38.0 L23.0 16.6 C26.4 9.6 37.6 9.6 41.0 16.6 L51.6 38.0 C54.0 43.4 55.0 47.6 53.2 49.6 C51.2 51.8 46.8 50.6 43.6 46.6 L38.2 39.2 C35.0 34.8 29.0 34.8 25.8 39.2 L20.4 46.6 C17.2 50.6 12.8 51.8 10.8 49.6 Z"/>
+    </clipPath>
+    <filter id="ag-shadow-blur" x="-30%" y="-60%" width="160%" height="220%">
+      <feGaussianBlur stdDeviation="2.6"/>
+    </filter>
     <linearGradient id="gg" x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#4285F4"/><stop offset="55%" stop-color="#9B72CB"/>
       <stop offset="100%" stop-color="#D96570"/>
@@ -998,10 +1042,8 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
 
 <main class="canvas">
   <div class="bg-ambient" aria-hidden="true">
-    <div class="bg-grid"></div>
-    <div class="bg-orb orb-a"></div>
-    <div class="bg-orb orb-b"></div>
-    <div class="bg-orb orb-c"></div>
+    <div class="bg-sheen"></div>
+    <div class="bg-dither"></div>
   </div>
 
   <div class="top-toast-stack">
@@ -1016,12 +1058,12 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
     <div class="banner-left">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--warn)" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
       <div style="min-width:0;">
-        <div class="banner-title" id="globalQuotaTitle">检测到额度不足或会员权益异常</div>
-        <div class="banner-sub" id="globalQuotaSub">可用当前账号直接发邮件给 quiverken1@gmail.com 反馈</div>
+        <div class="banner-title" id="globalQuotaTitle">额度不足或会员权益异常</div>
+        <div class="banner-sub" id="globalQuotaSub">点击右侧按钮即可直接提交问题反馈</div>
       </div>
     </div>
     <div class="banner-acts">
-      <button class="btn btn-p btn-sm" onclick="openSupportEmailFromQuota()">发邮件反馈</button>
+      <button class="btn btn-p btn-sm" onclick="openSupportEmailFromQuota()">反馈问题</button>
       <button class="btn btn-sm" onclick="dismissQuota()">忽略</button>
     </div>
   </div>
@@ -1029,24 +1071,33 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
   <!-- ===== VIEW 1: 开始 ===== -->
   <section class="view home-center active" id="view-home">
     <div class="home-focus">
-      <svg class="hero-logo" viewBox="0 0 32 32" fill="none">
-        <path d="M5.4 25.4 C4.5 24.4 5.0 22.3 6.2 19.6 L11.5 8.9 C13.2 5.4 18.8 5.4 20.5 8.9 L25.8 19.6 C27.0 22.3 27.5 24.4 26.6 25.4 C25.6 26.5 23.4 25.9 21.8 23.9 L19.1 20.2 C17.5 18.0 14.5 18.0 12.9 20.2 L10.2 23.9 C8.6 25.9 6.4 26.5 5.4 25.4 Z" fill="url(#ag-g)"/>
-      </svg>
+      <div class="hero-logo-wrap">
+        <svg class="hero-logo" viewBox="0 0 64 64" fill="none">
+          <ellipse class="hero-logo-shadow" cx="32" cy="58" rx="16.5" ry="3.2" fill="#000000" filter="url(#ag-shadow-blur)"/>
+          <g class="hero-logo-core">
+            <path transform="translate(0, 3.3)" d="M10.8 49.6 C9.0 47.6 10.0 43.4 12.4 38.0 L23.0 16.6 C26.4 9.6 37.6 9.6 41.0 16.6 L51.6 38.0 C54.0 43.4 55.0 47.6 53.2 49.6 C51.2 51.8 46.8 50.6 43.6 46.6 L38.2 39.2 C35.0 34.8 29.0 34.8 25.8 39.2 L20.4 46.6 C17.2 50.6 12.8 51.8 10.8 49.6 Z" fill="url(#ag-3d-base)"/>
+            <path transform="translate(0, 1.5)" d="M10.8 49.6 C9.0 47.6 10.0 43.4 12.4 38.0 L23.0 16.6 C26.4 9.6 37.6 9.6 41.0 16.6 L51.6 38.0 C54.0 43.4 55.0 47.6 53.2 49.6 C51.2 51.8 46.8 50.6 43.6 46.6 L38.2 39.2 C35.0 34.8 29.0 34.8 25.8 39.2 L20.4 46.6 C17.2 50.6 12.8 51.8 10.8 49.6 Z" fill="url(#ag-3d-mid)"/>
+            <path d="M10.8 49.6 C9.0 47.6 10.0 43.4 12.4 38.0 L23.0 16.6 C26.4 9.6 37.6 9.6 41.0 16.6 L51.6 38.0 C54.0 43.4 55.0 47.6 53.2 49.6 C51.2 51.8 46.8 50.6 43.6 46.6 L38.2 39.2 C35.0 34.8 29.0 34.8 25.8 39.2 L20.4 46.6 C17.2 50.6 12.8 51.8 10.8 49.6 Z" fill="url(#ag-3d-face)"/>
+            <g clip-path="url(#ag-3d-clip)">
+              <ellipse cx="29" cy="14" rx="22" ry="15" fill="url(#ag-3d-gloss)"/>
+              <path d="M10.8 49.6 C9.0 47.6 10.0 43.4 12.4 38.0 L23.0 16.6 C26.4 9.6 37.6 9.6 41.0 16.6 L51.6 38.0 C54.0 43.4 55.0 47.6 53.2 49.6" stroke="rgba(255,255,255,0.52)" stroke-width="1.35" stroke-linecap="round"/>
+            </g>
+          </g>
+        </svg>
+      </div>
       <h1 class="hero-title" aria-label="Antigravity"><span class="hero-title-text" id="heroTitleText">Antigravity</span><span class="hero-caret done" id="heroCaret" aria-hidden="true"></span></h1>
       <div class="hero-status">
         <span class="dot off" id="homeDot"></span>
         <span id="homeStatusText">正在连接...</span>
       </div>
 
-      <div class="hero-card">
-        <div class="hero-card-main">
-          <button class="btn-hero-agy" id="btnLaunchAgy" onclick="launchAgy()">
-            <svg width="18" height="18" viewBox="0 0 32 32" fill="none"><path d="M5.4 25.4 C4.5 24.4 5.0 22.3 6.2 19.6 L11.5 8.9 C13.2 5.4 18.8 5.4 20.5 8.9 L25.8 19.6 C27.0 22.3 27.5 24.4 26.6 25.4 C25.6 26.5 23.4 25.9 21.8 23.9 L19.1 20.2 C17.5 18.0 14.5 18.0 12.9 20.2 L10.2 23.9 C8.6 25.9 6.4 26.5 5.4 25.4 Z" fill="currentColor"/></svg>
-            <span id="btnLaunchLabel">打开 Antigravity</span>
-          </button>
-        </div>
+      <div class="hero-cta-wrap">
+        <button class="btn-hero-agy" id="btnLaunchAgy" onclick="launchAgy()">
+          <svg width="17" height="17" viewBox="0 0 32 32" fill="none"><path d="M5.4 25.4 C4.5 24.4 5.0 22.3 6.2 19.6 L11.5 8.9 C13.2 5.4 18.8 5.4 20.5 8.9 L25.8 19.6 C27.0 22.3 27.5 24.4 26.6 25.4 C25.6 26.5 23.4 25.9 21.8 23.9 L19.1 20.2 C17.5 18.0 14.5 18.0 12.9 20.2 L10.2 23.9 C8.6 25.9 6.4 26.5 5.4 25.4 Z" fill="currentColor"/></svg>
+          <span id="btnLaunchLabel">打开 Antigravity</span>
+        </button>
         <div class="drop-line" id="homeDropLine" onclick="openUploadModal('workspace_upload')">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
           <span>拖入或选择文件</span>
         </div>
       </div>
@@ -1054,26 +1105,26 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
       <div class="companion-row">
         <button class="comp-btn" id="compGemini" onclick="openGeminiWing(true)">
           <span class="comp-left">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none"><path d="M12 2C12.8 7.5 16.5 11.2 22 12C16.5 12.8 12.8 16.5 12 22C11.2 16.5 7.5 12.8 2 12C7.5 11.2 11.2 7.5 12 2Z" fill="url(#gg)"/></svg>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M12 2C12.8 7.5 16.5 11.2 22 12C16.5 12.8 12.8 16.5 12 22C11.2 16.5 7.5 12.8 2 12C7.5 11.2 11.2 7.5 12 2Z" fill="url(#gg)"/></svg>
             <span>Gemini</span>
           </span>
-          <span class="comp-tag" id="compGeminiTag">侧窗</span>
+          <span class="comp-live-dot" id="compGeminiTag"></span>
         </button>
 
         <button class="comp-btn" id="compTranslate" onclick="openTranslateWing(true)">
           <span class="comp-left">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8l6 6"/><path d="M4 14l6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="M22 22l-5-10-5 10"/><path d="M14 18h6"/></svg>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8l6 6"/><path d="M4 14l6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="M22 22l-5-10-5 10"/><path d="M14 18h6"/></svg>
             <span>翻译</span>
           </span>
-          <span class="comp-tag" id="compTranslateTag">侧窗</span>
+          <span class="comp-live-dot" id="compTranslateTag"></span>
         </button>
 
         <button class="comp-btn" id="compNlm" onclick="spawnNotebook()">
           <span class="comp-left">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
             <span>NotebookLM</span>
           </span>
-          <span class="comp-tag" id="compNlmTag">多开</span>
+          <span class="comp-live-num" id="compNlmTag"></span>
         </button>
       </div>
 
@@ -1109,12 +1160,12 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
         <div class="banner-left">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--warn)" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
           <div style="min-width:0;">
-            <div class="banner-title" id="subWarnHomeTitle">线路订阅额度或有效期异常</div>
-            <div class="banner-sub" id="subWarnHomeSub">可用当前账号直接发邮件给 quiverken1@gmail.com 反馈</div>
+            <div class="banner-title" id="subWarnHomeTitle">网络额度或有效期异常</div>
+            <div class="banner-sub" id="subWarnHomeSub">可一键附带日志反馈处理</div>
           </div>
         </div>
         <div class="banner-acts">
-          <button class="btn btn-p btn-sm" onclick="openSupportEmailFromSub()">发邮件反馈</button>
+          <button class="btn btn-p btn-sm" onclick="openSupportEmailFromSub()">反馈问题</button>
         </div>
       </div>
 
@@ -1124,11 +1175,11 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--warn)" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
           <div style="min-width:0;">
             <div class="banner-title" id="quotaTitle">Antigravity 额度已达上限</div>
-            <div class="banner-sub" id="quotaSub">稍后恢复 · 可先用 Gemini 或发邮件反馈</div>
+            <div class="banner-sub" id="quotaSub">稍后恢复 · 可先用 Gemini 或反馈问题</div>
           </div>
         </div>
         <div class="banner-acts">
-          <button class="btn btn-p btn-sm" id="btnQuotaMail" onclick="openSupportEmailFromQuota()">发邮件反馈</button>
+          <button class="btn btn-p btn-sm" id="btnQuotaMail" onclick="openSupportEmailFromQuota()">反馈问题</button>
           <button class="btn btn-sm" onclick="openGeminiWing(false)">用 Gemini</button>
           <button class="btn btn-sm" onclick="dismissQuota()">忽略</button>
         </div>
@@ -1227,7 +1278,7 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
     <div class="sub-bar" id="netSubBar">
       <span class="sub-bar-left" id="netSubInfo">读取订阅中...</span>
       <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
-        <button class="btn btn-p btn-sm hidden" id="btnNetSubEmail" onclick="openSupportEmailFromSub()">发邮件反馈</button>
+        <button class="btn btn-p btn-sm hidden" id="btnNetSubEmail" onclick="openSupportEmailFromSub()">反馈问题</button>
         <button class="btn btn-sm" id="btnNetRefreshSub" onclick="refreshSub('netFb')">刷新</button>
       </div>
     </div>
@@ -1241,23 +1292,22 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
     </div>
 
     <div class="ext-clash-card hidden" id="extClashCard">
-      <div class="ext-clash-title" id="extClashTitle">当前与本机 Clash 和平共存中</div>
-      <div class="ext-clash-desc" id="extClashDesc">已自动检测到您正在运行的代理软件并直接复用，未启动重复内核，也不会覆盖或关闭您的 Windows 系统代理。</div>
+      <div class="ext-clash-title" id="extClashTitle">当前网络已畅通</div>
+      <div class="ext-clash-desc" id="extClashDesc">电脑当前网络已可直接访问，无需重复开启。如遇卡顿，可随时切换使用内置线路。</div>
       <div class="ext-clash-acts">
-        <button class="btn btn-sm" onclick="toggleProxyRunning()">临时改用内置加速</button>
-        <button class="btn btn-sm" onclick="toggleMaint(true)">在设置中调整避让策略</button>
+        <button class="btn btn-sm" onclick="toggleProxyRunning()">改用内置线路</button>
       </div>
     </div>
 
     <div class="mode-pills" id="modePills">
-      <button class="mode-pill active" id="mode-rule_social" onclick="requestModeChange('rule_social', '规则代理')">
-        <strong>规则代理 · 推荐</strong><span>AI 与外网社媒</span>
+      <button class="mode-pill active" id="mode-rule_social" onclick="requestModeChange('rule_social', '智能加速')">
+        <strong>智能加速 · 推荐</strong><span>AI 与常用外网</span>
       </button>
-      <button class="mode-pill" id="mode-smart_ai_only" onclick="requestModeChange('smart_ai_only', '专注 AI')">
-        <strong>专注 AI</strong><span>仅 Google 与 AI</span>
+      <button class="mode-pill" id="mode-smart_ai_only" onclick="requestModeChange('smart_ai_only', '仅加速 AI')">
+        <strong>仅加速 AI</strong><span>仅 Google 与 AI</span>
       </button>
-      <button class="mode-pill" id="mode-global_overseas" onclick="requestModeChange('global_overseas', '全局海外')">
-        <strong>全局海外</strong><span>海外全代理</span>
+      <button class="mode-pill" id="mode-global_overseas" onclick="requestModeChange('global_overseas', '全局加速')">
+        <strong>全局加速</strong><span>全部海外网站</span>
       </button>
     </div>
 
@@ -1289,7 +1339,6 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
             <div class="set-row-sub" id="setAcctLine">未登录</div>
           </div>
           <div class="set-row-acts">
-            <button class="btn btn-sm" onclick="composeSupportEmail('membership_expired', '从设置页发起账号额度或会员权益反馈')">发邮件反馈</button>
             <button class="btn btn-sm" id="btnSetAcctAction" onclick="addOrLoginAccount()">登录</button>
           </div>
         </div>
@@ -1319,51 +1368,44 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
       <div class="set-card">
         <div class="set-row">
           <div class="set-row-info">
-            <div class="set-row-title">开机静默启动</div>
+            <div class="set-row-title">开机自动运行</div>
           </div>
           <button class="sw" id="swAutoStart" onclick="toggleSetting('auto_start_on_login')"></button>
         </div>
         <div class="set-row">
           <div class="set-row-info">
-            <div class="set-row-title">关闭时最小化到托盘</div>
+            <div class="set-row-title">关闭时缩小到托盘</div>
           </div>
           <button class="sw on" id="swTray" onclick="toggleSetting('minimize_to_tray')"></button>
         </div>
         <div class="set-row">
           <div class="set-row-info">
-            <div class="set-row-title">断流自动切线</div>
+            <div class="set-row-title">断线自动换线</div>
           </div>
           <button class="sw on" id="swAutoHealSet" onclick="toggleSetting('auto_heal_proxy')"></button>
         </div>
         <div class="set-row">
           <div class="set-row-info">
-            <div class="set-row-title">检测到外部 Clash 时自动避让</div>
-            <div class="set-row-sub">本机已有代理软件时直接复用，不抢占系统代理</div>
-          </div>
-          <button class="sw on" id="swYieldExt" onclick="toggleSetting('yield_to_external_proxy')"></button>
-        </div>
-        <div class="set-row">
-          <div class="set-row-info">
-            <div class="set-row-title">退出时保存窗口开启情况</div>
-            <div class="set-row-sub">下次打开自动恢复已保存的侧窗与笔记本</div>
+            <div class="set-row-title">退出时记住打开的窗口</div>
           </div>
           <div class="seg-group" id="exitModeSeg">
             <button class="seg-btn active" data-mode="ask" onclick="setExitSaveMode('ask')">每次询问</button>
-            <button class="seg-btn" data-mode="always_save" onclick="setExitSaveMode('always_save')">总是保存</button>
-            <button class="seg-btn" data-mode="never_save" onclick="setExitSaveMode('never_save')">不保存</button>
+            <button class="seg-btn" data-mode="always_save" onclick="setExitSaveMode('always_save')">总是记住</button>
+            <button class="seg-btn" data-mode="never_save" onclick="setExitSaveMode('never_save')">不记住</button>
           </div>
         </div>
       </div>
 
-      <!-- Group 3: Repair & Safe Uninstall -->
+      <!-- Group 3: Repair, Feedback & Safe Uninstall -->
       <div class="set-card">
         <div class="set-row">
           <div class="set-row-info">
-            <div class="set-row-title">体检与修复</div>
+            <div class="set-row-title">体检与帮助</div>
           </div>
           <div class="set-row-acts">
             <button class="btn btn-sm" onclick="runDiag()">体检</button>
             <button class="btn btn-p btn-sm" onclick="runDiagFix('fix_all')">修复</button>
+            <button class="btn btn-sm" onclick="openFeedbackModal('general', '')">反馈</button>
             <button class="btn btn-sm btn-danger" onclick="openUninstall()">卸载</button>
           </div>
         </div>
@@ -1431,6 +1473,10 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
 
           <div class="adv-block">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+              <span style="font-size:0.78rem;color:var(--fg-2);">检测到外部 Clash 等代理时自动避让复用</span>
+              <button class="sw on" id="swYieldExt" onclick="toggleSetting('yield_to_external_proxy')"></button>
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
               <span style="font-size:0.78rem;color:var(--fg-2);">显示右下角「帮我操作」悬浮助手</span>
               <button class="sw on" id="swHelper" onclick="toggleSetting('floating_helper_enabled')"></button>
             </div>
@@ -1487,6 +1533,44 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
         <div style="display:flex;gap:7px;">
           <button class="btn btn-sm hidden" id="btnUploadOpenStaged" onclick="openUploadStagedDir()">打开目录</button>
           <button class="btn btn-p btn-sm" id="btnUploadSubmit" onclick="submitUploadModal()">发送给 Antigravity</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== Embedded In-App Error & Support Feedback Modal ===== -->
+  <div class="modal-backdrop full-cover" id="feedbackModal" onclick="if(event.target===this) closeFeedbackModal()">
+    <div class="tool-modal" style="width:min(480px, 92vw);">
+      <div class="tm-head">
+        <span class="tm-title">问题反馈</span>
+        <button class="btn btn-sm" onclick="closeFeedbackModal()">关闭</button>
+      </div>
+      <div class="tm-body">
+        <div class="fb-err-pill hidden" id="fbErrPill"></div>
+        <div class="chip-row" style="margin-bottom:0;">
+          <button class="chip" onclick="appendFeedbackQuick('打不开 Antigravity')">打不开软件</button>
+          <button class="chip" onclick="appendFeedbackQuick('网络连不上或很慢')">网络连不上</button>
+          <button class="chip" onclick="appendFeedbackQuick('提示额度不足或会员权益失效')">额度/会员异常</button>
+          <button class="chip" onclick="appendFeedbackQuick('按钮或界面操作异常')">操作异常</button>
+        </div>
+        <div class="field" style="margin-bottom:0;">
+          <label>遇到了什么问题</label>
+          <textarea class="fb-textarea" id="fbUserMsg" placeholder="简单写一句您刚才的操作或遇到的问题..."></textarea>
+        </div>
+        <details class="fb-log-details" id="fbLogDetails">
+          <summary>
+            <span id="fbLogBadge">已自动粘贴本次运行日志</span>
+            <span style="font-size:0.72rem;color:var(--fg-3);">展开查看</span>
+          </summary>
+          <textarea class="fb-log-pre" id="fbLogPreview" readonly>正在读取运行日志...</textarea>
+        </details>
+        <div class="fb-status-bar hidden" id="fbSendState"></div>
+      </div>
+      <div class="tm-foot">
+        <span style="font-size:0.73rem;color:var(--fg-3);" id="fbTargetHint">将发给维护者处理</span>
+        <div style="display:flex;gap:7px;">
+          <button class="btn btn-sm" onclick="copyFeedbackReport()">复制内容</button>
+          <button class="btn btn-p btn-sm" id="btnSubmitFeedback" onclick="submitEmbeddedFeedback()">发送反馈</button>
         </div>
       </div>
     </div>
@@ -1683,6 +1767,20 @@ function updateAdaptiveFontScale() {
   document.documentElement.style.setProperty('--base-font-px', px.toFixed(2) + 'px');
 }
 
+function renderHeroWordmarkStatic(word) {
+  const txtEl = document.getElementById('heroTitleText');
+  if (!txtEl) return;
+  txtEl.innerHTML = '';
+  for (const ch of word) {
+    const sp = document.createElement('span');
+    sp.className = 'hero-char';
+    sp.setAttribute('data-ch', ch);
+    sp.style.animation = 'none';
+    sp.textContent = ch;
+    txtEl.appendChild(sp);
+  }
+}
+
 function playHeroTypewriter(word = 'Antigravity', force = false) {
   const txtEl = document.getElementById('heroTitleText');
   const caretEl = document.getElementById('heroCaret');
@@ -1692,7 +1790,7 @@ function playHeroTypewriter(word = 'Antigravity', force = false) {
   if (heroTypeTimer) { clearTimeout(heroTypeTimer); heroTypeTimer = null; }
   const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (reduceMotion) {
-    txtEl.textContent = word;
+    renderHeroWordmarkStatic(word);
     if (caretEl) caretEl.classList.add('done');
     return;
   }
@@ -1704,6 +1802,7 @@ function playHeroTypewriter(word = 'Antigravity', force = false) {
     if (i === 0) txtEl.textContent = '';
     const sp = document.createElement('span');
     sp.className = 'hero-char';
+    sp.setAttribute('data-ch', word[i]);
     sp.textContent = word[i];
     txtEl.appendChild(sp);
     i++;
@@ -1714,7 +1813,6 @@ function playHeroTypewriter(word = 'Antigravity', force = false) {
     } else {
       heroTypeTimer = setTimeout(() => {
         if (caretEl) caretEl.classList.add('done');
-        txtEl.textContent = word;
       }, 880);
     }
   };
@@ -1763,13 +1861,22 @@ applyScale(localStorage.getItem('easy2agy_scale') || 'normal');
 window.addEventListener('resize', updateAdaptiveFontScale);
 updateAdaptiveFontScale();
 
-function showFb(text, elId = 'inlineFb') {
+function showFb(text, elId = 'inlineFb', isError = false, errContext = '') {
   const el = document.getElementById(elId);
   if (!el) return;
-  el.textContent = text;
+  el.classList.toggle('is-err', !!isError);
+  if (isError) {
+    const ctx = errContext || text || '';
+    el.innerHTML = `<span class="inline-fb-msg">${esc(text)}</span><button class="btn btn-sm" onclick="openFeedbackModal('error', ${JSON.stringify(ctx).replace(/"/g, '&quot;')})">反馈问题</button>`;
+  } else {
+    el.textContent = text;
+  }
   el.classList.add('show');
   clearTimeout(el.__t);
-  el.__t = setTimeout(() => el.classList.remove('show'), 4200);
+  el.__t = setTimeout(() => el.classList.remove('show'), isError ? 12000 : 4200);
+}
+function showErrFb(text, elId = 'inlineFb') {
+  showFb(text || '操作未成功，请重试或反馈问题', elId, true, text || '');
 }
 
 function switchView(v) {
@@ -1832,7 +1939,7 @@ window.__onNativeDragHover = function(hovering) {
   const dz = document.getElementById('uploadDropzone');
   if (dz) dz.classList.toggle('drag-over', !!hovering);
   const hl = document.getElementById('homeDropLine');
-  if (hl) hl.style.borderColor = hovering ? 'var(--accent)' : '';
+  if (hl) hl.classList.toggle('drag-over', !!hovering);
 };
 
 window.__onNativeFilesDropped = function(items) {
@@ -1880,26 +1987,22 @@ function renderAll() {
   if (m.running) {
     railDot.className = 'dot';
     homeDot.className = 'dot';
-    const msTxt = m.active_delay_ms != null ? `${m.active_delay_ms} ms` : '已连接';
-    document.getElementById('railNetText').textContent = (st.auto_route_mode ? '自动' : '固定') + ' · ' + msTxt;
-    const nodeLabel = m.active_node || '智能线路';
-    document.getElementById('homeStatusText').textContent = m.active_delay_ms != null
-      ? `${nodeLabel} · ${m.active_delay_ms} ms`
-      : nodeLabel;
+    document.getElementById('railNetText').textContent = '网络畅通';
+    document.getElementById('homeStatusText').textContent = '网络畅通';
     routeBadge.textContent = st.auto_route_mode ? '自动' : '手动';
     routeBadge.className = 'nav-count ok';
   } else if (ext) {
     railDot.className = 'dot';
     homeDot.className = 'dot';
-    document.getElementById('railNetText').textContent = `共存 · ${ext.app_name}`;
-    document.getElementById('homeStatusText').textContent = `已自动复用 ${ext.app_name}（${ext.server}）`;
-    routeBadge.textContent = '避让';
+    document.getElementById('railNetText').textContent = '网络畅通';
+    document.getElementById('homeStatusText').textContent = '网络畅通';
+    routeBadge.textContent = '畅通';
     routeBadge.className = 'nav-count ok';
   } else {
     railDot.className = 'dot off';
     homeDot.className = 'dot off';
-    document.getElementById('railNetText').textContent = '已暂停';
-    document.getElementById('homeStatusText').textContent = '线路已暂停';
+    document.getElementById('railNetText').textContent = '网络未连';
+    document.getElementById('homeStatusText').textContent = '网络未连接';
     routeBadge.textContent = '暂停';
     routeBadge.className = 'nav-count warn';
   }
@@ -1951,15 +2054,15 @@ function renderAll() {
         netDelay.textContent = '已连';
         netDelay.className = 'delay-tag';
       }
-      const modeCn = st.routing_mode === 'smart_ai_only' ? '专注 AI'
-        : st.routing_mode === 'global_overseas' ? '全局海外' : '规则代理';
-      netMeta.textContent = `${st.auto_route_mode ? '自动优选' : '手动固定'} · ${modeCn}`;
+      const modeCn = st.routing_mode === 'smart_ai_only' ? '仅加速 AI'
+        : st.routing_mode === 'global_overseas' ? '全局加速' : '智能加速';
+      netMeta.textContent = `${st.auto_route_mode ? '自动优选' : '已固定线路'} · ${modeCn}`;
     } else if (ext) {
       netDot.className = 'dot';
-      netNode.textContent = `已自动复用 ${ext.app_name}`;
-      netDelay.textContent = '避让中';
+      netNode.textContent = '当前网络已畅通';
+      netDelay.textContent = '正常';
       netDelay.className = 'delay-tag';
-      netMeta.textContent = `${ext.server} · 不抢占本机 Clash 系统代理`;
+      netMeta.textContent = '已接入电脑当前网络，可直接使用';
     } else {
       netDot.className = 'dot off';
       netNode.textContent = '加速已暂停';
@@ -1969,7 +2072,7 @@ function renderAll() {
     }
   }
   if (btnProxyToggle) {
-    btnProxyToggle.textContent = m.running ? '暂停' : (ext ? '改用内置' : '开启');
+    btnProxyToggle.textContent = m.running ? '暂停' : (ext ? '改用内置线路' : '开启');
     btnProxyToggle.className = 'btn btn-sm' + (m.running || ext ? '' : ' btn-p');
   }
   if (btnSwitchFast) {
@@ -2001,9 +2104,9 @@ function renderAll() {
   if (extClashCard) {
     extClashCard.classList.toggle('hidden', !yieldingToExt);
     if (yieldingToExt) {
-      document.getElementById('extClashTitle').textContent = `当前已自动复用 ${ext.app_name}`;
+      document.getElementById('extClashTitle').textContent = '当前网络可直接访问';
       document.getElementById('extClashDesc').textContent =
-        `检测到您本机正在运行 ${ext.app_name}（${ext.server}），助手已自动避让并直接复用该通道，不启动重复加速内核，也不会覆盖或关闭您的系统代理。`;
+        '电脑本身已具备网络加速条件，无需重复开启。如遇卡顿或打不开，可切换使用内置线路。';
     }
   }
 
@@ -2025,10 +2128,9 @@ function renderAll() {
     subWarnHome.classList.toggle('show', subWarn && !yieldingToExt);
     if (subWarn) {
       document.getElementById('subWarnHomeTitle').textContent = st.sub_expired
-        ? '内置线路订阅已过期'
-        : '内置线路订阅流量已用完';
-      document.getElementById('subWarnHomeSub').textContent =
-        (st.sub_userinfo_summary ? st.sub_userinfo_summary + ' · ' : '') + '可用当前账号发邮件给 quiverken1@gmail.com 反馈';
+        ? '内置网络已到期'
+        : '内置网络流量已用完';
+      document.getElementById('subWarnHomeSub').textContent = '点击右侧按钮即可一键附带日志反馈';
     }
   }
 
@@ -2065,22 +2167,15 @@ function renderAll() {
   document.getElementById('monCount').textContent = wins.length;
 
   document.getElementById('compGemini').classList.toggle('live', gemLive);
-  const gTag = document.getElementById('compGeminiTag');
-  gTag.textContent = gemLive ? '已开' : '侧窗';
-  gTag.className = 'comp-tag' + (gemLive ? ' live' : '');
-
   const trBtn = document.getElementById('compTranslate');
-  const trTag = document.getElementById('compTranslateTag');
-  if (trBtn && trTag) {
-    trBtn.classList.toggle('live', trLive);
-    trTag.textContent = trLive ? '已开' : '侧窗';
-    trTag.className = 'comp-tag' + (trLive ? ' live' : '');
-  }
+  if (trBtn) trBtn.classList.toggle('live', trLive);
 
   document.getElementById('compNlm').classList.toggle('live', nlmList.length > 0);
   const nTag = document.getElementById('compNlmTag');
-  nTag.textContent = nlmList.length > 0 ? `${nlmList.length} 窗` : '多开';
-  nTag.className = 'comp-tag' + (nlmList.length > 0 ? ' live' : '');
+  if (nTag) {
+    nTag.textContent = nlmList.length > 0 ? String(nlmList.length) : '';
+    nTag.classList.toggle('has-num', nlmList.length > 0);
+  }
 
   // Quota / Membership alert (Home banner + global toast on non-Home views)
   const q = st.quota || {};
@@ -2138,7 +2233,7 @@ function renderAll() {
   const hpPill = document.getElementById('hpStatusPill');
   if (hpPill) {
     const cliReady = !!(st.auth_status && st.auth_status.cli_installed && st.auth_status.signed_in);
-    hpPill.textContent = cliReady ? '在线' : '直控';
+    hpPill.textContent = cliReady ? '在线' : '就绪';
   }
   const loginBanner = document.getElementById('loginHintBanner');
   if (loginBanner) {
@@ -2209,7 +2304,7 @@ async function toggleProxyRunning() {
     renderAll();
     showFb(j.message || (running ? '已暂停加速' : '加速已开启'), 'netFb');
   } catch (e) {
-    showFb(e.message, 'netFb');
+    showErrFb(e.message, 'netFb');
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -2224,7 +2319,7 @@ async function switchFastNode() {
     renderAll();
     showFb(j.message || '已切至高速线路', 'netFb');
   } catch (e) {
-    showFb(e.message, 'netFb');
+    showErrFb(e.message, 'netFb');
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = '换快线'; }
   }
@@ -2376,7 +2471,7 @@ async function applyNode(name) {
     st = j.data;
     renderAll();
     showFb(j.message || '线路已切换', 'netFb');
-  } catch (e) { showFb(e.message, 'netFb'); }
+  } catch (e) { showErrFb(e.message, 'netFb'); }
 }
 async function restoreAutoRoute() {
   cancelSoftAction();
@@ -2385,23 +2480,23 @@ async function restoreAutoRoute() {
     st = j.data;
     renderAll();
     showFb('已恢复自动优选最快合规线路', 'netFb');
-  } catch (e) { showFb(e.message, 'netFb'); }
+  } catch (e) { showErrFb(e.message, 'netFb'); }
 }
 function requestModeChange(mode, label) {
   if (st && st.routing_mode === mode) return;
   if (mode === 'global_overseas') {
-    showSoftConfirm('「全局海外」会消耗更多流量，日常刷外网社媒用默认的「规则代理」即可，确定切换吗？', true, () => applyRoutingMode(mode));
+    showSoftConfirm('「全局加速」会消耗更多流量，日常使用默认的「智能加速」即可，确定切换吗？', true, () => applyRoutingMode(mode));
     return;
   }
-  showSoftConfirm(`确定将分流规则切换为「${label}」吗？`, false, () => applyRoutingMode(mode));
+  showSoftConfirm(`确定将加速模式切换为「${label}」吗？`, false, () => applyRoutingMode(mode));
 }
 async function applyRoutingMode(mode) {
   try {
     const j = await api('/api/proxy/routing-mode', 'POST', { mode });
     st = j.data;
     renderAll();
-    showFb('分流规则已生效', 'netFb');
-  } catch (e) { showFb(e.message, 'netFb'); }
+    showFb('加速模式已生效', 'netFb');
+  } catch (e) { showErrFb(e.message, 'netFb'); }
 }
 async function testAllNodes() {
   const btn = document.getElementById('btnSpeedTest');
@@ -2413,7 +2508,7 @@ async function testAllNodes() {
     st = j.data;
     renderAll();
     showFb(j.message || '测速完成', 'netFb');
-  } catch (e) { showFb(e.message, 'netFb'); }
+  } catch (e) { showErrFb(e.message, 'netFb'); }
   finally {
     stopFastProgressPoll();
     btn.disabled = false;
@@ -2431,7 +2526,7 @@ async function launchAgy() {
     st = j.data;
     renderAll();
     showFb(j.message || '正在打开 Antigravity');
-  } catch (e) { showFb(e.message); }
+  } catch (e) { showErrFb(e.message); }
   finally {
     stopFastProgressPoll();
     btn.disabled = false;
@@ -2449,7 +2544,7 @@ async function upgradeAgyClient() {
     renderAll();
     showFb(j.message || 'Antigravity 客户端已升级完成', maintOpen ? 'maintFb' : 'inlineFb');
   } catch (e) {
-    showFb(e.message, maintOpen ? 'maintFb' : 'inlineFb');
+    showErrFb(e.message, maintOpen ? 'maintFb' : 'inlineFb');
   } finally {
     stopFastProgressPoll();
     if (b1) { b1.disabled = false; b1.textContent = '升级'; }
@@ -2460,19 +2555,19 @@ async function openGeminiWing(toggle) {
   try {
     await api('/api/agent/gemini/open', 'POST', { toggle: !!toggle });
     setTimeout(pollStatus, 260);
-  } catch (e) { showFb(e.message); }
+  } catch (e) { showErrFb(e.message); }
 }
 async function openTranslateWing(toggle) {
   try {
     await api('/api/agent/translate/open', 'POST', { toggle: !!toggle });
     setTimeout(pollStatus, 260);
-  } catch (e) { showFb(e.message); }
+  } catch (e) { showErrFb(e.message); }
 }
 async function openSharedBrowser(url, title) {
   try {
     await api('/api/agent/browser/open', 'POST', { url, title: title || null });
     setTimeout(pollStatus, 260);
-  } catch (e) { showFb(e.message, 'monFb'); }
+  } catch (e) { showErrFb(e.message, 'monFb'); }
 }
 function openMonitorBrowserUrl() {
   const inp = document.getElementById('browserUrlInput');
@@ -2488,7 +2583,7 @@ async function spawnNotebook() {
   try {
     await api('/api/agent/notebooklm/open', 'POST', {});
     setTimeout(pollStatus, 260);
-  } catch (e) { showFb(e.message); }
+  } catch (e) { showErrFb(e.message); }
 }
 async function winAct(id, action) {
   try {
@@ -2521,17 +2616,140 @@ async function dismissQuota() {
     pollStatus();
   } catch (e) {}
 }
-async function composeSupportEmail(reason, detail) {
-  try {
-    const j = await api('/api/support/compose-email', 'POST', {
-      reason: reason || 'general',
-      detail: detail || null
-    });
-    showFb(j.message || '已用当前登录账号打开邮件编辑窗口', maintOpen ? 'maintFb' : 'inlineFb');
-    setTimeout(pollStatus, 300);
-  } catch (e) {
-    showFb(e.message, maintOpen ? 'maintFb' : 'inlineFb');
+/* ===== Embedded In-App Error & Support Feedback Modal ===== */
+let feedbackState = { reason: 'error', errorContext: '', logText: '', fullReport: '' };
+
+async function openFeedbackModal(reason = 'error', errorContext = '') {
+  feedbackState = { reason: reason || 'error', errorContext: errorContext || '', logText: '', fullReport: '' };
+  const pill = document.getElementById('fbErrPill');
+  if (pill) {
+    if (errorContext && errorContext.trim()) {
+      pill.textContent = `当前提示：${errorContext.trim()}`;
+      pill.classList.remove('hidden');
+    } else {
+      pill.classList.add('hidden');
+    }
   }
+  const msgEl = document.getElementById('fbUserMsg');
+  if (msgEl) msgEl.value = '';
+  const stateBar = document.getElementById('fbSendState');
+  if (stateBar) { stateBar.className = 'fb-status-bar hidden'; stateBar.textContent = ''; }
+  const btn = document.getElementById('btnSubmitFeedback');
+  if (btn) { btn.disabled = false; btn.textContent = '发送反馈'; }
+  const det = document.getElementById('fbLogDetails');
+  if (det) det.open = false;
+  const pre = document.getElementById('fbLogPreview');
+  if (pre) pre.value = '正在自动读取并粘贴本次运行日志...';
+  const badge = document.getElementById('fbLogBadge');
+  if (badge) badge.textContent = '正在自动粘贴本次运行日志...';
+
+  document.getElementById('feedbackModal').classList.add('open');
+  setTimeout(() => { if (msgEl) msgEl.focus(); }, 60);
+
+  try {
+    const j = await api('/api/support/feedback-preview');
+    const d = j.data || {};
+    feedbackState.logText = d.log_text || '';
+    if (pre) pre.value = feedbackState.logText || '暂无运行日志';
+    if (badge) badge.textContent = `已自动粘贴本次运行日志（共 ${d.log_count || 0} 条，已隐藏隐私信息）`;
+    const hint = document.getElementById('fbTargetHint');
+    if (hint) {
+      hint.textContent = d.account
+        ? `将用 ${d.account} 发送给维护者`
+        : '将通过当前登录账号发送给维护者';
+    }
+  } catch (e) {
+    if (pre) pre.value = '日志读取失败：' + e.message;
+    if (badge) badge.textContent = '已准备好问题反馈';
+  }
+}
+
+function closeFeedbackModal() {
+  const m = document.getElementById('feedbackModal');
+  if (m) m.classList.remove('open');
+}
+
+function appendFeedbackQuick(phrase) {
+  const el = document.getElementById('fbUserMsg');
+  if (!el) return;
+  const cur = el.value.trim();
+  if (!cur) el.value = phrase;
+  else if (!cur.includes(phrase)) el.value = cur + '；' + phrase;
+  el.focus();
+}
+
+function buildLocalFeedbackText() {
+  const userMsg = (document.getElementById('fbUserMsg')?.value || '').trim() || '（未补充文字说明）';
+  const errLine = feedbackState.errorContext || '无';
+  return `【遇到的问题】\n${userMsg}\n\n【报错提示】\n${errLine}\n\n${feedbackState.logText || ''}`.trim();
+}
+
+async function copyFeedbackReport() {
+  const txt = feedbackState.fullReport || buildLocalFeedbackText();
+  try {
+    await api('/api/clipboard/copy', 'POST', { text: txt });
+    const bar = document.getElementById('fbSendState');
+    if (bar) {
+      bar.className = 'fb-status-bar ok';
+      bar.textContent = '已复制问题说明与运行日志，可直接粘贴发送给维护者';
+    }
+  } catch (e) {}
+}
+
+async function submitEmbeddedFeedback() {
+  const btn = document.getElementById('btnSubmitFeedback');
+  const bar = document.getElementById('fbSendState');
+  const userMsg = (document.getElementById('fbUserMsg')?.value || '').trim();
+  if (btn) { btn.disabled = true; btn.textContent = '发送中...'; }
+  if (bar) {
+    bar.className = 'fb-status-bar';
+    bar.textContent = '正在自动附带日志并通过当前账号发送反馈...';
+  }
+  try {
+    const j = await api('/api/support/send-feedback', 'POST', {
+      reason: feedbackState.reason || 'error',
+      error_context: feedbackState.errorContext || null,
+      user_message: userMsg || null,
+      attached_logs: feedbackState.logText || null
+    });
+    if (j.data && j.data.full_text) feedbackState.fullReport = j.data.full_text;
+  } catch (e) {
+    if (btn) { btn.disabled = false; btn.textContent = '重试发送'; }
+    if (bar) {
+      bar.className = 'fb-status-bar warn';
+      bar.textContent = `发送遇到提示：${e.message}，您也可以点「复制内容」直接发给维护者`;
+    }
+  }
+}
+
+window.__onFeedbackSendStatus = function(res) {
+  const btn = document.getElementById('btnSubmitFeedback');
+  const bar = document.getElementById('fbSendState');
+  if (!res) return;
+  if (res.status === 'sent') {
+    if (btn) { btn.disabled = false; btn.textContent = '已发送'; }
+    if (bar) {
+      bar.className = 'fb-status-bar ok';
+      bar.textContent = '反馈与日志已成功发送给维护者，感谢反馈！';
+    }
+    setTimeout(closeFeedbackModal, 1800);
+  } else if (res.status === 'need_login' || res.status === 'manual_ready' || res.status === 'timeout_manual') {
+    if (btn) { btn.disabled = false; btn.textContent = '重新发送'; }
+    if (bar) {
+      bar.className = 'fb-status-bar warn';
+      bar.textContent = res.detail || '已为您打开预填好日志的发送窗口，请直接点发送；也可点「复制内容」';
+    }
+  } else {
+    if (btn) { btn.disabled = false; btn.textContent = '重试发送'; }
+    if (bar) {
+      bar.className = 'fb-status-bar warn';
+      bar.textContent = res.detail || '自动发送未完成，请点「复制内容」发给维护者';
+    }
+  }
+};
+
+function composeSupportEmail(reason, detail) {
+  openFeedbackModal(reason || 'error', detail || '');
 }
 function openSupportEmailFromQuota() {
   const q = (st && st.quota) || {};
@@ -2544,12 +2762,12 @@ function openSupportEmailFromQuota() {
         ? 'notebooklm_quota'
         : 'agy_quota';
   const detail = [q.message, q.reset_hint].filter(Boolean).join(' · ');
-  composeSupportEmail(reason, detail);
+  openFeedbackModal(reason, detail);
 }
 function openSupportEmailFromSub() {
   const reason = (st && st.sub_expired) ? 'sub_expired' : 'sub_quota';
-  const detail = (st && st.sub_userinfo_summary) || '线路订阅额度或有效期异常';
-  composeSupportEmail(reason, detail);
+  const detail = (st && st.sub_userinfo_summary) || '网络订阅额度或有效期异常';
+  openFeedbackModal(reason, detail);
 }
 async function setExitSaveMode(mode) {
   try {
@@ -2558,7 +2776,7 @@ async function setExitSaveMode(mode) {
     renderAll();
     showFb('退出保存策略已更新', 'maintFb');
   } catch (e) {
-    showFb(e.message, 'maintFb');
+    showErrFb(e.message, 'maintFb');
   }
 }
 async function dismissUpdateNotice() {
@@ -2703,7 +2921,7 @@ async function toggleSetting(key) {
     const j = await api('/api/settings/update', 'POST', body);
     st = j.data;
     renderAll();
-  } catch (e) { showFb(e.message, maintOpen ? 'maintFb' : 'netFb'); }
+  } catch (e) { showErrFb(e.message, maintOpen ? 'maintFb' : 'netFb'); }
 }
 
 /* ===== GitHub OTA & Maintenance ===== */
@@ -2713,8 +2931,8 @@ async function saveGithubRepo() {
     const j = await api('/api/update/set-repo', 'POST', { github_repo: val });
     st = j.data;
     renderAll();
-    showFb(j.message || '已保存 GitHub 仓库', 'maintFb');
-  } catch (e) { showFb(e.message, 'maintFb'); }
+    showFb(j.message || '已保存更新源', 'maintFb');
+  } catch (e) { showErrFb(e.message, 'maintFb'); }
 }
 async function checkGithubUpdate() {
   try {
@@ -2722,7 +2940,7 @@ async function checkGithubUpdate() {
     st = j.data;
     renderAll();
     showFb(j.message || '检测完成', 'maintFb');
-  } catch (e) { showFb(e.message, 'maintFb'); }
+  } catch (e) { showErrFb(e.message, 'maintFb'); }
 }
 async function applyGithubUpdate() {
   const b1 = document.getElementById('btnQuickUpdate');
@@ -2735,7 +2953,7 @@ async function applyGithubUpdate() {
     showFb(j.message || '正在重启至新版本...', maintOpen ? 'maintFb' : 'inlineFb');
   } catch (e) {
     stopFastProgressPoll();
-    showFb(e.message, maintOpen ? 'maintFb' : 'inlineFb');
+    showErrFb(e.message, maintOpen ? 'maintFb' : 'inlineFb');
     if (b1) { b1.disabled = false; b1.textContent = '更新'; }
     if (b2) { b2.disabled = false; b2.textContent = '更新'; }
   }
@@ -2879,7 +3097,7 @@ async function addOrLoginAccount() {
     renderAll();
     showFb(j.message || '已打开 Google 登录窗口', maintOpen ? 'maintFb' : 'inlineFb');
     setTimeout(pollStatus, 260);
-  } catch (e) { showFb(e.message, maintOpen ? 'maintFb' : 'inlineFb'); }
+  } catch (e) { showErrFb(e.message, maintOpen ? 'maintFb' : 'inlineFb'); }
 }
 async function removeAccount(id) {
   try {
@@ -2887,20 +3105,20 @@ async function removeAccount(id) {
     st = j.data;
     renderAll();
     showFb(j.message || '已移除', maintOpen ? 'maintFb' : 'inlineFb');
-  } catch (e) { showFb(e.message); }
+  } catch (e) { showErrFb(e.message); }
 }
 async function prepareInternalAgy() {
   startFastProgressPoll();
-  showFb('正在准备官方内部 AGY 引擎（仅首次需要，进度显示在顶部）...', maintOpen ? 'maintFb' : 'inlineFb');
+  showFb('正在准备随身助手引擎（仅首次需要）...', maintOpen ? 'maintFb' : 'inlineFb');
   try {
     const j = await api('/api/agy/prepare-cli', 'POST');
     st = j.data;
     renderAll();
-    showFb(j.message || '内部 AGY 引擎已就绪', maintOpen ? 'maintFb' : 'inlineFb');
-    if (helpOpen) appendHelpMsg('hp-msg ai', j.message || '内部 AGY 引擎已连接就绪，现在直接说话即可由内部 AGY 为您解答与操控！');
+    showFb(j.message || '随身助手已就绪', maintOpen ? 'maintFb' : 'inlineFb');
+    if (helpOpen) appendHelpMsg('hp-msg ai', j.message || '随身助手已就绪，现在直接说话就能为您处理！');
   } catch (e) {
-    showFb(e.message, maintOpen ? 'maintFb' : 'inlineFb');
-    if (helpOpen) appendHelpMsg('hp-msg ai', '准备内部 AGY 引擎失败：' + e.message);
+    showErrFb(e.message, maintOpen ? 'maintFb' : 'inlineFb');
+    if (helpOpen) appendHelpMsg('hp-msg ai', '启用失败：' + e.message);
   } finally {
     stopFastProgressPoll();
   }
@@ -2947,7 +3165,7 @@ async function refreshSub(fbId = 'maintFb') {
     st = j.data;
     renderAll();
     showFb(j.message || '订阅已刷新', fbId);
-  } catch (e) { showFb(e.message, fbId); }
+  } catch (e) { showErrFb(e.message, fbId); }
   finally {
     if (btn) { btn.disabled = false; btn.textContent = '刷新'; }
   }
@@ -2965,19 +3183,19 @@ async function saveCustomSub() {
     st = j.data;
     renderAll();
     showFb(j.message || '新订阅已生效', 'maintFb');
-  } catch (e) { showFb(e.message, 'maintFb'); }
+  } catch (e) { showErrFb(e.message, 'maintFb'); }
 }
 async function browserLogin() {
   try {
     const j = await api('/api/auth/browser-login', 'POST');
     showFb(j.message || '已拉起浏览器登录', 'maintFb');
-  } catch (e) { showFb(e.message, 'maintFb'); }
+  } catch (e) { showErrFb(e.message, 'maintFb'); }
 }
 async function startRemoteAuth() {
   try {
     const j = await api('/api/auth/remote-start', 'POST');
     renderRemoteAuth(j.data);
-  } catch (e) { showFb(e.message, 'maintFb'); }
+  } catch (e) { showErrFb(e.message, 'maintFb'); }
 }
 async function submitRemoteCode() {
   const code = document.getElementById('remoteCodeIn').value.trim();
@@ -2985,7 +3203,7 @@ async function submitRemoteCode() {
   try {
     const j = await api('/api/auth/remote-submit', 'POST', { code });
     renderRemoteAuth(j.data);
-  } catch (e) { showFb(e.message, 'maintFb'); }
+  } catch (e) { showErrFb(e.message, 'maintFb'); }
 }
 async function cancelRemoteAuth() {
   try {
@@ -3014,7 +3232,9 @@ async function runDiag() {
   try {
     const j = await api('/api/diagnostics/run', 'POST');
     renderDiag(j.data);
-  } catch (e) { host.innerHTML = `<div style="color:var(--err);font-size:0.8rem;">${esc(e.message)}</div>`; }
+  } catch (e) {
+    host.innerHTML = `<div class="diag-item"><span style="color:var(--err);font-size:0.8rem;">${esc(e.message)}</span><button class="btn btn-sm" onclick="openFeedbackModal('error', ${JSON.stringify(e.message || '体检异常').replace(/"/g, '&quot;')})">反馈问题</button></div>`;
+  }
 }
 async function runDiagFix(action) {
   const host = document.getElementById('diagList');
@@ -3025,15 +3245,15 @@ async function runDiagFix(action) {
     renderDiag(j.data);
     pollStatus();
     showFb('已完成自动修复', 'maintFb');
-  } catch (e) { showFb(e.message, 'maintFb'); }
+  } catch (e) { showErrFb(e.message, 'maintFb'); }
 }
 function renderDiag(rep) {
   const host = document.getElementById('diagList');
   if (!rep || !rep.items) return;
   host.innerHTML = rep.items.map(it => {
-    const isQuotaIssue = it.id === 'subscription' && it.status !== 'ok' && /(过期|用完|流量|额度)/.test((it.summary || '') + (it.detail || ''));
-    const mailBtn = isQuotaIssue
-      ? `<button class="btn btn-p btn-sm" onclick="composeSupportEmail('sub_quota', ${JSON.stringify(it.summary + '：' + it.detail).replace(/"/g, '&quot;')})">发邮件反馈</button>`
+    const hasIssue = it.status !== 'ok';
+    const mailBtn = hasIssue
+      ? `<button class="btn btn-sm" onclick="openFeedbackModal('error', ${JSON.stringify(it.title + '：' + it.summary + ' ' + it.detail).replace(/"/g, '&quot;')})">反馈问题</button>`
       : '';
     const fixBtn = it.fix_action
       ? `<button class="btn btn-sm" onclick="runDiagFix('${esc(it.fix_action)}')">${esc(it.fix_label || '修复')}</button>`
@@ -3192,7 +3412,7 @@ async function submitUploadModal() {
     setTimeout(pollStatus, 300);
   } catch (e) {
     const done = document.getElementById('uploadDoneBox');
-    done.textContent = e.message;
+    done.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;"><span>${esc(e.message)}</span><button class="btn btn-sm" onclick="closeUploadModal(); openFeedbackModal('error', ${JSON.stringify(e.message || '文件处理报错').replace(/"/g, '&quot;')})">反馈问题</button></div>`;
     done.classList.remove('hidden');
   } finally {
     renderUploadList();
@@ -3253,8 +3473,8 @@ async function sendHelpCmd() {
       if (d.quota_limited || d.membership_expired) {
         const bm = document.createElement('button');
         bm.className = 'btn btn-p btn-sm';
-        bm.textContent = '发邮件给 quiverken1@gmail.com';
-        bm.onclick = () => composeSupportEmail(
+        bm.textContent = '反馈问题';
+        bm.onclick = () => openFeedbackModal(
           d.membership_expired ? 'membership_expired' : 'agy_quota',
           d.reply || '随身助手检测到额度或会员权益异常'
         );
@@ -3281,6 +3501,15 @@ async function sendHelpCmd() {
   } catch (e) {
     thinking.remove();
     appendHelpMsg('hp-msg ai', '操作遇到提示：' + e.message);
+    const row = document.createElement('div');
+    row.className = 'hp-act-row';
+    const bm = document.createElement('button');
+    bm.className = 'btn btn-sm';
+    bm.textContent = '反馈问题';
+    bm.onclick = () => openFeedbackModal('error', e.message || '随身助手操作报错');
+    row.appendChild(bm);
+    body.appendChild(row);
+    body.scrollTop = body.scrollHeight;
   }
 }
 function toggleHelpVoice() {

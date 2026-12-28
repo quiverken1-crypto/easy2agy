@@ -151,6 +151,16 @@ enum AppEvent {
         account_id: String,
         account_label: String,
     },
+    SendEmbeddedFeedbackEmail {
+        url: String,
+        full_body: String,
+        account_id: String,
+        account_label: String,
+    },
+    FeedbackEmailResult {
+        status: String,
+        detail: String,
+    },
     OpenAccountLogin {
         account_id: String,
         account_label: String,
@@ -1205,7 +1215,7 @@ async fn handle_proxy_start(
         Ok(target) => {
             let p = target.port().unwrap_or(17890);
             c.logger.ok("PROXY", format!("内置加速引擎已手动接管（端口 {}）", p));
-            Ok(ok_json(c.snapshot().await, Some("已切换为内置加速引擎".into())))
+            Ok(ok_json(c.snapshot().await, Some("已切换为内置线路".into())))
         }
         Err(e) => {
             c.manual_builtin_override.store(false, Ordering::Relaxed);
@@ -1235,7 +1245,7 @@ async fn handle_switch_fast(
         Ok(_) => {
             return Ok(ok_json(
                 c.snapshot().await,
-                Some("当前已自动复用本机 Clash，请在 Clash 客户端中切换节点；或点「改用内置」".into()),
+                Some("当前网络已畅通，无需切换；如需使用内置线路请点「改用内置线路」".into()),
             ));
         }
         Err(e) => return Ok(err_json(e.to_string())),
@@ -1272,7 +1282,7 @@ async fn handle_test_all_nodes(
         Ok(_) => {
             return Ok(ok_json(
                 c.snapshot().await,
-                Some("当前已自动复用本机 Clash，请在 Clash 中测速；如需测速内置节点请先点「改用内置」".into()),
+                Some("当前网络已畅通；如需测速内置节点请先点「改用内置线路」".into()),
             ));
         }
         Err(e) => return Ok(err_json(e.to_string())),
@@ -4978,6 +4988,314 @@ fn build_support_gmail_url(
     (gmail_url, mailto_url, subject)
 }
 
+async fn build_feedback_log_digest(c: &Arc<DailyController>) -> (usize, String) {
+    let snap = c.snapshot().await;
+    let logs = c.logger.recent(Some("ALL"), 25);
+    let mut lines = Vec::with_capacity(logs.len() + 12);
+    lines.push(format!("=== Easy2AGY 运行摘要 (v{}) ===", snap.app_version));
+    lines.push(format!(
+        "系统环境: {}/{} | 时间: {}",
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
+    ));
+    if let Some(ext) = snap.external_proxy.as_ref() {
+        lines.push(format!("网络状态: 外部代理共存 ({} · {})", ext.app_name, ext.server));
+    } else if snap.mihomo.running {
+        lines.push(format!(
+            "网络状态: 内置加速运行中 (节点: {}, 延迟: {:?}ms, 模式: {:?})",
+            snap.mihomo.active_node.as_deref().unwrap_or("自动"),
+            snap.mihomo.active_delay_ms,
+            snap.routing_mode
+        ));
+    } else {
+        lines.push(format!(
+            "网络状态: 内置加速未运行 ({})",
+            snap.mihomo.last_error.as_deref().unwrap_or("已暂停")
+        ));
+    }
+    lines.push(format!(
+        "Antigravity: installed={}, version={}",
+        snap.antigravity.installed,
+        snap.antigravity.version.as_deref().unwrap_or("未知")
+    ));
+    if snap.quota.limit_reached {
+        lines.push(format!(
+            "额度/权益状态: {}",
+            snap.quota.message.as_deref().unwrap_or("受限")
+        ));
+    }
+    lines.push(format!("=== 最近运行日志 ({} 条) ===", logs.len()));
+    for entry in &logs {
+        lines.push(format!(
+            "{} [{}][{}] {}",
+            entry.ts, entry.level, entry.module, entry.msg
+        ));
+    }
+    (logs.len(), lines.join("\n"))
+}
+
+fn build_embedded_feedback_payload(
+    account_email: Option<&str>,
+    reason: &str,
+    error_context: Option<&str>,
+    user_message: Option<&str>,
+    log_digest: &str,
+) -> (String, String, String) {
+    let reason_cn = match reason {
+        "membership_expired" => "会员权益异常",
+        "gemini_quota" => "Gemini 额度不足",
+        "notebooklm_quota" => "NotebookLM 额度不足",
+        "sub_expired" => "订阅已过期",
+        "sub_quota" => "订阅流量用完",
+        "agy_quota" => "Antigravity 额度上限",
+        "error" => "报错问题反馈",
+        _ => "使用问题反馈",
+    };
+    let acct_str = account_email
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("（当前已登录账号）");
+    let subject = format!("[Easy2AGY] {} - {}", reason_cn, acct_str);
+    let user_desc = user_message
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("（用户未补充文字说明）");
+    let err_line = error_context
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("无");
+    let full_body = format!(
+        "【用户问题描述】\n{desc}\n\n\
+        【触发报错 / 提示】\n{err}\n\n\
+        【当前登录账号】{acct}\n\n\
+        {logs}",
+        desc = user_desc,
+        err = err_line,
+        acct = acct_str,
+        logs = log_digest.trim()
+    );
+
+    // Keep URL body compact (~1200 chars) so Gmail never rejects long query strings;
+    // the full untruncated body is pasted automatically by the injected compose script.
+    let short_body: String = full_body.chars().take(1100).collect();
+    let enc = |s: &str| -> String { url::form_urlencoded::byte_serialize(s.as_bytes()).collect() };
+    let mut gmail_url = format!(
+        "https://mail.google.com/mail/?view=cm&fs=1&to={}&su={}&body={}",
+        enc(SUPPORT_EMAIL),
+        enc(&subject),
+        enc(&short_body)
+    );
+    if let Some(em) = account_email.map(str::trim).filter(|s| s.contains('@')) {
+        gmail_url.push_str("&authuser=");
+        gmail_url.push_str(&enc(em));
+    }
+    (gmail_url, subject, full_body)
+}
+
+fn build_gmail_autosend_js(full_body: &str) -> String {
+    let body_json = serde_json::to_string(full_body).unwrap_or_else(|_| "\"\"".into());
+    format!(
+        r#"(function(){{
+  if (window.__e2aFeedbackDriver) return;
+  window.__e2aFeedbackDriver = true;
+  const FULL_BODY = {body};
+  let notified = false;
+  let clickedSend = false;
+
+  function report(status, detail) {{
+    if (notified && status !== 'sent') return;
+    notified = true;
+    try {{
+      if (window.ipc && window.ipc.postMessage) {{
+        window.ipc.postMessage(JSON.stringify({{
+          type: 'feedback_mail_status',
+          status,
+          detail: detail || ''
+        }}));
+      }}
+    }} catch (e) {{}}
+  }}
+
+  function findBodyBox() {{
+    const sels = [
+      'div[role="textbox"][aria-label*="正文"]',
+      'div[role="textbox"][aria-label*="Message Body"]',
+      'div[role="textbox"][g_editable="true"]',
+      'div.Am.Al.editable[contenteditable="true"]',
+      'div[aria-label][contenteditable="true"][role="textbox"]'
+    ];
+    for (const s of sels) {{
+      const el = document.querySelector(s);
+      if (el && el.offsetParent !== null) return el;
+    }}
+    return null;
+  }}
+
+  function findSendBtn() {{
+    const sels = [
+      'div[role="button"][data-tooltip*="发送"]',
+      'div[role="button"][data-tooltip*="Send"]',
+      'div[role="button"][aria-label*="发送"]',
+      'div[role="button"][aria-label*="Send"]',
+      'button[aria-label*="发送"]',
+      'button[aria-label*="Send"]'
+    ];
+    for (const s of sels) {{
+      const el = document.querySelector(s);
+      if (el && el.offsetParent !== null && el.getAttribute('aria-disabled') !== 'true') {{
+        const lbl = (el.getAttribute('aria-label') || el.getAttribute('data-tooltip') || el.textContent || '').toLowerCase();
+        if (lbl.includes('schedule') || lbl.includes('定时') || lbl.includes('更多') || lbl.includes('more')) continue;
+        return el;
+      }}
+    }}
+    return null;
+  }}
+
+  function hasSentConfirmation() {{
+    const txt = (document.body && document.body.innerText) || '';
+    return /(邮件已发送|已发送邮件|Message sent|Your message has been sent)/i.test(txt);
+  }}
+
+  let ticks = 0;
+  const iv = setInterval(() => {{
+    ticks++;
+    const host = (location.hostname || '').toLowerCase();
+    if (host.includes('accounts.google.com')) {{
+      clearInterval(iv);
+      report('need_login', '请先登录 Google 账号后点击发送');
+      return;
+    }}
+    if (!host.includes('mail.google.com')) {{
+      if (ticks > 30) {{
+        clearInterval(iv);
+        report('manual_ready', '已打开邮件编辑页，请点击发送');
+      }}
+      return;
+    }}
+    if (clickedSend) {{
+      if (hasSentConfirmation() || ticks > 28) {{
+        clearInterval(iv);
+        report('sent', '反馈邮件已发出');
+      }}
+      return;
+    }}
+    const box = findBodyBox();
+    const btn = findSendBtn();
+    if (box && btn) {{
+      try {{
+        box.focus();
+        box.innerText = FULL_BODY;
+        box.dispatchEvent(new Event('input', {{ bubbles: true }}));
+      }} catch (e) {{}}
+      clickedSend = true;
+      setTimeout(() => {{
+        const b2 = findSendBtn();
+        if (b2) {{
+          b2.click();
+        }} else {{
+          report('manual_ready', '内容与日志已填好，请点发送');
+        }}
+      }}, 420);
+    }} else if (ticks > 24) {{
+      clearInterval(iv);
+      report('manual_ready', '内容与日志已填好，请点击发送');
+    }}
+  }}, 350);
+}})();"#,
+        body = body_json
+    )
+}
+
+async fn handle_feedback_preview(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+) -> Result<Json<ApiResp<serde_json::Value>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    let (_, _, email_opt) = c.resolve_active_email_for_support().await;
+    let (log_count, log_text) = build_feedback_log_digest(&c).await;
+    Ok(ok_json(
+        serde_json::json!({
+            "to": SUPPORT_EMAIL,
+            "account": email_opt,
+            "log_count": log_count,
+            "log_text": log_text,
+        }),
+        None,
+    ))
+}
+
+#[derive(Deserialize, Default)]
+struct SendFeedbackReq {
+    #[serde(default)]
+    reason: String,
+    #[serde(default)]
+    error_context: Option<String>,
+    #[serde(default)]
+    user_message: Option<String>,
+    #[serde(default)]
+    attached_logs: Option<String>,
+}
+
+async fn handle_send_feedback(
+    State(c): State<Arc<DailyController>>,
+    headers: HeaderMap,
+    Json(req): Json<SendFeedbackReq>,
+) -> Result<Json<ApiResp<serde_json::Value>>, StatusCode> {
+    check_auth(&headers, &c.token)?;
+    let _ = c.ensure_proxy_ready(false).await;
+    let reason = if req.reason.trim().is_empty() {
+        "error"
+    } else {
+        req.reason.trim()
+    };
+    let (acc_id, acc_label, email_opt) = c.resolve_active_email_for_support().await;
+    let log_digest = match req.attached_logs.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(existing) => existing.to_string(),
+        None => build_feedback_log_digest(&c).await.1,
+    };
+    let (gmail_url, subject, full_body) = build_embedded_feedback_payload(
+        email_opt.as_deref(),
+        reason,
+        req.error_context.as_deref(),
+        req.user_message.as_deref(),
+        &log_digest,
+    );
+
+    // Always archive locally so no diagnostic feedback is ever lost
+    let log_dir = c.logger.log_dir();
+    let _ = std::fs::create_dir_all(&log_dir);
+    let stamp = chrono::Local::now().format("%Y%m%d_%H%M%S");
+    let saved_path = log_dir.join(format!("feedback_{}.txt", stamp));
+    let _ = std::fs::write(&saved_path, format!("{}\n\n{}", subject, full_body));
+
+    c.logger.info(
+        "SUPPORT",
+        format!(
+            "提交应用内问题反馈 -> {}（原因：{}，本地归档：{}）",
+            SUPPORT_EMAIL,
+            reason,
+            saved_path.display()
+        ),
+    );
+    c.emit(AppEvent::SendEmbeddedFeedbackEmail {
+        url: gmail_url,
+        full_body: full_body.clone(),
+        account_id: acc_id,
+        account_label: acc_label,
+    });
+    Ok(ok_json(
+        serde_json::json!({
+            "to": SUPPORT_EMAIL,
+            "account": email_opt,
+            "subject": subject,
+            "saved_file": saved_path.display().to_string(),
+            "full_text": full_body,
+        }),
+        Some("正在发送反馈...".into()),
+    ))
+}
+
 #[derive(Deserialize, Default)]
 struct SupportEmailReq {
     #[serde(default)]
@@ -5344,7 +5662,10 @@ fn sync_windows_snapshot(
     ctrl: &DailyController,
     children: &HashMap<WindowId, ManagedNativeWin>,
 ) {
-    let mut sorted: Vec<&ManagedNativeWin> = children.values().collect();
+    let mut sorted: Vec<&ManagedNativeWin> = children
+        .values()
+        .filter(|w| w.kind != "feedback_mail")
+        .collect();
     sorted.sort_by(|a, b| {
         let rank = |k: &str| match k {
             "gemini" => 0u8,
@@ -6256,6 +6577,22 @@ fn spawn_google_child_window_opts(
                             detail,
                         });
                     }
+                    Some("feedback_mail_status") => {
+                        let status = v
+                            .get("status")
+                            .and_then(|s| s.as_str())
+                            .unwrap_or("manual_ready")
+                            .to_string();
+                        let detail = v
+                            .get("detail")
+                            .and_then(|s| s.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        let _ = ipc_proxy.send_event(AppEvent::FeedbackEmailResult {
+                            status,
+                            detail,
+                        });
+                    }
                     _ => {}
                 }
             }
@@ -6744,6 +7081,7 @@ fn main() {
     let mut children: HashMap<WindowId, ManagedNativeWin> = HashMap::new();
     let mut gemini_wins: HashMap<String, WindowId> = HashMap::new();
     let mut translate_wins: HashMap<String, WindowId> = HashMap::new();
+    let mut feedback_mail_win: Option<WindowId> = None;
     let mut tray_hidden_sidecar: Option<WindowId> = None;
     let mut nlm_counter: usize = 0;
     let mut browser_counter: usize = 0;
@@ -6813,6 +7151,9 @@ fn main() {
                     if let Some(removed) = children.remove(&window_id) {
                         if tray_hidden_sidecar == Some(window_id) {
                             tray_hidden_sidecar = None;
+                        }
+                        if feedback_mail_win == Some(window_id) {
+                            feedback_mail_win = None;
                         }
                         if removed.kind == "gemini" {
                             gemini_wins.retain(|_, v| *v != window_id);
@@ -7386,6 +7727,115 @@ fn main() {
                 }
             }
 
+            Event::UserEvent(AppEvent::SendEmbeddedFeedbackEmail {
+                url: mail_url,
+                full_body,
+                account_id,
+                account_label,
+            }) => {
+                if let Some(old_wid) = feedback_mail_win.take() {
+                    children.remove(&old_wid);
+                }
+                let (acc_id, acc_label) = if !account_id.is_empty() {
+                    (account_id, account_label)
+                } else {
+                    rt.block_on(async {
+                        let st = ctrl_loop.local_state.read().await;
+                        let a = st.active_account();
+                        (a.id.clone(), ctrl_loop.format_account_for_window(&st, &a))
+                    })
+                };
+                seq_counter += 1;
+                let auto_js = build_gmail_autosend_js(&full_body);
+                let ctx = get_or_create_account_context(&mut google_contexts, &ctrl_loop.install_dir, &acc_id);
+                if let Some(win) = spawn_google_child_window_opts(
+                    target,
+                    child_ipc_proxy.clone(),
+                    ctx,
+                    ChildWinSpawnOpts {
+                        id: "feedback-mail-bg".into(),
+                        kind: "feedback_mail",
+                        account_id: &acc_id,
+                        account_label: &acc_label,
+                        title: "发送问题反馈",
+                        custom_title: Some("发送问题反馈".into()),
+                        url: &mail_url,
+                        logical_size: (760.0, 620.0),
+                        cascade_index: 1,
+                        seq: seq_counter,
+                        files: Vec::new(),
+                        extra_init_script: Some(&auto_js),
+                        initial_physical_rect: None,
+                        initially_visible: false,
+                        dark_mode: current_dark_mode,
+                    },
+                ) {
+                    let wid = win.window.id();
+                    feedback_mail_win = Some(wid);
+                    children.insert(wid, win);
+                    let fallback_proxy = child_ipc_proxy.clone();
+                    rt.spawn(async move {
+                        tokio::time::sleep(Duration::from_secs(12)).await;
+                        let _ = fallback_proxy.send_event(AppEvent::FeedbackEmailResult {
+                            status: "timeout_manual".into(),
+                            detail: "自动发送超时，已为您显示预填好的发送窗口，请直接点发送".into(),
+                        });
+                    });
+                } else {
+                    let _ = child_ipc_proxy.send_event(AppEvent::FeedbackEmailResult {
+                        status: "error".into(),
+                        detail: "无法启动内置发送组件，请点下方「复制内容」发送给维护者".into(),
+                    });
+                }
+            }
+
+            Event::UserEvent(AppEvent::FeedbackEmailResult { status, detail }) => {
+                match status.as_str() {
+                    "sent" => {
+                        if let Some(wid) = feedback_mail_win.take() {
+                            children.remove(&wid);
+                            sync_windows_snapshot(&rt, &ctrl_loop, &children);
+                        }
+                        ctrl_loop.logger.ok("SUPPORT", "问题反馈邮件已通过当前账号成功发送");
+                    }
+                    "timeout_manual" => {
+                        // Ignore stale timeout if the feedback window already completed and closed
+                        let Some(wid) = feedback_mail_win else { return; };
+                        if let Some(w) = children.get_mut(&wid) {
+                            if !w.visible {
+                                w.window.set_visible(true);
+                                w.window.set_minimized(false);
+                                w.window.set_focus();
+                                w.visible = true;
+                            } else {
+                                return;
+                            }
+                        }
+                    }
+                    "need_login" | "manual_ready" => {
+                        if let Some(wid) = feedback_mail_win {
+                            if let Some(w) = children.get_mut(&wid) {
+                                w.window.set_visible(true);
+                                w.window.set_minimized(false);
+                                w.window.set_focus();
+                                w.visible = true;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                if let Some(ref wv) = webview_opt {
+                    let payload = serde_json::json!({
+                        "status": status,
+                        "detail": detail,
+                    });
+                    let _ = wv.evaluate_script(&format!(
+                        "window.__onFeedbackSendStatus && window.__onFeedbackSendStatus({});",
+                        payload
+                    ));
+                }
+            }
+
             Event::UserEvent(AppEvent::OpenAccountLogin {
                 account_id,
                 account_label,
@@ -7857,6 +8307,8 @@ async fn start_daily_server(c: Arc<DailyController>) -> Result<u16> {
         .route("/api/update/apply", post(handle_update_apply))
         .route("/api/update/set-repo", post(handle_set_github_repo))
         .route("/api/announcement/dismiss", post(handle_dismiss_announcement))
+        .route("/api/support/feedback-preview", get(handle_feedback_preview))
+        .route("/api/support/send-feedback", post(handle_send_feedback))
         .route("/api/support/compose-email", post(handle_support_compose_email))
         .route("/api/agy/launch", post(handle_agy_launch))
         .route("/api/agy/update", post(handle_agy_update))
@@ -8094,6 +8546,8 @@ fn run_headless_smoke(exe: PathBuf) -> Result<()> {
             .route("/api/agent/quota", post(handle_agent_quota))
             .route("/api/update/status", get(handle_update_status))
             .route("/api/announcement/dismiss", post(handle_dismiss_announcement))
+            .route("/api/support/feedback-preview", get(handle_feedback_preview))
+            .route("/api/support/send-feedback", post(handle_send_feedback))
             .route("/api/support/compose-email", post(handle_support_compose_email))
             .route("/api/settings/update", post(handle_settings))
             .route("/api/app/quit", post(handle_quit))
@@ -8227,6 +8681,20 @@ fn run_headless_smoke(exe: PathBuf) -> Result<()> {
             {
                 bail!("Floating helper assist failed for '{}': {}", cmd_text, resp);
             }
+        }
+
+        let fb_prev: serde_json::Value = client
+            .get(format!("http://127.0.0.1:{}/api/support/feedback-preview", port))
+            .header("X-Easy2AGY-Token", &ctrl.token)
+            .send()
+            .await?
+            .json()
+            .await?;
+        if fb_prev["ok"].as_bool() != Some(true)
+            || fb_prev["data"]["to"].as_str() != Some(SUPPORT_EMAIL)
+            || fb_prev["data"]["log_text"].as_str().map(|s| s.is_empty()).unwrap_or(true)
+        {
+            bail!("Feedback preview endpoint failed: {}", fb_prev);
         }
 
         let exec_res: serde_json::Value = client
@@ -8369,6 +8837,23 @@ mod tests {
         assert!(!is_local_app_permission_uri("https://127.0.0.1:17951/", 17951));
         assert!(!is_local_app_permission_uri("https://evil.example.com/", 17951));
         assert!(!is_local_app_permission_uri("http://127.0.0.1:17951.evil.com/", 17951));
+    }
+
+    #[test]
+    fn embedded_feedback_payload_includes_user_text_error_and_logs() {
+        let (url, subject, body) = build_embedded_feedback_payload(
+            Some("family@gmail.com"),
+            "error",
+            Some("启动失败"),
+            Some("点了打开没有反应"),
+            "02:10 [ERR][AGY] launch timeout",
+        );
+        assert!(url.contains("to=quiverken1%40gmail.com"));
+        assert!(url.contains("authuser=family%40gmail.com"));
+        assert!(subject.contains("报错问题反馈"));
+        assert!(body.contains("点了打开没有反应"));
+        assert!(body.contains("启动失败"));
+        assert!(body.contains("02:10 [ERR][AGY] launch timeout"));
     }
 
     #[test]
