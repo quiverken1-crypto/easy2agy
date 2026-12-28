@@ -7,7 +7,7 @@
 <title>Antigravity</title>
 <style>
 :root, [data-theme="dark"] {
-  --font-art: 'Bodoni MT', 'Didot', 'Playfair Display', 'Sitka Display', 'Palatino Linotype', 'Book Antiqua', 'Baskerville Old Face', 'STSong', 'Songti SC', Georgia, serif;
+  --font-art: 'Didot', 'Bodoni MT', 'Palatino Linotype', 'Book Antiqua', 'Sitka Banner', 'Sitka Display', 'STSong', 'Songti SC', Georgia, serif;
   --font-display: 'Segoe UI Variable Display', 'HarmonyOS Sans SC', 'MiSans', 'PingFang SC', 'Inter', 'Microsoft YaHei UI', system-ui, -apple-system, sans-serif;
   --font-sans: 'Segoe UI Variable Text', 'HarmonyOS Sans SC', 'MiSans', 'PingFang SC', 'Inter', 'Microsoft YaHei UI', system-ui, -apple-system, sans-serif;
   --font-mono: 'Cascadia Mono', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Consolas, monospace;
@@ -40,7 +40,7 @@
   --pill-hover: rgba(255,255,255,0.09);
   --nav-active: rgba(255,255,255,0.088);
   --float-bg: rgba(22,25,31,0.94);
-  --title-grad: linear-gradient(125deg, #FFFFFF 0%, #EEF3FF 42%, #C9D8F2 76%, #E8DDF8 100%);
+  --title-grad: linear-gradient(122deg, #FFFFFF 0%, #F4EFE6 32%, #DCE7FF 68%, #E6DCFA 100%);
   --grid-dot: rgba(255,255,255,0.065);
   --orb-a: radial-gradient(circle, rgba(49,134,255,0.22) 0%, rgba(0,185,92,0.09) 48%, transparent 72%);
   --orb-b: radial-gradient(circle, rgba(252,65,61,0.13) 0%, rgba(255,228,50,0.07) 48%, transparent 72%);
@@ -106,8 +106,8 @@ button, input { font-family: inherit; }
 }
 .win-drag-zone {
   flex: 1; height: 100%; pointer-events: auto;
-  -webkit-app-region: drag;
 }
+[data-platform="macos"] .win-drag-zone { margin-left: 78px; -webkit-app-region: drag; }
 .win-ctrl-group {
   display: flex; align-items: center; height: 100%;
   padding-right: 4px; gap: 2px; pointer-events: auto;
@@ -125,14 +125,14 @@ button, input { font-family: inherit; }
 .win-edge { position: fixed; z-index: 95; background: transparent; }
 [data-platform="macos"] .win-edge,
 body.win-maximized .win-edge { display: none; }
-.win-edge.n  { top: 0; left: 8px; right: 8px; height: 4px; cursor: n-resize; }
-.win-edge.s  { bottom: 0; left: 8px; right: 8px; height: 5px; cursor: s-resize; }
-.win-edge.e  { right: 0; top: 8px; bottom: 8px; width: 5px; cursor: e-resize; }
-.win-edge.w  { left: 0; top: 8px; bottom: 8px; width: 5px; cursor: w-resize; }
-.win-edge.ne { top: 0; right: 0; width: 9px; height: 9px; cursor: ne-resize; }
-.win-edge.nw { top: 0; left: 0; width: 9px; height: 9px; cursor: nw-resize; }
-.win-edge.se { bottom: 0; right: 0; width: 10px; height: 10px; cursor: se-resize; }
-.win-edge.sw { bottom: 0; left: 0; width: 10px; height: 10px; cursor: sw-resize; }
+.win-edge-n  { top: 0; left: 8px; right: 8px; height: 4px; cursor: n-resize; }
+.win-edge-s  { bottom: 0; left: 8px; right: 8px; height: 5px; cursor: s-resize; }
+.win-edge-e  { right: 0; top: 8px; bottom: 8px; width: 5px; cursor: e-resize; }
+.win-edge-w  { left: 0; top: 8px; bottom: 8px; width: 5px; cursor: w-resize; }
+.win-edge-ne { top: 0; right: 0; width: 9px; height: 9px; cursor: ne-resize; }
+.win-edge-nw { top: 0; left: 0; width: 9px; height: 9px; cursor: nw-resize; }
+.win-edge-se { bottom: 0; right: 0; width: 10px; height: 10px; cursor: se-resize; }
+.win-edge-sw { bottom: 0; left: 0; width: 10px; height: 10px; cursor: sw-resize; }
 
 /* ===== Left Sidebar (Pure 3-Tab Navigation) ===== */
 .rail {
@@ -184,10 +184,10 @@ body.win-maximized .win-edge { display: none; }
   display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px;
 }
 .foot-icon {
-  height: 34px; border-radius: 9px; border: 1px solid transparent;
+  height: 2.35rem; border-radius: 9px; border: 1px solid transparent;
   background: transparent; color: var(--fg-3);
   display: flex; align-items: center; justify-content: center;
-  font-size: 13px; font-weight: 620; cursor: pointer; white-space: nowrap;
+  font-size: 0.88rem; font-weight: 620; cursor: pointer; white-space: nowrap;
   position: relative; transition: all .14s;
 }
 .foot-icon:hover { background: var(--pill); color: var(--fg); border-color: var(--border); }
@@ -330,42 +330,58 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
 }
 [data-theme="light"] .global-prog { box-shadow: 0 8px 24px rgba(15,23,42,0.14); }
 .global-prog.show { display: flex; }
+.global-quota-toast {
+  margin-bottom: 14px; padding: 10px 14px; border-radius: 13px;
+  background: var(--warn-soft); border: 1px solid rgba(251,191,36,0.38);
+  display: none; align-items: center; justify-content: space-between; gap: 10px;
+  position: relative; z-index: 2;
+}
+.global-quota-toast.show { display: flex; }
 .gp-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 0.8rem; font-weight: 620; }
 .gp-pct { font-variant-numeric: tabular-nums; color: var(--accent); white-space: nowrap; flex-shrink: 0; }
 .gp-detail { font-size: 0.73rem; color: var(--fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ===== VIEW 1: 开始 (Focused Antigravity Hero) ===== */
-.home-focus { width: 100%; max-width: clamp(500px, 39rem, 660px); display: flex; flex-direction: column; align-items: center; }
-.hero-logo { width: 3.85rem; height: 3.85rem; margin-bottom: 10px; animation: heroBreath 7.5s ease-in-out infinite; will-change: transform; }
+.home-focus { width: 100%; max-width: clamp(500px, 39rem, 680px); display: flex; flex-direction: column; align-items: center; }
+.hero-logo { width: 3.9rem; height: 3.9rem; margin-bottom: 10px; animation: heroBreath 7.5s ease-in-out infinite; will-change: transform; }
 .hero-title {
-  display: inline-flex; align-items: baseline; justify-content: center;
-  min-height: 1.55em; padding: 0.14em 0.14em 0.24em; margin: -0.06em 0 -0.14em;
+  display: inline-flex; align-items: center; justify-content: center;
+  min-height: 1.6em; padding: 0.16em 0.2em 0.28em; margin: -0.06em 0 -0.14em;
   overflow: visible;
   font-family: var(--font-art);
-  font-size: clamp(2.15rem, 2.55rem, 3.05rem);
-  font-weight: 500; letter-spacing: 0.04em; line-height: 1.38;
+  font-size: clamp(2.35rem, 4.1vw, 3.25rem);
+  font-weight: 400; font-style: normal; letter-spacing: 0.055em; line-height: 1.42;
   white-space: nowrap;
 }
 .hero-title-text {
-  display: inline-block; padding: 0.04em 0.04em 0.14em;
+  display: inline-flex; align-items: baseline; padding: 0.04em 0.05em 0.16em;
   background: var(--title-grad);
   -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
-  filter: drop-shadow(0 6px 22px rgba(76, 142, 255, 0.16));
+  filter: drop-shadow(0 8px 24px rgba(76, 142, 255, 0.18));
 }
 [data-theme="light"] .hero-title-text {
-  filter: drop-shadow(0 4px 14px rgba(26, 115, 232, 0.10));
+  filter: drop-shadow(0 4px 16px rgba(26, 115, 232, 0.11));
+}
+.hero-char {
+  display: inline-block;
+  animation: heroCharIn 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes heroCharIn {
+  0% { opacity: 0; transform: translateY(3px); }
+  100% { opacity: 1; transform: translateY(0); }
 }
 .hero-caret {
-  display: inline-block; width: 1.8px; height: 0.92em; margin-left: 3px;
+  display: inline-block; width: 2px; height: 0.94em; margin-left: 4px;
   border-radius: 2px; background: var(--accent);
-  vertical-align: -0.08em; opacity: 0.92;
+  box-shadow: 0 0 10px rgba(76,142,255,0.55);
+  opacity: 0.94;
   animation: heroCaretBlink 0.78s steps(2, start) infinite;
   transition: opacity .45s ease;
 }
 .hero-caret.done { opacity: 0; animation: none; }
 @keyframes heroCaretBlink {
-  0%, 49% { opacity: 0.92; }
-  50%, 100% { opacity: 0.12; }
+  0%, 49% { opacity: 0.94; }
+  50%, 100% { opacity: 0.14; }
 }
 .hero-status {
   margin-top: 8px; font-size: 0.83rem; font-weight: 460; font-variant-numeric: tabular-nums; color: var(--fg-2);
@@ -405,7 +421,7 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
 .drop-line:hover { background: var(--surface-hover); color: var(--fg); }
 
 @media (max-width: 840px) {
-  .canvas { padding: 22px 20px 72px; }
+  .canvas { padding: 44px 18px 72px; }
 }
 .companion-row { width: 100%; margin-top: 12px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 0.92fr) minmax(0, 1.18fr); gap: 10px; }
 .comp-btn {
@@ -489,11 +505,11 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
 
 .square-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(146px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(10.4rem, 1fr));
   gap: 12px;
 }
 .win-tile {
-  height: 142px;
+  height: 10.1rem;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 16px;
@@ -528,7 +544,7 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
 .wt-meta { margin-top: 3px; font-size: 0.74rem; color: var(--fg-2); display: flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .win-add-tile {
-  height: 142px;
+  height: 10.1rem;
   border-radius: 16px;
   border: 1.5px dashed var(--border-strong);
   background: transparent; color: var(--fg-2);
@@ -597,7 +613,14 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
 }
 .node-search:focus { border-color: var(--accent); }
 
-.node-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 9px; }
+.node-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(15.2rem, 1fr)); gap: 9px; }
+.ext-clash-card {
+  padding: 18px 18px; border-radius: 15px; background: var(--surface);
+  border: 1px solid var(--border); display: flex; flex-direction: column; gap: 10px;
+}
+.ext-clash-title { font-size: 0.92rem; font-weight: 630; color: var(--fg); }
+.ext-clash-desc { font-size: 0.8rem; line-height: 1.55; color: var(--fg-2); }
+.ext-clash-acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 2px; }
 .node-card {
   display: flex; align-items: center; justify-content: space-between; gap: 9px;
   padding: 11px 13px; border-radius: 12px; border: 1px solid var(--border);
@@ -608,9 +631,9 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
 .node-card.pending { border-color: var(--accent); background: var(--accent-soft); }
 .node-left { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .cc-pill {
-  width: 28px; height: 22px; border-radius: 6px; flex-shrink: 0;
+  width: 2.0rem; height: 1.55rem; border-radius: 6px; flex-shrink: 0;
   background: var(--pill); border: 1px solid var(--border);
-  font-family: var(--font-mono); font-size: 10.5px; font-weight: 650;
+  font-family: var(--font-mono); font-size: 0.72rem; font-weight: 650;
   color: var(--fg-2); display: flex; align-items: center; justify-content: center;
 }
 .node-card.active .cc-pill { background: var(--ok-soft); color: var(--ok); border-color: rgba(52,211,153,0.3); }
@@ -624,7 +647,7 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
 
 /* ===== In-Page Workspace File Dispatch Modal ===== */
 .modal-backdrop {
-  position: fixed; inset: 0; left: var(--rail-w); z-index: 55;
+  position: fixed; inset: 0; left: var(--rail-w); z-index: 70;
   background: rgba(8, 10, 14, 0.62); backdrop-filter: blur(8px);
   display: none; align-items: center; justify-content: center; padding: 20px;
 }
@@ -892,14 +915,14 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
 </svg>
 
 <!-- Frameless Window Resize Handles (Windows) -->
-<div class="win-edge n" data-dir="North"></div>
-<div class="win-edge s" data-dir="South"></div>
-<div class="win-edge e" data-dir="East"></div>
-<div class="win-edge w" data-dir="West"></div>
-<div class="win-edge ne" data-dir="NorthEast"></div>
-<div class="win-edge nw" data-dir="NorthWest"></div>
-<div class="win-edge se" data-dir="SouthEast"></div>
-<div class="win-edge sw" data-dir="SouthWest"></div>
+<div class="win-edge win-edge-n" data-dir="North"></div>
+<div class="win-edge win-edge-s" data-dir="South"></div>
+<div class="win-edge win-edge-e" data-dir="East"></div>
+<div class="win-edge win-edge-w" data-dir="West"></div>
+<div class="win-edge win-edge-ne" data-dir="NorthEast"></div>
+<div class="win-edge win-edge-nw" data-dir="NorthWest"></div>
+<div class="win-edge win-edge-se" data-dir="SouthEast"></div>
+<div class="win-edge win-edge-sw" data-dir="SouthWest"></div>
 
 <!-- Seamless Integrated Window Titlebar Drag Strip & Controls -->
 <div class="win-drag-strip" id="winDragStrip">
@@ -989,6 +1012,20 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
     </div>
   </div>
 
+  <div class="global-quota-toast" id="globalQuotaToast">
+    <div class="banner-left">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--warn)" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+      <div style="min-width:0;">
+        <div class="banner-title" id="globalQuotaTitle">检测到额度不足或会员权益异常</div>
+        <div class="banner-sub" id="globalQuotaSub">可用当前账号直接发邮件给 quiverken1@gmail.com 反馈</div>
+      </div>
+    </div>
+    <div class="banner-acts">
+      <button class="btn btn-p btn-sm" onclick="openSupportEmailFromQuota()">发邮件反馈</button>
+      <button class="btn btn-sm" onclick="dismissQuota()">忽略</button>
+    </div>
+  </div>
+
   <!-- ===== VIEW 1: 开始 ===== -->
   <section class="view home-center active" id="view-home">
     <div class="home-focus">
@@ -1064,6 +1101,20 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
         </div>
         <div class="banner-acts">
           <button class="btn btn-p btn-sm" id="btnHomeAgyUpdate" onclick="upgradeAgyClient()">升级</button>
+        </div>
+      </div>
+
+      <!-- Quiet Inline Subscription Expiry / Exhaustion Alert -->
+      <div class="inline-banner warn" id="subWarnHomeBanner">
+        <div class="banner-left">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--warn)" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+          <div style="min-width:0;">
+            <div class="banner-title" id="subWarnHomeTitle">线路订阅额度或有效期异常</div>
+            <div class="banner-sub" id="subWarnHomeSub">可用当前账号直接发邮件给 quiverken1@gmail.com 反馈</div>
+          </div>
+        </div>
+        <div class="banner-acts">
+          <button class="btn btn-p btn-sm" onclick="openSupportEmailFromSub()">发邮件反馈</button>
         </div>
       </div>
 
@@ -1143,7 +1194,7 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
     <div class="sec-head">
       <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
         <div class="sec-title">线路</div>
-        <div class="toggle-item" style="font-size:0.78rem;color:var(--fg-2);">
+        <div class="toggle-item" id="netAutoHealWrap" style="font-size:0.78rem;color:var(--fg-2);">
           <span>自动切线</span>
           <button class="sw on" id="swAutoHeal" onclick="toggleSetting('auto_heal_proxy')"></button>
         </div>
@@ -1189,7 +1240,16 @@ body.app-hidden .hero-logo { animation-play-state: paused !important; }
       </div>
     </div>
 
-    <div class="mode-pills">
+    <div class="ext-clash-card hidden" id="extClashCard">
+      <div class="ext-clash-title" id="extClashTitle">当前与本机 Clash 和平共存中</div>
+      <div class="ext-clash-desc" id="extClashDesc">已自动检测到您正在运行的代理软件并直接复用，未启动重复内核，也不会覆盖或关闭您的 Windows 系统代理。</div>
+      <div class="ext-clash-acts">
+        <button class="btn btn-sm" onclick="toggleProxyRunning()">临时改用内置加速</button>
+        <button class="btn btn-sm" onclick="toggleMaint(true)">在设置中调整避让策略</button>
+      </div>
+    </div>
+
+    <div class="mode-pills" id="modePills">
       <button class="mode-pill active" id="mode-rule_social" onclick="requestModeChange('rule_social', '规则代理')">
         <strong>规则代理 · 推荐</strong><span>AI 与外网社媒</span>
       </button>
@@ -1545,6 +1605,8 @@ let pendingNodeName = null;
 let cachedLogs = [];
 let loginHintDismissed = false;
 let activeAnnouncement = null;
+let shownAnnouncementThisSession = false;
+const dismissedAnnounceKeys = new Set();
 let heroTypedOnce = false;
 let heroTypeTimer = null;
 
@@ -1576,12 +1638,24 @@ function initWindowChrome() {
   document.documentElement.setAttribute('data-platform', plat);
   const dragZone = document.getElementById('winDragZone');
   if (dragZone) {
+    let lastDownAt = 0;
+    let lastDownX = 0;
+    let lastDownY = 0;
     dragZone.addEventListener('mousedown', e => {
-      if (e.button === 0 && e.detail === 1) {
+      if (e.button !== 0) return;
+      const now = Date.now();
+      const dist = Math.hypot(e.clientX - lastDownX, e.clientY - lastDownY);
+      const isDouble = e.detail >= 2 || (now - lastDownAt < 380 && dist < 8);
+      if (isDouble) {
+        lastDownAt = 0;
+        postNativeIpc({ type: 'win_toggle_max' });
+      } else {
+        lastDownAt = now;
+        lastDownX = e.clientX;
+        lastDownY = e.clientY;
         postNativeIpc({ type: 'win_drag' });
       }
     });
-    dragZone.addEventListener('dblclick', () => postNativeIpc({ type: 'win_toggle_max' }));
   }
   document.querySelectorAll('.win-edge').forEach(el => {
     el.addEventListener('mousedown', e => {
@@ -1595,14 +1669,17 @@ function initWindowChrome() {
 
 function updateAdaptiveFontScale() {
   const w = Math.max(window.innerWidth || 960, 640);
-  const h = Math.max(window.innerHeight || 650, 480);
+  const h = Math.max(window.innerHeight || 640, 480);
   const scaleMode = document.documentElement.getAttribute('data-scale') || 'normal';
-  const ratioW = w / 1040;
-  const ratioH = h / 720;
-  const factor = Math.min(Math.max(Math.min(ratioW, ratioH), 0.88), 1.32);
+  const ratioW = w / 940;
+  const ratioH = h / 620;
+  const raw = Math.min(ratioW, ratioH);
+  // Smooth continuous scaling: gentle shrink on tiny 720p screens, crisp 14-15px on 1080p/2.8K@200%,
+  // and generous scale-up on 2K/4K@100% monitors so text is never microscopic or cramped.
+  const factor = Math.min(Math.max(1.0 + (raw - 1.0) * 0.56, 0.90), 1.36);
   let px = 14.0 * factor;
-  if (scaleMode === 'large') px *= 1.13;
-  px = Math.min(Math.max(px, 12.6), 20.5);
+  if (scaleMode === 'large') px *= 1.14;
+  px = Math.min(Math.max(px, 12.8), 21.5);
   document.documentElement.style.setProperty('--base-font-px', px.toFixed(2) + 'px');
 }
 
@@ -1619,23 +1696,29 @@ function playHeroTypewriter(word = 'Antigravity', force = false) {
     if (caretEl) caretEl.classList.add('done');
     return;
   }
-  txtEl.textContent = '';
+  // Keep a zero-width space initially so baseline & vertical height never jump on first character
+  txtEl.innerHTML = '\u200B';
   if (caretEl) caretEl.classList.remove('done');
   let i = 0;
   const step = () => {
+    if (i === 0) txtEl.textContent = '';
+    const sp = document.createElement('span');
+    sp.className = 'hero-char';
+    sp.textContent = word[i];
+    txtEl.appendChild(sp);
     i++;
-    txtEl.textContent = word.slice(0, i);
     if (i < word.length) {
       const ch = word[i - 1];
-      const delay = ch === 'g' || ch === 'i' ? 68 : 84;
+      const delay = ch === 'g' || ch === 'i' || ch === 't' ? 62 : 78;
       heroTypeTimer = setTimeout(step, delay);
     } else {
       heroTypeTimer = setTimeout(() => {
         if (caretEl) caretEl.classList.add('done');
-      }, 900);
+        txtEl.textContent = word;
+      }, 880);
     }
   };
-  heroTypeTimer = setTimeout(step, 140);
+  heroTypeTimer = setTimeout(step, 120);
 }
 
 function esc(s) {
@@ -1695,6 +1778,7 @@ function switchView(v) {
   cancelSoftAction();
   document.querySelectorAll('.nav-btn[data-v]').forEach(b => b.classList.toggle('active', b.dataset.v === v));
   document.querySelectorAll('.view').forEach(s => s.classList.toggle('active', s.id === 'view-' + v));
+  updateGlobalQuotaToastVisibility();
   if (v === 'monitor') renderMonitor();
   if (v === 'network') renderNodes();
 }
@@ -1703,8 +1787,17 @@ function toggleMaint(force) {
   maintOpen = typeof force === 'boolean' ? force : !maintOpen;
   document.getElementById('maintSheet').classList.toggle('open', maintOpen);
   document.getElementById('btnMaint').classList.toggle('active', maintOpen);
+  updateGlobalQuotaToastVisibility();
   const adv = document.getElementById('advDetails');
   if (maintOpen && adv && adv.open) loadLogs();
+}
+
+function updateGlobalQuotaToastVisibility() {
+  const toast = document.getElementById('globalQuotaToast');
+  if (!toast) return;
+  const hasQuota = !!(st && st.quota && st.quota.limit_reached);
+  const onHome = !maintOpen && document.getElementById('view-home').classList.contains('active');
+  toast.classList.toggle('show', hasQuota && !onHome);
 }
 
 /* ===== Bridges for Native Floating Helper, Drag-Drop & AGY Control ===== */
@@ -1879,17 +1972,44 @@ function renderAll() {
     btnProxyToggle.textContent = m.running ? '暂停' : (ext ? '改用内置' : '开启');
     btnProxyToggle.className = 'btn btn-sm' + (m.running || ext ? '' : ' btn-p');
   }
-  if (btnSwitchFast) btnSwitchFast.disabled = !m.running;
+  if (btnSwitchFast) {
+    btnSwitchFast.disabled = !m.running;
+    btnSwitchFast.classList.toggle('hidden', !m.running && !!ext);
+  }
   if (btnAuto) {
     btnAuto.textContent = st.auto_route_mode ? '自动中' : '恢复自动';
     btnAuto.disabled = !!st.auto_route_mode || !m.running;
+    btnAuto.classList.toggle('hidden', !m.running && !!ext);
   }
 
   const netSubBar = document.getElementById('netSubBar');
   const netSubInfo = document.getElementById('netSubInfo');
   const btnNetSubEmail = document.getElementById('btnNetSubEmail');
+  const yieldingToExt = !m.running && !!ext;
+  const btnSpeedTest = document.getElementById('btnSpeedTest');
+  const netAutoHealWrap = document.getElementById('netAutoHealWrap');
+  const modePills = document.getElementById('modePills');
+  const extClashCard = document.getElementById('extClashCard');
+  const nodeGridEl = document.getElementById('nodeGrid');
+  const filterRowEl = document.getElementById('netFilterRow');
+
+  if (btnSpeedTest) btnSpeedTest.classList.toggle('hidden', yieldingToExt);
+  if (netAutoHealWrap) netAutoHealWrap.classList.toggle('hidden', yieldingToExt);
+  if (modePills) modePills.classList.toggle('hidden', yieldingToExt);
+  if (nodeGridEl) nodeGridEl.classList.toggle('hidden', yieldingToExt);
+  if (filterRowEl && yieldingToExt) filterRowEl.classList.add('hidden');
+  if (extClashCard) {
+    extClashCard.classList.toggle('hidden', !yieldingToExt);
+    if (yieldingToExt) {
+      document.getElementById('extClashTitle').textContent = `当前已自动复用 ${ext.app_name}`;
+      document.getElementById('extClashDesc').textContent =
+        `检测到您本机正在运行 ${ext.app_name}（${ext.server}），助手已自动避让并直接复用该通道，不启动重复加速内核，也不会覆盖或关闭您的系统代理。`;
+    }
+  }
+
+  const subWarn = !!(st.sub_expired || st.sub_out_of_traffic);
   if (netSubBar && netSubInfo) {
-    const subWarn = !!(st.sub_expired || st.sub_out_of_traffic);
+    netSubBar.classList.toggle('hidden', yieldingToExt && !subWarn);
     netSubBar.classList.toggle('warn', subWarn);
     if (btnNetSubEmail) btnNetSubEmail.classList.toggle('hidden', !subWarn);
     const parts = [];
@@ -1899,6 +2019,17 @@ function renderAll() {
     if (st.sub_userinfo_summary) parts.push(st.sub_userinfo_summary);
     if (st.last_sub_update) parts.push(st.last_sub_update);
     netSubInfo.textContent = parts.length ? parts.join(' · ') : (st.redacted_subscription || '等待同步');
+  }
+  const subWarnHome = document.getElementById('subWarnHomeBanner');
+  if (subWarnHome) {
+    subWarnHome.classList.toggle('show', subWarn && !yieldingToExt);
+    if (subWarn) {
+      document.getElementById('subWarnHomeTitle').textContent = st.sub_expired
+        ? '内置线路订阅已过期'
+        : '内置线路订阅流量已用完';
+      document.getElementById('subWarnHomeSub').textContent =
+        (st.sub_userinfo_summary ? st.sub_userinfo_summary + ' · ' : '') + '可用当前账号发邮件给 quiverken1@gmail.com 反馈';
+    }
   }
 
   // Switches & Exit Save Mode
@@ -1951,11 +2082,20 @@ function renderAll() {
   nTag.textContent = nlmList.length > 0 ? `${nlmList.length} 窗` : '多开';
   nTag.className = 'comp-tag' + (nlmList.length > 0 ? ' live' : '');
 
-  // Quota / Membership alert
+  // Quota / Membership alert (Home banner + global toast on non-Home views)
   const q = st.quota || {};
   document.getElementById('quotaBanner').classList.toggle('show', !!q.limit_reached);
-  if (q.message) document.getElementById('quotaTitle').textContent = q.message;
-  if (q.reset_hint) document.getElementById('quotaSub').textContent = q.reset_hint;
+  if (q.message) {
+    document.getElementById('quotaTitle').textContent = q.message;
+    const gqt = document.getElementById('globalQuotaTitle');
+    if (gqt) gqt.textContent = q.message;
+  }
+  if (q.reset_hint) {
+    document.getElementById('quotaSub').textContent = q.reset_hint;
+    const gqs = document.getElementById('globalQuotaSub');
+    if (gqs) gqs.textContent = q.reset_hint;
+  }
+  updateGlobalQuotaToastVisibility();
 
   // GitHub OTA update alert & maintenance tab
   const upd = st.app_update || {};
@@ -2112,41 +2252,35 @@ function renderDynamicRegionFilter(nodes) {
   const searchEl = document.getElementById('nodeSearchInput');
   if (!row || !chips) return;
 
-  const aiCount = nodes.filter(n => n.region_supported).length;
-  const restrictedCount = nodes.length - aiCount;
-  const regionCounts = {};
-  for (const n of nodes) {
-    const cc = inferCC(n.name);
-    regionCounts[cc] = (regionCounts[cc] || 0) + 1;
-  }
-  const presentRegions = ['JP', 'SG', 'TW', 'US', 'KR', 'EU', 'HK', 'AI'].filter(cc => regionCounts[cc] > 0);
-  const showSearch = nodes.length >= 10;
-  const showChips = presentRegions.length >= 2 || (aiCount > 0 && restrictedCount > 0);
-
-  if (searchEl) searchEl.classList.toggle('hidden', !showSearch);
-  row.classList.toggle('hidden', !showChips && !showSearch);
-  if (!showChips) {
-    currentRegion = aiCount > 0 && restrictedCount > 0 ? 'ai' : 'ALL';
+  const yielding = !!(st && (!st.mihomo || !st.mihomo.running) && st.external_proxy);
+  if (yielding || !nodes.length) {
+    row.classList.add('hidden');
     chips.innerHTML = '';
     return;
   }
 
-  const opts = [];
-  if (aiCount > 0 && restrictedCount > 0) {
-    opts.push({ key: 'ai', label: `AI 可用 ${aiCount}` });
-  }
-  for (const cc of presentRegions) {
-    if (cc === 'HK' && restrictedCount === regionCounts[cc] && currentRegion !== 'HK' && presentRegions.length <= 2) {
-      // still show HK under ALL or explicit chip if user has HK nodes
-    }
-    opts.push({ key: cc, label: `${REGION_LABELS[cc] || cc} ${regionCounts[cc]}` });
-  }
-  opts.push({ key: 'ALL', label: `全部 ${nodes.length}` });
+  const aiCount = nodes.filter(n => n.region_supported).length;
+  const restrictedCount = nodes.length - aiCount;
+  // Keep filter bar genuinely minimal and high-signal:
+  // only show [AI 可用 / 全部] when restricted nodes exist to hide, and only show search when >= 10 nodes.
+  const showToggle = aiCount > 0 && restrictedCount > 0;
+  const showSearch = nodes.length >= 10;
 
-  if (!opts.some(o => o.key === currentRegion)) {
-    currentRegion = opts[0].key;
+  if (searchEl) searchEl.classList.toggle('hidden', !showSearch);
+  row.classList.toggle('hidden', !showToggle && !showSearch);
+  if (!showToggle) {
+    currentRegion = 'ALL';
+    chips.innerHTML = '';
+    return;
   }
 
+  if (currentRegion !== 'ai' && currentRegion !== 'ALL') {
+    currentRegion = 'ai';
+  }
+  const opts = [
+    { key: 'ai', label: `AI 可用 ${aiCount}` },
+    { key: 'ALL', label: `全部 ${nodes.length}` }
+  ];
   chips.innerHTML = opts.map(o =>
     `<button class="chip${currentRegion === o.key ? ' active' : ''}" onclick="setRegionFilter('${o.key}')">${esc(o.label)}</button>`
   ).join('');
@@ -2154,6 +2288,10 @@ function renderDynamicRegionFilter(nodes) {
 
 function renderNodes() {
   const grid = document.getElementById('nodeGrid');
+  if (st && (!st.mihomo || !st.mihomo.running) && st.external_proxy) {
+    renderDynamicRegionFilter([]);
+    return;
+  }
   const nodes = (st && st.mihomo && st.mihomo.nodes) || [];
   renderDynamicRegionFilter(nodes);
   const active = st && st.mihomo && st.mihomo.active_node;
@@ -2162,9 +2300,9 @@ function renderNodes() {
 
   const filtered = nodes.filter(n => {
     const cc = inferCC(n.name);
+    const regionCn = (REGION_LABELS[cc] || '').toLowerCase();
     if (currentRegion === 'ai' && !n.region_supported) return false;
-    if (currentRegion !== 'ai' && currentRegion !== 'ALL' && cc !== currentRegion) return false;
-    if (q && !n.name.toLowerCase().includes(q) && cc.toLowerCase() !== q) return false;
+    if (q && !n.name.toLowerCase().includes(q) && !cc.toLowerCase().includes(q) && !regionCn.includes(q)) return false;
     return true;
   }).sort((a, b) => {
     if (a.name === active && b.name !== active) return -1;
@@ -2432,14 +2570,37 @@ async function dismissUpdateNotice() {
     renderAll();
   } catch (e) {}
 }
+function announceKey(kind, version) {
+  return `${kind}:${version}`;
+}
+function isAnnouncementDismissed(kind, version) {
+  if (!version) return true;
+  const k = announceKey(kind, version);
+  if (dismissedAnnounceKeys.has(k)) return true;
+  try {
+    if (localStorage.getItem('e2a_ann_seen_' + k) === '1') return true;
+  } catch (e) {}
+  if (kind === 'update') return !!(st && st.dismissed_update_tag === version);
+  return !!(st && st.seen_changelog_version === version);
+}
+function markAnnouncementDismissedLocally(kind, version) {
+  if (!version) return;
+  const k = announceKey(kind, version);
+  dismissedAnnounceKeys.add(k);
+  try { localStorage.setItem('e2a_ann_seen_' + k, '1'); } catch (e) {}
+  if (st) {
+    if (kind === 'update') st.dismissed_update_tag = version;
+    else st.seen_changelog_version = version;
+  }
+}
 function maybeShowOneTimeAnnouncement() {
-  if (!st || appHidden || document.hidden || activeAnnouncement) return;
+  if (!st || appHidden || document.hidden || activeAnnouncement || shownAnnouncementThisSession) return;
   const exitEl = document.getElementById('exitModal');
   if (exitEl && exitEl.classList.contains('open')) return;
 
   const upd = st.app_update || {};
   const updTag = upd.latest_tag || '';
-  if (upd.update_available && updTag && st.dismissed_update_tag !== updTag) {
+  if (upd.update_available && updTag && !isAnnouncementDismissed('update', updTag)) {
     const lines = (upd.release_notes || '')
       .split(/\r?\n/)
       .map(s => s.replace(/^[-*•\d.\s]+/, '').trim())
@@ -2458,7 +2619,7 @@ function maybeShowOneTimeAnnouncement() {
   }
 
   const curVer = st.app_version || '';
-  if (curVer && st.seen_changelog_version !== curVer) {
+  if (curVer && !isAnnouncementDismissed('changelog', curVer)) {
     const items = Array.isArray(st.current_changelog_items) && st.current_changelog_items.length
       ? st.current_changelog_items
       : ['已完成最新视觉与功能升级。'];
@@ -2475,6 +2636,7 @@ function maybeShowOneTimeAnnouncement() {
 }
 function openAnnouncementModal(cfg) {
   activeAnnouncement = cfg;
+  shownAnnouncementThisSession = true;
   document.getElementById('announceTitle').textContent = cfg.title;
   document.getElementById('announceTag').textContent = cfg.tag;
   document.getElementById('announceLead').textContent = cfg.lead;
@@ -2486,6 +2648,10 @@ async function closeAnnouncementModal() {
   const modal = document.getElementById('announceModal');
   if (modal) modal.classList.remove('open');
   const cur = activeAnnouncement;
+  if (cur && cur.version) {
+    // Optimistically mark dismissed BEFORE clearing activeAnnouncement so concurrent polls never re-open it
+    markAnnouncementDismissedLocally(cur.kind, cur.version);
+  }
   activeAnnouncement = null;
   if (cur && cur.version) {
     try {
@@ -3140,11 +3306,17 @@ function toggleHelpVoice() {
     btn.classList.add('listening');
     inp.placeholder = '正在聆听，请直接说话...';
     rec.onresult = e => { inp.value = Array.from(e.results).map(r => r[0].transcript).join(''); };
-    rec.onerror = () => {
+    rec.onerror = e => {
       btn.classList.remove('listening');
       inp.placeholder = '打字或点左侧麦克风说话...';
       activeVoiceRec = null;
-      appendHelpMsg('hp-msg ai', '麦克风未授权或未检测到语音，可直接按 Win + H 使用系统听写。');
+      const code = (e && e.error) || '';
+      let hint = '麦克风未检测到语音，可直接按 Win + H 使用系统听写。';
+      if (code === 'no-speech') hint = '刚才没有听到声音，请点击麦克风后直接说话。';
+      else if (code === 'audio-capture') hint = '未检测到可用麦克风设备，请检查电脑录音设备。';
+      else if (code === 'network') hint = '语音识别云服务暂不可用，可直接按 Win + H 使用 Windows 系统语音输入。';
+      else if (code === 'not-allowed' || code === 'service-not-allowed') hint = '系统隐私设置未开启麦克风权限，请在 Windows 设置中允许桌面应用访问麦克风，或按 Win + H 听写。';
+      appendHelpMsg('hp-msg ai', hint);
     };
     rec.onend = () => {
       btn.classList.remove('listening');

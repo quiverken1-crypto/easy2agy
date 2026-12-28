@@ -92,18 +92,20 @@ impl RemoteAuthManager {
             s.log_tail.clear();
         }
 
-        let proxy_url = format!("http://127.0.0.1:{}", proxy_port);
         let mut cmd = tokio::process::Command::new(&agy_exe);
         cmd.args(["login", "--no-browser"])
-            .env("HTTP_PROXY", &proxy_url)
-            .env("HTTPS_PROXY", &proxy_url)
-            .env("ALL_PROXY", &proxy_url)
-            .env("http_proxy", &proxy_url)
-            .env("https_proxy", &proxy_url)
-            .env("NO_PROXY", "localhost,127.0.0.1,::1")
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());
+        if proxy_port > 0 {
+            let proxy_url = format!("http://127.0.0.1:{}", proxy_port);
+            cmd.env("HTTP_PROXY", &proxy_url)
+                .env("HTTPS_PROXY", &proxy_url)
+                .env("ALL_PROXY", &proxy_url)
+                .env("http_proxy", &proxy_url)
+                .env("https_proxy", &proxy_url)
+                .env("NO_PROXY", "localhost,127.0.0.1,::1");
+        }
         #[cfg(target_os = "windows")]
         cmd.creation_flags(CREATE_NO_WINDOW);
 
@@ -563,15 +565,17 @@ pub async fn ensure_agy_cli(
 
 /// Start normal local browser login via official `agy login` (if CLI present).
 pub fn launch_cli_browser_login(agy_exe: &Path, proxy_port: u16) -> Result<()> {
-    let proxy_url = format!("http://127.0.0.1:{}", proxy_port);
     let mut cmd = Command::new(agy_exe);
-    cmd.arg("login")
-        .env("HTTP_PROXY", &proxy_url)
-        .env("HTTPS_PROXY", &proxy_url)
-        .env("ALL_PROXY", &proxy_url)
-        .env("http_proxy", &proxy_url)
-        .env("https_proxy", &proxy_url)
-        .env("NO_PROXY", "localhost,127.0.0.1,::1");
+    cmd.arg("login");
+    if proxy_port > 0 {
+        let proxy_url = format!("http://127.0.0.1:{}", proxy_port);
+        cmd.env("HTTP_PROXY", &proxy_url)
+            .env("HTTPS_PROXY", &proxy_url)
+            .env("ALL_PROXY", &proxy_url)
+            .env("http_proxy", &proxy_url)
+            .env("https_proxy", &proxy_url)
+            .env("NO_PROXY", "localhost,127.0.0.1,::1");
+    }
     #[cfg(target_os = "windows")]
     cmd.creation_flags(CREATE_NO_WINDOW);
     cmd.spawn().context("无法拉起浏览器登录")?;
@@ -607,14 +611,22 @@ pub fn detect_quota_or_membership_signal(combined_low: &str) -> (bool, bool) {
         || combined_low.contains("会员已过期")
         || combined_low.contains("会员失效")
         || combined_low.contains("权益失效");
-    let quota_limited = combined_low.contains("quota")
+    let quota_limited = combined_low.contains("quota exceeded")
+        || combined_low.contains("quota limit")
+        || combined_low.contains("quota exhausted")
+        || combined_low.contains("out of quota")
+        || combined_low.contains("insufficient quota")
         || combined_low.contains("resource_exhausted")
-        || combined_low.contains("rate_limit")
-        || combined_low.contains("usage limit")
+        || combined_low.contains("rate_limit_exceeded")
+        || combined_low.contains("rate limit exceeded")
+        || combined_low.contains("usage limit reached")
+        || combined_low.contains("reached your limit")
         || combined_low.contains("insufficient credits")
         || combined_low.contains("credits exhausted")
         || combined_low.contains("额度不足")
-        || combined_low.contains("额度已达上限");
+        || combined_low.contains("额度已达上限")
+        || combined_low.contains("额度已用完")
+        || combined_low.contains("额度耗尽");
     (quota_limited, membership_expired)
 }
 
@@ -878,8 +890,11 @@ mod tests {
     #[test]
     fn detect_quota_and_membership_signals_accurately() {
         assert_eq!(detect_quota_or_membership_signal("error: resource_exhausted"), (true, false));
+        assert_eq!(detect_quota_or_membership_signal("error: quota exceeded for model"), (true, false));
         assert_eq!(detect_quota_or_membership_signal("your subscription expired today"), (false, true));
         assert_eq!(detect_quota_or_membership_signal("额度不足且会员已过期"), (true, true));
         assert_eq!(detect_quota_or_membership_signal("all good"), (false, false));
+        // Benign mentions of "quota" in normal replies or JSON schemas must NOT false-trigger
+        assert_eq!(detect_quota_or_membership_signal("{\"quota_limited\": false, \"reply\": \"what is quota?\"}"), (false, false));
     }
 }

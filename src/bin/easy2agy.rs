@@ -42,11 +42,14 @@ use easy2agy::updater::{
     spawn_restarted_app, strip_windows_verbatim_prefix, wait_for_pid_exit, AppUpdateInfo,
     CURRENT_CHANGELOG_ITEMS, CURRENT_CHANGELOG_TITLE,
 };
+#[cfg(target_os = "windows")]
 use easy2agy::win_sys::{
-    apply_dwm_window_styling, compute_adaptive_window_geometry, copy_text_to_clipboard,
-    detect_active_external_proxy, detect_running_processes, emergency_restore_registered_proxy,
-    enable_system_proxy, get_dwm_visible_rect, get_primary_monitor_work_area,
-    get_window_monitor_work_area, install_panic_hook, install_shutdown_proxy_listener,
+    apply_dwm_window_styling, get_dwm_visible_rect, get_window_monitor_work_area,
+};
+use easy2agy::win_sys::{
+    compute_adaptive_window_geometry, copy_text_to_clipboard, detect_active_external_proxy,
+    detect_running_processes, emergency_restore_registered_proxy, enable_system_proxy,
+    get_primary_monitor_work_area, install_panic_hook, install_shutdown_proxy_listener,
     is_login_autostart_enabled, looks_like_easy2agy_proxy, open_folder_in_explorer,
     open_url_in_browser, pick_files_dialog, pick_folder_with_title, read_current_system_proxy,
     recover_stale_proxy_if_needed, register_active_proxy_backup, restore_system_proxy,
@@ -195,6 +198,26 @@ enum AppEvent {
     Quit,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProxyTarget {
+    Builtin(u16),
+    ExternalPort(u16),
+    ExternalTun,
+}
+
+impl ProxyTarget {
+    fn port(self) -> Option<u16> {
+        match self {
+            Self::Builtin(p) | Self::ExternalPort(p) => Some(p),
+            Self::ExternalTun => None,
+        }
+    }
+
+    fn is_builtin(self) -> bool {
+        matches!(self, Self::Builtin(_))
+    }
+}
+
 #[derive(Clone)]
 struct DailyController {
     token: String,
@@ -209,6 +232,8 @@ struct DailyController {
     latest_agy: Arc<RwLock<Option<AntigravityReleaseInfo>>>,
     app_update: Arc<RwLock<AppUpdateInfo>>,
     quota_status: Arc<RwLock<AgyQuotaStatus>>,
+    dismissed_quota_sig: Arc<RwLock<Option<String>>>,
+    manual_builtin_override: Arc<AtomicBool>,
     remote_auth: Arc<RemoteAuthManager>,
     cached_local_agy: Arc<RwLock<Option<(Instant, AntigravityLocalInfo)>>>,
     cached_auth_status: Arc<RwLock<Option<(Instant, AuthStatusInfo)>>>,
@@ -305,6 +330,8 @@ impl DailyController {
             latest_agy: Arc::new(RwLock::new(None)),
             app_update: Arc::new(RwLock::new(init_update)),
             quota_status: Arc::new(RwLock::new(detect_agy_quota_from_logs())),
+            dismissed_quota_sig: Arc::new(RwLock::new(None)),
+            manual_builtin_override: Arc::new(AtomicBool::new(false)),
             remote_auth: Arc::new(RemoteAuthManager::new()),
             cached_local_agy: Arc::new(RwLock::new(None)),
             cached_auth_status: Arc::new(RwLock::new(None)),
@@ -332,6 +359,9 @@ impl DailyController {
     }
 
     async fn should_yield_to_external_proxy(&self) -> Option<ExternalProxyInfo> {
+        if self.manual_builtin_override.load(Ordering::Relaxed) {
+            return None;
+        }
         if !self.local_state.read().await.yield_to_external_proxy {
             return None;
         }
@@ -769,15 +799,12 @@ impl DailyController {
         let sub_url = state.effective_subscription_url(&preset);
         let backup_url = state.effective_backup_url(&preset);
 
-        let (provider_path, proxy_port, was_running) = {
+        let (provider_path, was_running) = {
             let mut m = self.mihomo.lock().await;
             let running = m.is_running();
-            (
-                m.provider_path(),
-                if running { Some(m.mixed_port) } else { None },
-                running,
-            )
+            (m.provider_path(), running)
         };
+        let proxy_port = self.active_proxy_port().await;
 
         let res = fetch_and_save_subscription(
             &sub_url,
@@ -808,15 +835,16 @@ impl DailyController {
     }
 
     async fn ensure_proxy_running(&self) -> Result<u16> {
-        self.ensure_proxy_running_opts(false).await
+        Ok(self.ensure_proxy_ready(false).await?.port().unwrap_or(0))
     }
 
-    async fn ensure_proxy_running_opts(&self, force_builtin: bool) -> Result<u16> {
+    async fn ensure_proxy_ready(&self, force_builtin: bool) -> Result<ProxyTarget> {
         if !force_builtin {
             if let Some(ext) = self.should_yield_to_external_proxy().await {
-                if let Some(p) = ext.port {
-                    return Ok(p);
-                }
+                return Ok(match ext.port {
+                    Some(p) => ProxyTarget::ExternalPort(p),
+                    None => ProxyTarget::ExternalTun,
+                });
             }
         }
         let preset = self.preset.read().await.clone();
@@ -847,7 +875,7 @@ impl DailyController {
         }
         enable_system_proxy(port, &self.proxy_backup_path())?;
         self.ensure_proxy_guard_running().await;
-        Ok(port)
+        Ok(ProxyTarget::Builtin(port))
     }
 
     fn build_account_views(&self, state: &LocalState) -> Vec<AccountView> {
@@ -1172,12 +1200,15 @@ async fn handle_proxy_start(
     headers: HeaderMap,
 ) -> Result<Json<ApiResp<DailyStatus>>, StatusCode> {
     check_auth(&headers, &c.token)?;
-    match c.ensure_proxy_running_opts(true).await {
-        Ok(p) => {
+    c.manual_builtin_override.store(true, Ordering::Relaxed);
+    match c.ensure_proxy_ready(true).await {
+        Ok(target) => {
+            let p = target.port().unwrap_or(17890);
             c.logger.ok("PROXY", format!("内置加速引擎已手动接管（端口 {}）", p));
             Ok(ok_json(c.snapshot().await, Some("已切换为内置加速引擎".into())))
         }
         Err(e) => {
+            c.manual_builtin_override.store(false, Ordering::Relaxed);
             c.logger.err("PROXY", format!("启动加速失败：{}", e));
             Ok(err_json(e.to_string()))
         }
@@ -1189,6 +1220,7 @@ async fn handle_proxy_stop(
     headers: HeaderMap,
 ) -> Result<Json<ApiResp<DailyStatus>>, StatusCode> {
     check_auth(&headers, &c.token)?;
+    c.manual_builtin_override.store(false, Ordering::Relaxed);
     c.cleanup_before_exit().await;
     Ok(ok_json(c.snapshot().await, Some("已关闭加速并恢复正常网络".into())))
 }
@@ -1198,8 +1230,15 @@ async fn handle_switch_fast(
     headers: HeaderMap,
 ) -> Result<Json<ApiResp<DailyStatus>>, StatusCode> {
     check_auth(&headers, &c.token)?;
-    if let Err(e) = c.ensure_proxy_running().await {
-        return Ok(err_json(e.to_string()));
+    match c.ensure_proxy_ready(false).await {
+        Ok(target) if target.is_builtin() => {}
+        Ok(_) => {
+            return Ok(ok_json(
+                c.snapshot().await,
+                Some("当前已自动复用本机 Clash，请在 Clash 客户端中切换节点；或点「改用内置」".into()),
+            ));
+        }
+        Err(e) => return Ok(err_json(e.to_string())),
     }
     let res = c.mihomo.lock().await.switch_to_next_fast_node().await;
     match res {
@@ -1228,8 +1267,15 @@ async fn handle_test_all_nodes(
     headers: HeaderMap,
 ) -> Result<Json<ApiResp<DailyStatus>>, StatusCode> {
     check_auth(&headers, &c.token)?;
-    if let Err(e) = c.ensure_proxy_running().await {
-        return Ok(err_json(e.to_string()));
+    match c.ensure_proxy_ready(false).await {
+        Ok(target) if target.is_builtin() => {}
+        Ok(_) => {
+            return Ok(ok_json(
+                c.snapshot().await,
+                Some("当前已自动复用本机 Clash，请在 Clash 中测速；如需测速内置节点请先点「改用内置」".into()),
+            ));
+        }
+        Err(e) => return Ok(err_json(e.to_string())),
     }
     let res = c
         .mihomo
@@ -1290,6 +1336,10 @@ async fn handle_select_node(
     Json(req): Json<NodeReq>,
 ) -> Result<Json<ApiResp<DailyStatus>>, StatusCode> {
     check_auth(&headers, &c.token)?;
+    let builtin_running = c.mihomo.lock().await.is_running();
+    if !builtin_running {
+        return Ok(err_json("内置加速当前未运行，请先点「开启」或「改用内置」后再选节点"));
+    }
     let is_auto = req.node == "AI-Auto";
     let res = {
         let m = c.mihomo.lock().await;
@@ -1358,10 +1408,7 @@ async fn handle_sub_update(
     headers: HeaderMap,
 ) -> Result<Json<ApiResp<DailyStatus>>, StatusCode> {
     check_auth(&headers, &c.token)?;
-    let proxy_port = {
-        let mut m = c.mihomo.lock().await;
-        if m.is_running() { Some(m.mixed_port) } else { None }
-    };
+    let proxy_port = c.active_proxy_port().await;
     let _ = c.apply_remote_config_if_configured(proxy_port).await;
     let res = c.refresh_subscription(true).await;
     if let Ok(rel) = fetch_latest_official_release(proxy_port).await {
@@ -1494,10 +1541,7 @@ async fn handle_update_apply(
     if !info.update_available {
         return Ok(err_json("当前没有可安装的 GitHub 新版本"));
     }
-    let proxy_port = {
-        let mut m = c.mihomo.lock().await;
-        if m.is_running() { Some(m.mixed_port) } else { None }
-    };
+    let proxy_port = c.active_proxy_port().await;
     c.logger.info(
         "UPDATE",
         format!("开始从 GitHub 下载并安装 {}", info.latest_tag.as_deref().unwrap_or("新版本")),
@@ -1548,19 +1592,24 @@ async fn launch_or_drive_antigravity(
     let proxy_port = match c.active_proxy_port().await {
         Some(p) => Some(p),
         None => {
-            let has_cached = {
-                let m = c.mihomo.lock().await;
-                std::fs::metadata(m.provider_path())
-                    .map(|meta| meta.len() > 200)
-                    .unwrap_or(false)
-            };
-            if has_cached {
-                tokio::time::timeout(Duration::from_secs(3), c.ensure_proxy_running())
-                    .await
-                    .ok()
-                    .and_then(|r| r.ok())
-            } else {
+            if c.should_yield_to_external_proxy().await.is_some() {
                 None
+            } else {
+                let has_cached = {
+                    let m = c.mihomo.lock().await;
+                    std::fs::metadata(m.provider_path())
+                        .map(|meta| meta.len() > 200)
+                        .unwrap_or(false)
+                };
+                if has_cached {
+                    tokio::time::timeout(Duration::from_secs(3), c.ensure_proxy_ready(false))
+                        .await
+                        .ok()
+                        .and_then(|r| r.ok())
+                        .and_then(|t| t.port())
+                } else {
+                    None
+                }
             }
         }
     };
@@ -1701,7 +1750,7 @@ async fn handle_browser_login(
         detect_local_antigravity(state.agy_install_dir.as_deref(), Some(&c.install_dir));
     if let Some(exe) = local_agy.exe_path {
         let ws = ensure_family_workspace(&c.install_dir, &preset.family_workspace_name);
-        let _ = launch_antigravity(Path::new(&exe), Some(port), Some(&ws));
+        let _ = launch_antigravity(Path::new(&exe), (port > 0).then_some(port), Some(&ws));
         return Ok(ok_json(c.snapshot().await, Some("已打开客户端，在客户端内点 Sign in 登录即可".into())));
     }
     Ok(err_json("尚未安装 Antigravity 客户端，请先点击打开 Antigravity 自动安装"))
@@ -1915,8 +1964,8 @@ async fn handle_agy_cli_prepare(
     headers: HeaderMap,
 ) -> Result<Json<ApiResp<DailyStatus>>, StatusCode> {
     check_auth(&headers, &c.token)?;
-    let port_opt = match c.ensure_proxy_running().await {
-        Ok(p) => Some(p),
+    let port_opt = match c.ensure_proxy_ready(false).await {
+        Ok(t) => t.port(),
         Err(_) => c.active_proxy_port().await,
     };
     let agy_exe = match ensure_agy_cli(&c.install_dir, port_opt, c.progress.clone()).await {
@@ -1925,7 +1974,7 @@ async fn handle_agy_cli_prepare(
     };
     let auth = c.get_auth_status_cached(true).await;
     if !auth.signed_in {
-        let port_for_login = port_opt.unwrap_or(17890);
+        let port_for_login = port_opt.unwrap_or(0);
         let _ = launch_cli_browser_login(&agy_exe, port_for_login);
         c.invalidate_auth_cache().await;
         c.logger.ok("AGY", "已准备内部 agy 引擎并拉起官方浏览器授权");
@@ -2311,8 +2360,18 @@ async fn handle_agent_quota(
             None
         },
     };
+    let prev_sig = {
+        let prev = c.quota_status.read().await;
+        format!(
+            "{}|{}|{}",
+            prev.kind.as_deref().unwrap_or(""),
+            prev.source.as_deref().unwrap_or(""),
+            prev.message.as_deref().unwrap_or("")
+        )
+    };
     *c.quota_status.write().await = next.clone();
     if req.limit_reached {
+        *c.dismissed_quota_sig.write().await = None;
         c.logger.warn(
             "QUOTA",
             next.message
@@ -2320,6 +2379,9 @@ async fn handle_agent_quota(
                 .unwrap_or("Antigravity 当前周期额度已达上限"),
         );
     } else {
+        if prev_sig != "||" {
+            *c.dismissed_quota_sig.write().await = Some(prev_sig);
+        }
         c.logger.ok("QUOTA", "额度与权益提醒已清除");
     }
     Ok(ok_json(next, None))
@@ -3156,7 +3218,18 @@ async fn execute_legacy_action(
             }
         }
         "proxy_heal" => {
-            let _ = c.ensure_proxy_running().await;
+            match c.ensure_proxy_ready(false).await {
+                Ok(t) if t.is_builtin() => {}
+                Ok(_) => {
+                    return (
+                        "proxy_heal(external)".into(),
+                        Some("当前已自动复用本机 Clash，请在 Clash 客户端中切换节点。".into()),
+                    );
+                }
+                Err(e) => {
+                    return ("proxy_heal(warn)".into(), Some(format!("切线遇到提示：{}", e)));
+                }
+            }
             match c.mihomo.lock().await.switch_to_next_fast_node().await {
                 Ok((node, ms)) => {
                     c.record_switched_fast_node(&node).await;
@@ -3167,9 +3240,15 @@ async fn execute_legacy_action(
             }
         }
         "proxy_speedtest" => {
+            if c.should_yield_to_external_proxy().await.is_some() && !c.mihomo.lock().await.is_running() {
+                return (
+                    "proxy_speedtest(external)".into(),
+                    Some("当前已自动复用本机 Clash，请在 Clash 中测速；如需测速内置节点可先在线路页点击「改用内置」。".into()),
+                );
+            }
             let ctrl = c.clone();
             tokio::spawn(async move {
-                if ctrl.ensure_proxy_running().await.is_ok() {
+                if matches!(ctrl.ensure_proxy_ready(false).await, Ok(t) if t.is_builtin()) {
                     let _ = ctrl
                         .mihomo
                         .lock()
@@ -3303,14 +3382,19 @@ async fn execute_legacy_action(
             ("run_diag".into(), Some("已为您打开设置并启动一键体检，逐项检测网络、节点与客户端状态。".into()))
         }
         "diag_fix" => {
-            let _ = c.apply_remote_config_if_configured(None).await;
+            let proxy_port = c.active_proxy_port().await;
+            let _ = c.apply_remote_config_if_configured(proxy_port).await;
             let _ = c.refresh_subscription(true).await;
-            let mut detail = "已刷新订阅并检查本地配置".to_string();
-            if let Ok(port) = c.ensure_proxy_running().await {
-                let _ = enable_system_proxy(port, &c.proxy_backup_path());
-                if let Ok((node, ms)) = c.mihomo.lock().await.switch_to_next_fast_node().await {
-                    c.record_switched_fast_node(&node).await;
-                    detail = format!("已完成全自动修复并切至高速节点 {}（{} ms）", node, ms);
+            let mut detail = "已检查本地配置，当前与本机 Clash 和平共存，未修改系统代理".to_string();
+            if let Ok(target) = c.ensure_proxy_ready(false).await {
+                if let ProxyTarget::Builtin(port) = target {
+                    let _ = enable_system_proxy(port, &c.proxy_backup_path());
+                    if let Ok((node, ms)) = c.mihomo.lock().await.switch_to_next_fast_node().await {
+                        c.record_switched_fast_node(&node).await;
+                        detail = format!("已完成全自动修复并切至高速节点 {}（{} ms）", node, ms);
+                    } else {
+                        detail = format!("已完成内置加速修复并同步系统代理（端口 {}）", port);
+                    }
                 }
             }
             c.logger.ok("DIAG", format!("随身助手一键自动修复：{}", detail));
@@ -4640,7 +4724,7 @@ async fn handle_diag_fix(
     match req.action.as_str() {
         "restart_proxy" => {
             c.mihomo.lock().await.stop();
-            if let Err(e) = c.ensure_proxy_running().await {
+            if let Err(e) = c.ensure_proxy_ready(false).await {
                 return Ok(err_json(e.to_string()));
             }
         }
@@ -4648,19 +4732,22 @@ async fn handle_diag_fix(
             if let Err(e) = c.refresh_subscription(true).await {
                 return Ok(err_json(e.to_string()));
             }
-            let _ = c.ensure_proxy_running().await;
+            let _ = c.ensure_proxy_ready(false).await;
         }
         "switch_node" => {
-            if let Err(e) = c.ensure_proxy_running().await {
-                return Ok(err_json(e.to_string()));
-            }
-            match c.mihomo.lock().await.switch_to_next_fast_node().await {
-                Ok((node, _)) => c.record_switched_fast_node(&node).await,
+            match c.ensure_proxy_ready(false).await {
+                Ok(t) if t.is_builtin() => {
+                    match c.mihomo.lock().await.switch_to_next_fast_node().await {
+                        Ok((node, _)) => c.record_switched_fast_node(&node).await,
+                        Err(e) => return Ok(err_json(e.to_string())),
+                    }
+                }
+                Ok(_) => {}
                 Err(e) => return Ok(err_json(e.to_string())),
             }
         }
         "sync_sys_proxy" => {
-            if let Ok(port) = c.ensure_proxy_running().await {
+            if let Ok(ProxyTarget::Builtin(port)) = c.ensure_proxy_ready(false).await {
                 let _ = enable_system_proxy(port, &c.proxy_backup_path());
             }
         }
@@ -4683,9 +4770,10 @@ async fn handle_diag_fix(
         }
         "open_folder" => open_folder_in_explorer(&c.install_dir),
         "fix_all" => {
-            let _ = c.apply_remote_config_if_configured(None).await;
+            let proxy_port = c.active_proxy_port().await;
+            let _ = c.apply_remote_config_if_configured(proxy_port).await;
             let _ = c.refresh_subscription(true).await;
-            if let Ok(port) = c.ensure_proxy_running().await {
+            if let Ok(ProxyTarget::Builtin(port)) = c.ensure_proxy_ready(false).await {
                 let _ = enable_system_proxy(port, &c.proxy_backup_path());
                 if let Ok((node, _)) = c.mihomo.lock().await.switch_to_next_fast_node().await {
                     c.record_switched_fast_node(&node).await;
@@ -4749,6 +4837,7 @@ async fn handle_settings(
         }
         if let Some(v) = req.yield_to_external_proxy {
             st.yield_to_external_proxy = v;
+            c.manual_builtin_override.store(false, Ordering::Relaxed);
             yield_turned_on = v;
             c.logger.info(
                 "PROXY",
@@ -4903,6 +4992,7 @@ async fn handle_support_compose_email(
     Json(req): Json<SupportEmailReq>,
 ) -> Result<Json<ApiResp<serde_json::Value>>, StatusCode> {
     check_auth(&headers, &c.token)?;
+    let _ = c.ensure_proxy_ready(false).await;
     let reason = if req.reason.trim().is_empty() {
         "general"
     } else {
@@ -5323,11 +5413,21 @@ fn current_monitor_work_area_for_window(win: &Window) -> MonitorWorkArea {
 }
 
 fn main_window_visible_rect(main_win: &Window) -> Option<(i32, i32, i32, i32)> {
+    if main_win.is_minimized() || !main_win.is_visible() {
+        return None;
+    }
     #[cfg(target_os = "windows")]
     if let Some(rc) = get_dwm_visible_rect(main_win.hwnd()) {
-        return Some(rc);
+        // Guard against Windows minimized sentinel coordinates (-32000, -32000)
+        if rc.0 > -10000 && rc.1 > -10000 && rc.2 > rc.0 && rc.3 > rc.1 {
+            return Some(rc);
+        }
+        return None;
     }
     let pos = main_win.outer_position().ok()?;
+    if pos.x <= -10000 || pos.y <= -10000 {
+        return None;
+    }
     let outer = main_win.outer_size();
     Some((
         pos.x,
@@ -5346,9 +5446,6 @@ fn compute_sidecar_spawn_rect(
     let sf = main_win.scale_factor().max(1.0);
     let area = current_monitor_work_area_for_window(main_win);
     let spec = compute_adaptive_window_geometry(area);
-    let (vis_l, vis_t, mut vis_r, vis_b) = main_window_visible_rect(main_win)?;
-    let main_vis_w = (vis_r - vis_l).max(400);
-    let main_vis_h = (vis_b - vis_t).max((480.0 * sf).round() as i32);
 
     let est_h_inset = if cfg!(target_os = "windows") {
         (7.0 * sf).round() as i32
@@ -5362,10 +5459,25 @@ fn compute_sidecar_spawn_rect(
     };
     let visual_gap = (4.0 * sf).round() as i32;
     let wing_inner_w = (spec.sidecar_w * sf).round() as i32;
-    let wing_inner_h = (main_vis_h - est_titlebar_h - est_h_inset).max((420.0 * sf).round() as i32);
-
     let mon_left = area.x;
     let mon_right = area.x + area.width as i32;
+
+    let Some((vis_l, vis_t, mut vis_r, vis_b)) = main_window_visible_rect(main_win) else {
+        // Main window is hidden/minimized (e.g. launched sidecar from system tray):
+        // dock neatly against the right side of the monitor work area instead of spawning off-screen.
+        let wing_inner_h = ((spec.logical_h * sf).round() as i32 - est_titlebar_h - est_h_inset)
+            .max((420.0 * sf).round() as i32);
+        let target_vis_x = (mon_right - wing_inner_w - visual_gap * 3).max(mon_left);
+        let target_outer_y = area.y + ((area.height as i32 - wing_inner_h - est_titlebar_h) / 2).max(16);
+        return Some((
+            PhysicalPosition::new(target_vis_x - est_h_inset, target_outer_y),
+            PhysicalSize::new(wing_inner_w.max(340) as u32, wing_inner_h as u32),
+        ));
+    };
+
+    let main_vis_w = (vis_r - vis_l).max(400);
+    let main_vis_h = (vis_b - vis_t).max((480.0 * sf).round() as i32);
+    let wing_inner_h = (main_vis_h - est_titlebar_h - est_h_inset).max((420.0 * sf).round() as i32);
     let mut target_vis_x = vis_r + visual_gap;
 
     if target_vis_x + wing_inner_w > mon_right {
@@ -5391,7 +5503,7 @@ fn compute_sidecar_spawn_rect(
         }
     }
 
-    let target_outer_x = target_vis_x - est_h_inset;
+    let target_outer_x = target_vis_x.clamp(mon_left, (mon_right - wing_inner_w).max(mon_left)) - est_h_inset;
     let target_outer_y = vis_t.max(area.y);
     Some((
         PhysicalPosition::new(target_outer_x, target_outer_y),
@@ -5400,9 +5512,6 @@ fn compute_sidecar_spawn_rect(
 }
 
 fn position_sidecar_outside_right(main_win: &Window, sidecar_win: &Window, allow_nudge_main: bool) {
-    let Some((vis_l, vis_t, mut vis_r, vis_b)) = main_window_visible_rect(main_win) else {
-        return;
-    };
     let sf = main_win.scale_factor().max(1.0);
     let area = current_monitor_work_area_for_window(main_win);
     let spec = compute_adaptive_window_geometry(area);
@@ -5420,14 +5529,30 @@ fn position_sidecar_outside_right(main_win: &Window, sidecar_win: &Window, allow
     };
     let sidecar_visible_v_chrome = (sidecar_v_frame - sidecar_bottom_invisible).max(0);
 
-    let main_vis_w = (vis_r - vis_l).max(400);
-    let main_vis_h = (vis_b - vis_t).max((480.0 * sf).round() as i32);
     let visual_gap = (4.0 * sf).round() as i32;
     let wing_inner_w = (spec.sidecar_w * sf).round() as i32;
-    let wing_inner_h = (main_vis_h - sidecar_visible_v_chrome).max((420.0 * sf).round() as i32);
-
     let mon_left = area.x;
     let mon_right = area.x + area.width as i32;
+
+    let Some((vis_l, vis_t, mut vis_r, vis_b)) = main_window_visible_rect(main_win) else {
+        let wing_inner_h = ((spec.logical_h * sf).round() as i32 - sidecar_visible_v_chrome)
+            .max((420.0 * sf).round() as i32);
+        let target_vis_x = (mon_right - wing_inner_w - visual_gap * 3).max(mon_left);
+        let target_outer_y = area.y + ((area.height as i32 - wing_inner_h - sidecar_visible_v_chrome) / 2).max(16);
+        sidecar_win.set_inner_size(PhysicalSize::new(
+            wing_inner_w.max(340) as u32,
+            wing_inner_h as u32,
+        ));
+        sidecar_win.set_outer_position(PhysicalPosition::new(
+            target_vis_x - sidecar_left_inset,
+            target_outer_y,
+        ));
+        return;
+    };
+
+    let main_vis_w = (vis_r - vis_l).max(400);
+    let main_vis_h = (vis_b - vis_t).max((480.0 * sf).round() as i32);
+    let wing_inner_h = (main_vis_h - sidecar_visible_v_chrome).max((420.0 * sf).round() as i32);
     let mut target_vis_x = vis_r + visual_gap;
 
     if target_vis_x + wing_inner_w > mon_right {
@@ -5453,7 +5578,8 @@ fn position_sidecar_outside_right(main_win: &Window, sidecar_win: &Window, allow
         }
     }
 
-    let target_outer_x = target_vis_x - sidecar_left_inset;
+    let target_outer_x =
+        target_vis_x.clamp(mon_left, (mon_right - wing_inner_w).max(mon_left)) - sidecar_left_inset;
     let target_outer_y = vis_t.max(area.y);
 
     sidecar_win.set_inner_size(PhysicalSize::new(
@@ -5463,14 +5589,17 @@ fn position_sidecar_outside_right(main_win: &Window, sidecar_win: &Window, allow
     sidecar_win.set_outer_position(PhysicalPosition::new(target_outer_x, target_outer_y));
 }
 
-fn capture_open_windows_session(children: &HashMap<WindowId, ManagedNativeWin>) -> SavedSessionState {
-    let mut list: Vec<&ManagedNativeWin> = children.values().collect();
-    list.sort_by_key(|w| w.seq);
+fn capture_open_windows_session(
+    children: &HashMap<WindowId, ManagedNativeWin>,
+    tray_hidden_sidecar: Option<WindowId>,
+) -> SavedSessionState {
+    let mut list: Vec<(&WindowId, &ManagedNativeWin)> = children.iter().collect();
+    list.sort_by_key(|(_, w)| w.seq);
     let mut windows = Vec::new();
-    for w in list {
+    for (wid, w) in list {
         match w.kind.as_str() {
             "gemini" | "translate" => {
-                if w.visible {
+                if w.visible || tray_hidden_sidecar == Some(*wid) {
                     windows.push(SavedWindowEntry {
                         kind: w.kind.clone(),
                         title: None,
@@ -5517,14 +5646,21 @@ fn capture_open_windows_session(children: &HashMap<WindowId, ManagedNativeWin>) 
     SavedSessionState { windows }
 }
 
-fn summarize_open_windows_for_exit(children: &HashMap<WindowId, ManagedNativeWin>) -> Vec<String> {
-    let mut list: Vec<&ManagedNativeWin> = children.values().collect();
-    list.sort_by_key(|w| w.seq);
+fn summarize_open_windows_for_exit(
+    children: &HashMap<WindowId, ManagedNativeWin>,
+    tray_hidden_sidecar: Option<WindowId>,
+) -> Vec<String> {
+    let mut list: Vec<(&WindowId, &ManagedNativeWin)> = children.iter().collect();
+    list.sort_by_key(|(_, w)| w.seq);
     let mut names = Vec::new();
-    for w in list {
+    for (wid, w) in list {
         match w.kind.as_str() {
-            "gemini" if w.visible => names.push("Gemini 侧窗".to_string()),
-            "translate" if w.visible => names.push("谷歌翻译侧窗".to_string()),
+            "gemini" if w.visible || tray_hidden_sidecar == Some(*wid) => {
+                names.push("Gemini 侧窗".to_string())
+            }
+            "translate" if w.visible || tray_hidden_sidecar == Some(*wid) => {
+                names.push("谷歌翻译侧窗".to_string())
+            }
             "notebooklm" | "browser" => {
                 if w.url.contains("mail.google.com/mail/?view=cm") {
                     continue;
@@ -5537,16 +5673,28 @@ fn summarize_open_windows_for_exit(children: &HashMap<WindowId, ManagedNativeWin
     names
 }
 
+/// Strictly match the app's own local UI origin (`http://127.0.0.1:<port>` with or without
+/// trailing slash, path, or query string) for automatic microphone/clipboard permission grants.
+fn is_local_app_permission_uri(uri: &str, expected_port: u16) -> bool {
+    let Ok(parsed) = url::Url::parse(uri.trim()) else {
+        return false;
+    };
+    parsed.scheme().eq_ignore_ascii_case("http")
+        && matches!(parsed.host_str(), Some("127.0.0.1") | Some("localhost"))
+        && parsed.port() == Some(expected_port)
+}
+
 #[cfg(target_os = "windows")]
 fn configure_local_webview_permissions(webview: &WebView, port: u16) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2PermissionRequestedEventArgs2, ICoreWebView2PermissionRequestedEventArgs3,
         COREWEBVIEW2_PERMISSION_KIND, COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ,
         COREWEBVIEW2_PERMISSION_KIND_MICROPHONE, COREWEBVIEW2_PERMISSION_STATE_ALLOW,
     };
     use webview2_com::{take_pwstr, CoTaskMemPWSTR, PermissionRequestedEventHandler};
+    use windows_core::Interface;
     use wry::WebViewExtWindows;
 
-    let expected_prefix = format!("http://127.0.0.1:{}/", port);
     unsafe {
         if let Ok(core) = webview.controller().CoreWebView2() {
             let mut token = std::mem::zeroed();
@@ -5560,12 +5708,18 @@ fn configure_local_webview_permissions(webview: &WebView, port: u16) {
                     {
                         let mut uri_raw = CoTaskMemPWSTR::default().take();
                         let uri_ok = if args.Uri(&mut uri_raw).is_ok() {
-                            take_pwstr(uri_raw).starts_with(&expected_prefix)
+                            is_local_app_permission_uri(&take_pwstr(uri_raw), port)
                         } else {
                             false
                         };
                         if uri_ok {
                             let _ = args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW);
+                            if let Ok(args2) = args.cast::<ICoreWebView2PermissionRequestedEventArgs2>() {
+                                let _ = args2.SetHandled(true);
+                            }
+                            if let Ok(args3) = args.cast::<ICoreWebView2PermissionRequestedEventArgs3>() {
+                                let _ = args3.SetSavesInProfile(true);
+                            }
                         }
                     }
                     Ok(())
@@ -5946,10 +6100,9 @@ const GOOGLE_ACCOUNT_DETECT_JS: &str = r#"(function(){
       '.mat-mdc-snack-bar-label',
       '[class*="quota"]',
       '[class*="limit"]',
-      '[class*="upsell"]',
       '[class*="banner"]'
     ];
-    const RE_MEM = /(google\s*one.*(expired|ended|inactive)|membership\s*(has\s*)?(expired|ended|inactive)|subscription\s*(has\s*)?(expired|ended|inactive)|upgrade\s+to\s+(google\s+ai\s+(pro|ultra)|notebooklm\s+plus)|会员.*(已过期|到期|失效|已结束)|权益.*(失效|过期|到期))/i;
+    const RE_MEM = /(google\s*one.*(expired|ended|inactive|no\s+longer\s+active)|membership\s*(has\s*)?(expired|ended|inactive|cancelled|canceled)|subscription\s*(has\s*)?(expired|ended|inactive|cancelled|canceled)|no\s+active\s+(subscription|membership|plan)|upgrade\s+to\s+continue|会员.*(已过期|到期|失效|已结束)|权益.*(失效|过期|到期|已结束))/i;
     const RE_QUOTA = /(you['’]?ve\s+reached\s+(your\s+)?(daily\s+|usage\s+)?limit|reached\s+the\s+limit|quota\s*(exceeded|limit|exhausted)|out\s+of\s+quota|已达到.*(上限|限额|限制)|额度.*(不足|已用完|已达上限|耗尽)|使用次数.*上限)/i;
     for (const sel of selectors) {
       let nodes;
@@ -6369,7 +6522,7 @@ fn main() {
         .with_inner_size(LogicalSize::new(main_spec.logical_w, main_spec.logical_h))
         .with_min_inner_size(LogicalSize::new(main_spec.min_w, main_spec.min_h))
         .with_position(PhysicalPosition::new(main_spec.pos_x, main_spec.pos_y))
-        .with_visible(!is_autostart)
+        .with_visible(false)
         .with_theme(Some(Theme::Dark))
         .with_window_icon(win_icon);
 
@@ -6387,7 +6540,19 @@ fn main() {
 
     let window = wb.build(&event_loop).unwrap();
     #[cfg(target_os = "windows")]
-    apply_dwm_window_styling(window.hwnd(), true, true);
+    {
+        apply_dwm_window_styling(window.hwnd(), true, true);
+        // Re-apply exact adaptive physical size & centered position AFTER borderless creation so
+        // tao's initial AdjustWindowRectEx frame padding never bloats or off-centers the window.
+        let sf = window.scale_factor().max(1.0);
+        let phys_w = (main_spec.logical_w * sf).round() as u32;
+        let phys_h = (main_spec.logical_h * sf).round() as u32;
+        window.set_inner_size(PhysicalSize::new(phys_w, phys_h));
+        window.set_outer_position(PhysicalPosition::new(main_spec.pos_x, main_spec.pos_y));
+    }
+    if !is_autostart {
+        window.set_visible(true);
+    }
     let main_win_id = window.id();
 
     let mut app_web_context =
@@ -6579,6 +6744,7 @@ fn main() {
     let mut children: HashMap<WindowId, ManagedNativeWin> = HashMap::new();
     let mut gemini_wins: HashMap<String, WindowId> = HashMap::new();
     let mut translate_wins: HashMap<String, WindowId> = HashMap::new();
+    let mut tray_hidden_sidecar: Option<WindowId> = None;
     let mut nlm_counter: usize = 0;
     let mut browser_counter: usize = 0;
     let mut seq_counter: u64 = 0;
@@ -6597,8 +6763,19 @@ fn main() {
         });
         if has_saved {
             let restore_proxy = proxy.clone();
+            let wait_ctrl = ctrl.clone();
             rt.spawn(async move {
-                tokio::time::sleep(Duration::from_millis(550)).await;
+                // Give opening typewriter intro & proxy startup a brief moment so restored web pages
+                // load cleanly through the ready proxy without ERR_CONNECTION_FAILED.
+                tokio::time::sleep(Duration::from_millis(1150)).await;
+                for _ in 0..8 {
+                    if wait_ctrl.active_proxy_port().await.is_some()
+                        || wait_ctrl.should_yield_to_external_proxy().await.is_some()
+                    {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(220)).await;
+                }
                 let _ = restore_proxy.send_event(AppEvent::RestoreSavedSession);
             });
         }
@@ -6634,6 +6811,9 @@ fn main() {
                     }
                 } else if let WindowEvent::CloseRequested = win_ev {
                     if let Some(removed) = children.remove(&window_id) {
+                        if tray_hidden_sidecar == Some(window_id) {
+                            tray_hidden_sidecar = None;
+                        }
                         if removed.kind == "gemini" {
                             gemini_wins.retain(|_, v| *v != window_id);
                         } else if removed.kind == "translate" {
@@ -6658,6 +6838,9 @@ fn main() {
                             });
                         }
                         sync_windows_snapshot(&rt, &ctrl_loop, &children);
+                        if let Some(ref wv) = webview_opt {
+                            let _ = wv.evaluate_script("window.pollStatus && window.pollStatus();");
+                        }
                     }
                 }
             }
@@ -6698,11 +6881,13 @@ fn main() {
                             "window.__setAppHidden && window.__setAppHidden(true);",
                         );
                     }
+                    tray_hidden_sidecar = None;
                     let mut hid_sidecar = false;
-                    for w in children.values_mut() {
+                    for (&wid, w) in children.iter_mut() {
                         if w.visible && (w.kind == "gemini" || w.kind == "translate") {
                             w.window.set_visible(false);
                             w.visible = false;
+                            tray_hidden_sidecar = Some(wid);
                             hid_sidecar = true;
                         }
                     }
@@ -6744,6 +6929,14 @@ fn main() {
                     let _ = wv.evaluate_script(
                         "window.__setAppHidden && window.__setAppHidden(false);",
                     );
+                    if let Some(swid) = tray_hidden_sidecar.take() {
+                        if let Some(sw) = children.get_mut(&swid) {
+                            position_sidecar_outside_right(&window, &sw.window, false);
+                            sw.window.set_visible(true);
+                            sw.visible = true;
+                            sync_windows_snapshot(&rt, &ctrl_loop, &children);
+                        }
+                    }
                     if !session_restored {
                         let has_saved = rt.block_on(async {
                             ctrl_loop
@@ -7275,6 +7468,7 @@ fn main() {
                     detail.clone()
                 };
                 rt.block_on(async {
+                    *ctrl_loop.dismissed_quota_sig.write().await = None;
                     *ctrl_loop.quota_status.write().await = AgyQuotaStatus {
                         limit_reached: true,
                         kind: Some(kind.clone()),
@@ -7285,6 +7479,9 @@ fn main() {
                     };
                     ctrl_loop.logger.warn("QUOTA", msg);
                 });
+                if let Some(ref wv) = webview_opt {
+                    let _ = wv.evaluate_script("window.pollStatus && window.pollStatus();");
+                }
             }
 
             Event::UserEvent(AppEvent::RefreshAccountDetect) => {
@@ -7516,7 +7713,7 @@ fn main() {
             Event::UserEvent(AppEvent::SwitchFast) => {
                 let c = ctrl_loop.clone();
                 rt.spawn(async move {
-                    if c.ensure_proxy_running().await.is_ok() {
+                    if matches!(c.ensure_proxy_ready(false).await, Ok(t) if t.is_builtin()) {
                         if let Ok((n, ms)) = c.mihomo.lock().await.switch_to_next_fast_node().await {
                             c.record_switched_fast_node(&n).await;
                             c.logger.ok("PROXY", format!("托盘切线 -> {} ({}ms)", n, ms));
@@ -7537,7 +7734,7 @@ fn main() {
                 match exit_mode {
                     ExitSaveMode::Ask => {
                         if let Some(ref wv) = webview_opt {
-                            let names = summarize_open_windows_for_exit(&children);
+                            let names = summarize_open_windows_for_exit(&children, tray_hidden_sidecar);
                             window.set_visible(true);
                             window.set_minimized(false);
                             window.set_focus();
@@ -7556,7 +7753,7 @@ fn main() {
                         }
                     }
                     ExitSaveMode::AlwaysSave => {
-                        let session = capture_open_windows_session(&children);
+                        let session = capture_open_windows_session(&children, tray_hidden_sidecar);
                         rt.block_on(async {
                             let mut st = ctrl_loop.local_state.write().await;
                             st.saved_window_session = if session.windows.is_empty() {
@@ -7590,7 +7787,7 @@ fn main() {
                 dont_ask_again,
             }) => {
                 let session = if save_windows {
-                    Some(capture_open_windows_session(&children))
+                    Some(capture_open_windows_session(&children, tray_hidden_sidecar))
                 } else {
                     None
                 };
@@ -7725,10 +7922,7 @@ async fn start_daily_server(c: Arc<DailyController>) -> Result<u16> {
                 .map(|t| (Utc::now() - t).num_hours() >= preset.auto_update_hours.max(1) as i64)
                 .unwrap_or(true);
             if due && !st.effective_subscription_url(&preset).is_empty() {
-                let port = {
-                    let mut m = bg.mihomo.lock().await;
-                    if m.is_running() { Some(m.mixed_port) } else { None }
-                };
+                let port = bg.active_proxy_port().await;
                 let _ = bg.apply_remote_config_if_configured(port).await;
                 let _ = bg.refresh_subscription(true).await;
                 if let Ok(rel) = fetch_latest_official_release(port).await {
@@ -7750,16 +7944,36 @@ async fn start_daily_server(c: Arc<DailyController>) -> Result<u16> {
         let mut iv = tokio::time::interval(Duration::from_secs(60));
         loop {
             iv.tick().await;
-            // Passive quota scan
+            // Passive quota scan (respect user dismissal of the same log hit)
             let detected = tokio::task::spawn_blocking(detect_agy_quota_from_logs)
                 .await
                 .unwrap_or_default();
             if detected.limit_reached {
-                let mut cur = wd.quota_status.write().await;
-                if !cur.limit_reached {
-                    wd.logger.warn("QUOTA", "检测到 Antigravity 当前周期额度达上限，已提醒家人切换 Gemini 侧窗");
+                let det_sig = format!(
+                    "{}|{}|{}",
+                    detected.kind.as_deref().unwrap_or(""),
+                    detected.source.as_deref().unwrap_or(""),
+                    detected.message.as_deref().unwrap_or("")
+                );
+                let is_dismissed = wd
+                    .dismissed_quota_sig
+                    .read()
+                    .await
+                    .as_deref()
+                    == Some(det_sig.as_str());
+                if !is_dismissed {
+                    let mut cur = wd.quota_status.write().await;
+                    if !cur.limit_reached {
+                        wd.logger.warn(
+                            "QUOTA",
+                            detected
+                                .message
+                                .as_deref()
+                                .unwrap_or("检测到 Antigravity 当前周期额度达上限"),
+                        );
+                    }
+                    *cur = detected;
                 }
-                *cur = detected;
             }
 
             // Proxy connectivity auto-heal & external Clash coexistence check
@@ -7778,7 +7992,8 @@ async fn start_daily_server(c: Arc<DailyController>) -> Result<u16> {
 
             // If user opened their own Clash client while Easy2AGY's built-in Mihomo was running,
             // yield immediately so we NEVER fight over Windows/macOS system proxy!
-            if yield_ext {
+            // (Skip if the user explicitly clicked "改用内置" during this session.)
+            if yield_ext && !wd.manual_builtin_override.load(Ordering::Relaxed) {
                 if let Some(ext) = detect_active_external_proxy() {
                     wd.cleanup_before_exit().await;
                     wd.logger.ok(
@@ -8142,5 +8357,27 @@ mod tests {
         assert!(gmail.contains("authuser=family.user%40gmail.com"));
         assert!(mailto.starts_with("mailto:quiverken1@gmail.com?"));
         assert!(subject.contains("family.user@gmail.com"));
+    }
+
+    #[test]
+    fn local_webview_permission_uri_matcher_handles_with_and_without_slash() {
+        assert!(is_local_app_permission_uri("http://127.0.0.1:17951", 17951));
+        assert!(is_local_app_permission_uri("http://127.0.0.1:17951/", 17951));
+        assert!(is_local_app_permission_uri("http://127.0.0.1:17951/?token=abc", 17951));
+        assert!(is_local_app_permission_uri("http://localhost:17951", 17951));
+        assert!(!is_local_app_permission_uri("http://127.0.0.1:17952/", 17951));
+        assert!(!is_local_app_permission_uri("https://127.0.0.1:17951/", 17951));
+        assert!(!is_local_app_permission_uri("https://evil.example.com/", 17951));
+        assert!(!is_local_app_permission_uri("http://127.0.0.1:17951.evil.com/", 17951));
+    }
+
+    #[test]
+    fn proxy_target_distinguishes_builtin_port_and_tun() {
+        assert_eq!(ProxyTarget::Builtin(17890).port(), Some(17890));
+        assert!(ProxyTarget::Builtin(17890).is_builtin());
+        assert_eq!(ProxyTarget::ExternalPort(7897).port(), Some(7897));
+        assert!(!ProxyTarget::ExternalPort(7897).is_builtin());
+        assert_eq!(ProxyTarget::ExternalTun.port(), None);
+        assert!(!ProxyTarget::ExternalTun.is_builtin());
     }
 }

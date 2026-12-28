@@ -89,27 +89,31 @@ pub fn compute_adaptive_window_geometry(area: MonitorWorkArea) -> AdaptiveWindow
 
     // Harmoniously echo the monitor's aspect ratio without becoming too stretched on ultrawides
     // or too boxy on 4:3 displays.
-    let target_ar = (mon_ar * 0.82).clamp(1.36, 1.54);
+    let target_ar = (mon_ar * 0.88).clamp(1.42, 1.58);
 
-    // Adaptive viewport fill ratio: more generous on compact screens so nothing feels cramped,
-    // comfortably proportioned on 1080p / 2K / 4K so the window feels balanced and unfragmented.
+    // Adaptive viewport fill ratio: balanced across 720p, 1080p, 2.8K@200%, 2K, 4K, and ultrawide
+    // so the main window feels roomy yet leaves breathing space on the desktop (and room to dock sidecars).
     let height_fill = if work_h <= 760.0 {
         0.84
-    } else if work_h <= 1080.0 {
-        0.74
+    } else if work_h <= 960.0 {
+        0.79
+    } else if work_h <= 1160.0 {
+        0.76
     } else if work_h <= 1500.0 {
-        0.66
+        0.69
     } else {
-        0.56
+        0.60
     };
     let width_fill = if work_w <= 1366.0 {
-        0.76
+        0.78
+    } else if work_w <= 1600.0 {
+        0.72
     } else if work_w <= 2000.0 {
-        0.64
+        0.66
     } else if work_w <= 2800.0 {
-        0.56
+        0.58
     } else {
-        0.46
+        0.48
     };
 
     let margin_w = if work_w <= 1100.0 { 24.0 } else { 48.0 };
@@ -117,15 +121,15 @@ pub fn compute_adaptive_window_geometry(area: MonitorWorkArea) -> AdaptiveWindow
     let max_w = (work_w - margin_w).max(640.0);
     let max_h = (work_h - margin_h).max(460.0);
 
-    let mut logical_h = (work_h * height_fill).clamp(540.0, 1080.0).min(max_h);
+    let mut logical_h = (work_h * height_fill).clamp(540.0, 1120.0).min(max_h);
     let mut logical_w = (logical_h * target_ar)
         .min(work_w * width_fill)
-        .clamp(780.0, 1640.0)
+        .clamp(820.0, 1740.0)
         .min(max_w);
 
     // Re-harmonize height if width cap pulled the aspect ratio too tall
-    if logical_w / logical_h < 1.28 {
-        logical_h = (logical_w / 1.36).clamp(480.0, max_h);
+    if logical_w / logical_h < 1.34 {
+        logical_h = (logical_w / 1.42).clamp(480.0, max_h);
     }
 
     logical_w = logical_w.round();
@@ -281,6 +285,44 @@ pub fn parse_local_proxy_port(server: &str) -> Option<u16> {
     None
 }
 
+/// Parse `verge_mixed_port:` from a Clash Verge Rev `verge.yaml` snippet (if configured).
+pub fn parse_verge_mixed_port(yaml_text: &str) -> Option<u16> {
+    for line in yaml_text.lines() {
+        let t = line.trim();
+        if let Some(rest) = t.strip_prefix("verge_mixed_port:") {
+            let val = rest.split('#').next().unwrap_or("").trim().trim_matches('"').trim_matches('\'');
+            if let Ok(p) = val.parse::<u16>() {
+                if p > 0 {
+                    return Some(p);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn detect_clash_verge_configured_port() -> Option<u16> {
+    let mut candidates = Vec::new();
+    if let Some(cfg) = dirs::config_dir() {
+        candidates.push(cfg.join("io.github.clash-verge-rev.clash-verge-rev").join("verge.yaml"));
+        candidates.push(cfg.join("clash-verge").join("verge.yaml"));
+    }
+    for p in candidates {
+        if let Ok(txt) = std::fs::read_to_string(&p) {
+            if let Some(port) = parse_verge_mixed_port(&txt) {
+                return Some(port);
+            }
+        }
+    }
+    None
+}
+
+/// True when the OS system proxy is currently owned by a non-Easy2AGY proxy client (e.g. Clash Verge),
+/// meaning `restore_system_proxy` MUST NOT overwrite or disable it.
+pub fn should_preserve_external_system_proxy(cur: &CurrentSystemProxy) -> bool {
+    cur.enabled && !cur.server.trim().is_empty() && !looks_like_easy2agy_proxy(&cur.server)
+}
+
 /// Detect whether another local proxy client (Clash Verge, Clash for Windows, FlClash, Mihomo Party,
 /// v2rayN, etc.) is already actively running and serving a healthy proxy or TUN interface.
 /// Returns `Some(ExternalProxyInfo)` when Easy2AGY should coexist peacefully instead of hijacking
@@ -291,7 +333,7 @@ pub fn detect_active_external_proxy() -> Option<ExternalProxyInfo> {
 
     // Case 1: System proxy is already enabled and points to a non-Easy2AGY proxy server
     if let Some(ref cur) = sys {
-        if cur.enabled && !cur.server.trim().is_empty() && !looks_like_easy2agy_proxy(&cur.server) {
+        if should_preserve_external_system_proxy(cur) {
             let port_opt = parse_local_proxy_port(&cur.server);
             let reachable = port_opt
                 .map(|p| {
@@ -321,10 +363,18 @@ pub fn detect_active_external_proxy() -> Option<ExternalProxyInfo> {
     // Case 2: External Clash/proxy process is running (e.g. TUN mode or non-system-proxy mode)
     if !procs.other_proxies.is_empty() {
         let app_name = procs.other_proxies.join(" / ");
-        // Probe common Clash / v2rayN local mixed ports so Antigravity/CLI can also reuse it if open
-        let common_ports: &[u16] = &[7897, 7890, 7891, 10808, 10809, 2080, 20171];
+        // Probe Clash Verge configured port (if any) + common Clash / v2rayN local mixed ports
+        let mut candidate_ports: Vec<u16> = Vec::with_capacity(8);
+        if let Some(vp) = detect_clash_verge_configured_port() {
+            candidate_ports.push(vp);
+        }
+        for &p in &[7897u16, 7890, 7891, 10808, 10809, 2080, 20171] {
+            if !candidate_ports.contains(&p) {
+                candidate_ports.push(p);
+            }
+        }
         let mut found_port = None;
-        for &p in common_ports {
+        for p in candidate_ports {
             if std::net::TcpStream::connect_timeout(
                 &std::net::SocketAddr::from(([127, 0, 0, 1], p)),
                 std::time::Duration::from_millis(120),
@@ -617,6 +667,14 @@ mod platform_impl {
 
     pub fn restore_system_proxy(backup_path: &Path) -> Result<()> {
         clear_proxy_recovery_runonce();
+        // NEVER overwrite or disable another proxy client's active system proxy (e.g., user started Clash Verge
+        // while Easy2AGY was running and Clash Verge took over system proxy).
+        if let Ok(cur) = read_current_system_proxy() {
+            if should_preserve_external_system_proxy(&cur) {
+                let _ = std::fs::remove_file(backup_path);
+                return Ok(());
+            }
+        }
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
         let key = hkcu
             .open_subkey_with_flags(INTERNET_SETTINGS_PATH, KEY_WRITE)
@@ -987,10 +1045,11 @@ $s3.Save();"#,
             if name == "antigravity.exe" {
                 res.antigravity_running = true;
             }
+            // NOTE: Intentionally exclude `clash-verge-service.exe` because it runs 24/7 as an
+            // Automatic Windows Service even when the user has completely closed Clash Verge!
             for (proc_name, label) in [
                 ("clash-verge.exe", "Clash Verge"),
                 ("verge-mihomo.exe", "Clash Verge"),
-                ("clash-verge-service.exe", "Clash Verge"),
                 ("clash for windows.exe", "Clash for Windows"),
                 ("clash-nyanpasu.exe", "Clash Nyanpasu"),
                 ("mihomo party.exe", "Mihomo Party"),
@@ -1598,6 +1657,12 @@ mod platform_impl {
     }
 
     pub fn restore_system_proxy(backup_path: &Path) -> Result<()> {
+        if let Ok(cur) = read_current_system_proxy() {
+            if should_preserve_external_system_proxy(&cur) {
+                let _ = std::fs::remove_file(backup_path);
+                return Ok(());
+            }
+        }
         let services = std::fs::read_to_string(backup_path)
             .ok()
             .and_then(|t| serde_json::from_str::<ProxyBackup>(&t).ok())
@@ -1983,6 +2048,23 @@ mod tests {
         assert_eq!(parse_local_proxy_port("http=127.0.0.1:7890;https=127.0.0.1:7890"), Some(7890));
         assert_eq!(parse_local_proxy_port("localhost:10809"), Some(10809));
         assert_eq!(parse_local_proxy_port("proxy.corp.local:8080"), None);
+        assert_eq!(parse_verge_mixed_port("verge_mixed_port: 7899\n"), Some(7899));
+        assert_eq!(parse_verge_mixed_port("# comment\nverge_mixed_port: 7897 # default"), Some(7897));
+        assert!(should_preserve_external_system_proxy(&CurrentSystemProxy {
+            enabled: true,
+            server: "127.0.0.1:7897".into(),
+            override_list: String::new(),
+        }));
+        assert!(!should_preserve_external_system_proxy(&CurrentSystemProxy {
+            enabled: true,
+            server: "127.0.0.1:17890".into(),
+            override_list: String::new(),
+        }));
+        assert!(!should_preserve_external_system_proxy(&CurrentSystemProxy {
+            enabled: false,
+            server: "127.0.0.1:7897".into(),
+            override_list: String::new(),
+        }));
     }
 
     #[test]
@@ -2002,6 +2084,8 @@ mod tests {
             MonitorWorkArea { x: 0, y: 0, width: 1920, height: 1040, scale_factor: 1.0 },
             // 1920x1080 @ 150% (logical 1280x693)
             MonitorWorkArea { x: 0, y: 0, width: 1920, height: 1040, scale_factor: 1.5 },
+            // 2880x1800 16:10 retina @ 200% (logical 1440x852)
+            MonitorWorkArea { x: 0, y: 0, width: 2880, height: 1704, scale_factor: 2.0 },
             // 2560x1440 @ 100%
             MonitorWorkArea { x: 0, y: 0, width: 2560, height: 1400, scale_factor: 1.0 },
             // 3440x1440 ultrawide @ 100%
@@ -2022,11 +2106,13 @@ mod tests {
             assert!(s.pos_x >= area.x && s.pos_y >= area.y);
             assert!(s.sidecar_w >= 360.0 && s.sidecar_w <= 500.0);
             let ar = s.logical_w / s.logical_h;
-            assert!(ar >= 1.25 && ar <= 1.60, "aspect ratio {} out of balanced range", ar);
+            assert!(ar >= 1.30 && ar <= 1.62, "aspect ratio {} out of balanced range", ar);
             specs.push(s);
         }
+        // 2880x1800 @ 200% should be roomy and proportional (~980-1040 logical wide)
+        assert!(specs[4].logical_w >= 960.0, "2880x1800@200% width too small: {}", specs[4].logical_w);
         // Higher logical resolution should produce larger window than 1280x720
-        assert!(specs[4].logical_w > specs[0].logical_w);
-        assert!(specs[6].logical_w > specs[2].logical_w);
+        assert!(specs[5].logical_w > specs[0].logical_w);
+        assert!(specs[7].logical_w > specs[2].logical_w);
     }
 }

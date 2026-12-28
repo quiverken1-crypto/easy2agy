@@ -386,7 +386,8 @@ pub async fn download_and_install_antigravity(
 
     if installer_path.is_none() {
         set_progress(&progress, true, "正在检查 Antigravity 官方最新版", "连接 Google 官方发布源...", 5).await;
-        let release = fetch_latest_official_release(Some(proxy_port)).await?;
+        let proxy_opt = (proxy_port > 0).then_some(proxy_port);
+        let release = fetch_latest_official_release(proxy_opt).await?;
         let cached = cache_dir.join(format!("Antigravity-{}-{}.{}", release.arch, release.version, ext));
 
         if cached.exists() && std::fs::metadata(&cached).map(|m| m.len() > 20 * 1024 * 1024).unwrap_or(false) {
@@ -394,11 +395,13 @@ pub async fn download_and_install_antigravity(
             installer_path = Some(cached);
         } else {
             let part = cached.with_extension(format!("{}.part", ext));
-            let client = reqwest::Client::builder()
+            let mut cb = reqwest::Client::builder()
                 .user_agent("Easy2AGY/2.1")
-                .proxy(reqwest::Proxy::all(format!("http://127.0.0.1:{}", proxy_port))?)
-                .timeout(Duration::from_secs(600))
-                .build()?;
+                .timeout(Duration::from_secs(600));
+            if let Some(p) = proxy_opt {
+                cb = cb.proxy(reqwest::Proxy::all(format!("http://127.0.0.1:{}", p))?);
+            }
+            let client = cb.build()?;
 
             set_progress(
                 &progress,
@@ -1031,13 +1034,24 @@ pub fn write_local_bridge_manifest(
 
 /// Inspect a single log line for quota exhaustion OR membership/subscription expiry signals.
 pub fn classify_quota_or_membership_line(line: &str) -> Option<(String, String, Option<String>)> {
-    let re_membership = Regex::new(
-        r"(?i)(subscription\s*(expired|ended|inactive|required|not\s+found|cancelled|canceled)|membership\s*(expired|ended|inactive|cancelled|canceled)|google\s*one.*(expired|ended|inactive|not\s+active)|ai\s*(pro|ultra).*(expired|ended|inactive)|no\s+active\s+(subscription|plan|membership)|plan\s*(expired|downgraded|inactive)|entitlement\s*(expired|missing|revoked)|会员.*(过期|失效|到期|结束)|权益.*(失效|过期|到期|不足))"
-    ).ok()?;
-    let re_quota = Regex::new(
-        r"(?i)(quota\s*(limit|exceeded|exhausted)|RESOURCE_EXHAUSTED|usage\s+limit\s+reached|rate_limit_exceeded|out\s+of\s+quota|insufficient\s*(quota|credits?)|credits?\s*(exhausted|depleted|insufficient)|额度.*(不足|上限|用完|耗尽))"
-    ).ok()?;
-    let re_reset = Regex::new(r"(?i)(reset\s+in\s+[0-9a-zA-Z\s:]+|try\s+again\s+in\s+[0-9a-zA-Z\s:]+)").ok()?;
+    use std::sync::OnceLock;
+    static RE_MEMBERSHIP: OnceLock<Regex> = OnceLock::new();
+    static RE_QUOTA: OnceLock<Regex> = OnceLock::new();
+    static RE_RESET: OnceLock<Regex> = OnceLock::new();
+
+    let re_membership = RE_MEMBERSHIP.get_or_init(|| {
+        Regex::new(
+            r"(?i)(subscription\s*(expired|ended|inactive|required|not\s+found|cancelled|canceled)|membership\s*(expired|ended|inactive|cancelled|canceled)|google\s*one.*(expired|ended|inactive|not\s+active)|ai\s*(pro|ultra).*(expired|ended|inactive)|no\s+active\s+(subscription|plan|membership)|plan\s*(expired|downgraded|inactive)|entitlement\s*(expired|missing|revoked)|会员.*(过期|失效|到期|结束)|权益.*(失效|过期|到期|不足))"
+        ).unwrap()
+    });
+    let re_quota = RE_QUOTA.get_or_init(|| {
+        Regex::new(
+            r"(?i)(quota\s*(limit|exceeded|exhausted)|RESOURCE_EXHAUSTED|usage\s+limit\s+reached|rate_limit_exceeded|out\s+of\s+quota|insufficient\s*(quota|credits?)|credits?\s*(exhausted|depleted|insufficient)|额度.*(不足|上限|用完|耗尽))"
+        ).unwrap()
+    });
+    let re_reset = RE_RESET.get_or_init(|| {
+        Regex::new(r"(?i)(reset\s+in\s+[0-9a-zA-Z\s:]+|try\s+again\s+in\s+[0-9a-zA-Z\s:]+)").unwrap()
+    });
 
     if re_membership.is_match(line) {
         return Some((

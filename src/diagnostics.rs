@@ -170,7 +170,21 @@ pub async fn run_full_diagnostics(
     let provider_exists = mihomo.provider_path().exists();
     let userinfo = state.and_then(|s| s.sub_userinfo.as_ref());
 
-    if sub_url.trim().is_empty() && !provider_exists {
+    if !mihomo_status.running && ext_proxy.is_some() {
+        let ext_name = ext_proxy
+            .as_ref()
+            .map(|e| e.app_name.as_str())
+            .unwrap_or("外部代理");
+        items.push(DiagnosticItem {
+            id: "subscription".into(),
+            title: "3. Clash 订阅配置".into(),
+            status: "ok".into(),
+            summary: format!("已由本机 {} 托管订阅与节点", ext_name),
+            detail: "当前处于和平共存模式，直接使用您本机代理软件的订阅与节点，不重复加载内置节点。".into(),
+            fix_action: None,
+            fix_label: None,
+        });
+    } else if sub_url.trim().is_empty() && !provider_exists {
         items.push(DiagnosticItem {
             id: "subscription".into(),
             title: "3. Clash 订阅配置".into(),
@@ -243,20 +257,26 @@ pub async fn run_full_diagnostics(
         });
     }
 
-    // 4 & 5. Proxy exit country & Google/Antigravity reachability via local proxy (built-in or yielded external Clash)
+    // 4 & 5. Proxy exit country & Google/Antigravity reachability via local proxy
+    // (built-in Mihomo, yielded external Clash mixed-port, OR external Clash pure TUN mode)
+    let using_external = !mihomo_status.running && ext_proxy.is_some();
     let effective_probe_port = if mihomo_status.running {
         Some(mihomo_status.mixed_port)
     } else {
         ext_proxy.as_ref().and_then(|e| e.port)
     };
-    if let Some(probe_port) = effective_probe_port {
-        let proxied_client = reqwest::Client::builder()
-            .proxy(
-                reqwest::Proxy::all(format!("http://127.0.0.1:{}", probe_port))
-                    .unwrap(),
-            )
-            .timeout(Duration::from_secs(10))
-            .build();
+    let can_probe_overseas = effective_probe_port.is_some() || using_external;
+    if can_probe_overseas {
+        let mut cb = reqwest::Client::builder().timeout(Duration::from_secs(10));
+        if let Some(probe_port) = effective_probe_port {
+            if let Ok(p) = reqwest::Proxy::all(format!("http://127.0.0.1:{}", probe_port)) {
+                cb = cb.proxy(p);
+            }
+        } else {
+            // Pure TUN mode: send directly through OS network stack / TUN interface
+            cb = cb.no_proxy();
+        }
+        let proxied_client = cb.build();
 
         if let Ok(pc) = proxied_client {
             // Check 4: Exit IP region via Cloudflare trace
@@ -275,9 +295,13 @@ pub async fn run_full_diagnostics(
                                 title: "4. 线路地区合规检测".into(),
                                 status: "error".into(),
                                 summary: format!("当前出口地区为 {}（Google AI 不支持该地区）", region_label(code)),
-                                detail: "香港/澳门/俄罗斯等地区会导致 Antigravity 无法登录或提示地区不可用，请一键切换至美国、日本或新加坡线路。".into(),
-                                fix_action: Some("switch_node".into()),
-                                fix_label: Some("自动切换合规线路".into()),
+                                detail: if using_external {
+                                    "香港/澳门/俄罗斯等地区会导致 Antigravity 无法登录或提示地区不可用，请在本机 Clash 中切换至美国、日本、新加坡或台湾节点。".into()
+                                } else {
+                                    "香港/澳门/俄罗斯等地区会导致 Antigravity 无法登录或提示地区不可用，请一键切换至美国、日本或新加坡线路。".into()
+                                },
+                                fix_action: if using_external { None } else { Some("switch_node".into()) },
+                                fix_label: if using_external { None } else { Some("自动切换合规线路".into()) },
                             });
                         }
                         Some(code) => {
@@ -298,8 +322,8 @@ pub async fn run_full_diagnostics(
                                 status: "warn".into(),
                                 summary: "未能识别出口地区".into(),
                                 detail: "代理连接已通，但未返回地区代码。若无法登录可尝试切换线路。".into(),
-                                fix_action: Some("switch_node".into()),
-                                fix_label: Some("切换线路".into()),
+                                fix_action: if using_external { None } else { Some("switch_node".into()) },
+                                fix_label: if using_external { None } else { Some("切换线路".into()) },
                             });
                         }
                     }
@@ -310,9 +334,13 @@ pub async fn run_full_diagnostics(
                         title: "4. 线路地区合规检测".into(),
                         status: "error".into(),
                         summary: "当前代理线路无法连通海外网络".into(),
-                        detail: "所选节点可能暂时掉线或被阻断，点击「自动切换线路」换一个可用节点。".into(),
-                        fix_action: Some("switch_node".into()),
-                        fix_label: Some("自动切换线路".into()),
+                        detail: if using_external {
+                            "本机代理当前未能连通海外测试节点，请检查 Clash 节点是否可用。".into()
+                        } else {
+                            "所选节点可能暂时掉线或被阻断，点击「自动切换线路」换一个可用节点。".into()
+                        },
+                        fix_action: if using_external { None } else { Some("switch_node".into()) },
+                        fix_label: if using_external { None } else { Some("自动切换线路".into()) },
                     });
                 }
             }
@@ -348,12 +376,17 @@ pub async fn run_full_diagnostics(
                     status: "error".into(),
                     summary: "连接 Google / Antigravity 服务器超时或失败".into(),
                     detail: format!(
-                        "Google 登录接口：{}；Antigravity 接口：{}。建议一键换一条更快线路。",
+                        "Google 登录接口：{}；Antigravity 接口：{}。{}",
                         if google_ok { "正常" } else { "不通" },
-                        if agy_ok { "正常" } else { "不通" }
+                        if agy_ok { "正常" } else { "不通" },
+                        if using_external {
+                            "请在本机 Clash 中切换一个可用节点后重试。"
+                        } else {
+                            "建议一键换一条更快线路。"
+                        }
                     ),
-                    fix_action: Some("switch_node".into()),
-                    fix_label: Some("换一条线路".into()),
+                    fix_action: if using_external { None } else { Some("switch_node".into()) },
+                    fix_label: if using_external { None } else { Some("换一条线路".into()) },
                 });
             }
         }
